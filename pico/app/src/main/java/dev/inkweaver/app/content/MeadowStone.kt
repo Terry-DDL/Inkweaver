@@ -97,12 +97,9 @@ internal object StoneShapes {
     const val THINGS = 1.35f
     const val POT_HIGH_M = 0.11f
     private const val TAU = (2 * PI).toFloat()
-    /** Eight big faces. Each layer is turned so the wide face is not the one above it, and the widths are not a cone. */
+    /** Eight corners, gathered so a few faces are wide and the rest are the chips between them. */
     private const val SHELVES = 8
     private val JAG = floatArrayOf(1.05f, 0.78f, 1.12f, 0.70f, 0.98f, 0.82f, 1.16f, 0.74f)
-    private val SHELF_Y = floatArrayOf(0f, -0.05f, -0.11f, -0.175f, -0.245f)
-    private val SHELF_R = floatArrayOf(1f, 1.07f, 0.74f, 0.90f, 0.50f)
-    private val SHELF_T = floatArrayOf(0f, 0.55f, 1.15f, 0.35f, 1.70f)
     private val ONE = floatArrayOf(1f, 1f, 1f)
 
     private class Build {
@@ -147,10 +144,10 @@ internal object StoneShapes {
         val b = Build()
         val meadow = land == StoneLand.MEADOW
         val sand = land == StoneLand.SAND
-        val rock = Painter.rgb(if (sand) 0xc4a882 else if (meadow) 0x5c6b78 else 0x3e555c)
-        val deep = Painter.rgb(if (sand) 0x6e5840 else if (meadow) 0x2a333c else 0x1c2c32)
-        val edge = Painter.rgb(if (sand) 0xe4d2b4 else if (meadow) 0x8d9aa6 else 0x6d858c)
-        val lichen = Painter.rgb(if (sand) 0x8a7a48 else if (meadow) 0x7d8450 else 0x4a6048)
+        val rock = Painter.rgb(if (sand) 0xd2c2a2 else if (meadow) 0xc5d3de else 0x8eacb4)
+        val deep = Painter.rgb(if (sand) 0x8a7056 else if (meadow) 0x6e7e8c else 0x3a5058)
+        val edge = Painter.rgb(if (sand) 0xf0e4cc else if (meadow) 0xe6eef3 else 0xc5d4d8)
+        val lichen = Painter.rgb(if (sand) 0xb09a58 else if (meadow) 0xb5a15a else 0x6d7c48)
         val mossDeep = Painter.rgb(if (sand) 0x6a5c38 else if (meadow) 0x3f5a35 else 0x2a4038)
         val mossMid = Painter.rgb(if (sand) 0x7a6840 else if (meadow) 0x527040 else 0x3a5040)
         val leaf = Painter.rgb(if (sand) 0x6e5c38 else if (meadow) 0x3e5c34 else 0x345448)
@@ -159,14 +156,6 @@ internal object StoneShapes {
         val needle = Painter.rgb(0x314832)
         val petal = Painter.rgb(0xd4c4ae)
         val heart = Painter.rgb(0xc4a090)
-
-        fun rockColour(m: P3, n: P3): FloatArray {
-            val grain = Noise.value(m.x * 19f, m.y * 23f, m.z * 19f)
-            var colour = mix(rock, deep, (-m.y / DEPTH_M).coerceIn(0f, 1f) * 0.82f + (grain - 0.5f) * 0.22f)
-            if (m.y > -0.09f && grain > 0.64f) colour = mix(colour, lichen, 0.42f)
-            if (m.y > -0.06f) colour = mix(colour, edge, 0.22f + 0.5f * n.y.coerceIn(0f, 1f))
-            return colour
-        }
 
         fun contact(p: P3, shade: FloatArray): FloatArray {
             val near = listOf(StoneThings.POT, StoneThings.SEAL, StoneThings.SCROLL).any {
@@ -190,49 +179,133 @@ internal object StoneShapes {
             tri(p, q, r, colour, shade); tri(p, r, q, colour, shade)
         }
 
-        val rings = List(SHELF_Y.size) { row ->
-            List(SHELVES) { i ->
-                val a = TAU * i / SHELVES + SHELF_T[row]
-                val rough = 0.94f + 0.10f * Noise.value(cos(a) * 2.2f + SHELF_T[row], row * 1.7f, sin(a) * 2.2f)
-                val wide = SHELF_R[row] * JAG[i] * rough
-                val lip = if (row == 0) 0.006f * (Noise.value(cos(a) * 6f, 0.2f, sin(a) * 6f) - 0.35f) else 0f
-                P3(cos(a) * wide * HALF_WIDE_M, SHELF_Y[row] + lip, -sin(a) * wide * HALF_DEEP_M)
+        // A rounded boulder: a broad belly, one overhanging course, a crack on the front, three short feet.
+        val sides = 12
+        val yAt = floatArrayOf(-0.18f, -0.09f, -0.012f, 0.02f)
+        val girth = floatArrayOf(0.84f, 0.98f, 1.06f, 0.96f)
+        val wobble = floatArrayOf(1.06f, 0.94f, 1.02f, 0.90f, 1.08f, 0.95f, 1.10f, 0.92f, 1.0f, 1.12f, 0.97f, 0.93f)
+        val rings = listOf(
+            listOf(
+                P3(0.24f, 0.01f, 0.02f), P3(0.16f, 0.008f, -0.10f), P3(0.02f, 0.006f, -0.14f),
+                P3(-0.15f, 0.008f, -0.12f), P3(-0.26f, 0.01f, 0.00f), P3(-0.18f, 0.012f, 0.11f),
+                P3(0.02f, 0.014f, 0.15f), P3(0.18f, 0.01f, 0.12f),
+            ),
+        )
+        fun place(i: Int, row: Int): P3 {
+            val k = (i % sides + sides) % sides
+            val a = TAU * k / sides
+            var x = cos(a) * 0.26f * girth[row] * wobble[k]
+            var z = -sin(a) * 0.155f * girth[row] * wobble[k]
+            var y = yAt[row] + (Noise.value(k * 2.2f, row * 1.4f, 0.5f) - 0.5f) * 0.012f
+            if (row == 1 || row == 2) {
+                if (k == 0 || k == 1) x += 0.03f
+                if (k == 8 || k == 9) z += 0.028f
+                if (k == 4 || k == 5) x -= 0.022f
             }
+            if (k == 10 || k == 11) {
+                x *= 0.90f
+                z *= 0.86f
+            }
+            if (row == 1 && z > 0.04f) y -= 0.012f
+            if (row == 0 && k == 8) y = -0.285f
+            if (row == 0 && k == 9) y = -0.33f
+            if (row == 0 && k == 11) y = -0.305f
+            return P3(x, y, z)
         }
-        for (row in 0 until rings.lastIndex) for (i in 0 until SHELVES) {
-            val j = (i + 1) % SHELVES
-            val a = rings[row][i]; val down = rings[row + 1][i]; val c = rings[row + 1][j]; val d = rings[row][j]
-            val n = (down - a).cross(d - a).unit() ?: P3(0f, -1f, 0f)
-            val m = (a + down + c + d) * 0.25f
-            val colour = rockColour(m, n)
-            val shade = contact(m, sky.shade(n))
-            val long = hypot(a.x - down.x, hypot(a.y - down.y, a.z - down.z))
-            if (long > 0.05f && Noise.value(m.x * 11f, m.y * 17f, m.z * 11f) > 0.72f) {
-                val mid = (a + down) * 0.5f
-                val dark = mix(colour, deep, 0.72f)
-                val dim = FloatArray(3) { (shade[it] * 0.58f).coerceIn(0f, 1f) }
-                val ia = corner(a, colour, shade); val ib = corner(down, colour, shade)
-                val ic = corner(c, colour, shade); val id = corner(d, colour, shade)
-                val im = corner(mid, dark, dim)
-                b.face(ia, im, ic); b.face(im, ib, ic); b.face(ia, ic, id)
+        fun edgeNormal(i: Int): P3 {
+            val a = place(i, 2)
+            val c = place(i + 1, 2)
+            val dx = c.x - a.x
+            val dz = c.z - a.z
+            val len = hypot(dx, dz).coerceAtLeast(1e-4f)
+            return P3(-dz / len, 0.18f, dx / len).unit() ?: P3(0f, 0.2f, 0.8f)
+        }
+        fun pigment(p: P3, crack: Boolean, front: Boolean): FloatArray {
+            if (crack) return mix(deep, rock, 0.18f)
+            val g = Noise.value(p.x * 9f, p.y * 7f, p.z * 9f)
+            var colour = mix(rock, deep, (-p.y / DEPTH_M).coerceIn(0f, 1f) * 0.4f + (0.5f - g) * 0.08f)
+            if (p.y > -0.02f) colour = mix(colour, edge, 0.55f)
+            if (front && p.y > -0.12f && g > 0.62f) colour = mix(colour, lichen, 0.55f)
+            return colour
+        }
+        fun lit(n: P3, row: Int): P3 = when {
+            row >= 3 -> P3(n.x * 0.4f, 0.88f, n.z * 0.35f).unit() ?: n
+            row == 2 -> P3(n.x * 0.7f, 0.55f, n.z * 0.65f).unit() ?: n
+            else -> n
+        }
+        val lip = ArrayList<P3>()
+        val core = P3(0f, -0.08f, 0f)
+        for (edge in 0 until sides) {
+            val cols = if (edge == 0 || edge == 4 || edge == 8) 1 else 2
+            val n = edgeNormal(edge)
+            val front = n.z > 0.35f
+            val pts = Array(yAt.size) { arrayOfNulls<P3>(cols + 1) }
+            val ids = Array(yAt.size) { IntArray(cols + 1) }
+            for (row in yAt.indices) for (col in 0..cols) {
+                val a = place(edge, row)
+                val c = place(edge + 1, row)
+                val t = col.toFloat() / cols
+                var p = P3(a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t, a.z + (c.z - a.z) * t)
+                if (col != 0 && col != cols) p = p + n * (if (edge == 10) -0.02f else 0.01f)
+                pts[row][col] = p
+                val crack = edge == 10 || (edge == 9 && col == cols) || (edge == 11 && col == 0)
+                val dark = if (crack) 0.52f else if (row == 1 && p.z > 0.04f) 0.8f else 1f
+                val shade = sky.shade(lit(n, row)).let { s -> FloatArray(3) { (s[it] * dark).coerceIn(0f, 1f) } }
+                ids[row][col] = b.point(p.x, p.y, p.z, pigment(p, crack, front), contact(p, shade))
+            }
+            val p0 = pts[0][0]!!
+            val q0 = pts[0][1]!!
+            val r0 = pts[1][1]!!
+            val outward = (q0 - p0).cross(r0 - p0).dot((p0 + q0 + r0) * (1f / 3f) - core) >= 0f
+            for (row in 0 until yAt.lastIndex) for (col in 0 until cols) {
+                val a = ids[row][col]; val c1 = ids[row][col + 1]; val c2 = ids[row + 1][col + 1]; val d = ids[row + 1][col]
+                if (outward) { b.face(a, c1, c2); b.face(a, c2, d) } else { b.face(a, c2, c1); b.face(a, d, c2) }
+            }
+            for (col in 0 until cols) lip.add(pts[yAt.lastIndex][col]!!)
+        }
+        val crown = P3(0.004f, 0.01f, -0.006f)
+        val up = P3(0f, 1f, 0f)
+        val inner = lip.map { p ->
+            val g = Noise.value(p.x * 4f, 2.2f, p.z * 4f)
+            P3(p.x * 0.42f, 0.004f + 0.01f * g, p.z * 0.42f)
+        }
+        for (i in lip.indices) {
+            val j = (i + 1) % lip.size
+            fun topColour(p: P3): FloatArray {
+                val g = Noise.value(p.x * 6f, p.y * 5f, p.z * 6f)
+                return if (g > 0.66f) mix(rock, lichen, 0.35f) else mix(rock, edge, 0.4f)
+            }
+            fun vert(p: P3) = b.point(p.x, p.y, p.z, topColour(p), contact(p, sky.shade(up)))
+            val a = vert(lip[i]); val c1 = vert(lip[j]); val c2 = vert(inner[j]); val d = vert(inner[i])
+            val mid = (lip[i] + lip[j] + inner[j]) * (1f / 3f)
+            if ((lip[j] - lip[i]).cross(inner[j] - lip[i]).dot(mid - core) >= 0f) {
+                b.face(a, c1, c2); b.face(a, c2, d)
             } else {
-                tri(a, down, c, colour, shade); tri(a, c, d, colour, shade)
+                b.face(a, c2, c1); b.face(a, d, c2)
+            }
+            val ia = vert(inner[i]); val ib = vert(inner[j]); val ic = vert(crown)
+            val mid2 = (inner[i] + inner[j] + crown) * (1f / 3f)
+            if ((inner[j] - inner[i]).cross(crown - inner[i]).dot(mid2 - core) >= 0f) b.face(ia, ib, ic) else b.face(ia, ic, ib)
+        }
+        fun flake(p: P3, w: Float, h: Float) {
+            val n = P3(0.05f, 0.22f, 0.94f).unit() ?: P3(0f, 0f, 1f)
+            val q = p + n * 0.006f
+            val colour = mix(lichen, rock, 0.15f)
+            val s = sky.shade(n)
+            val a = b.point(q.x - w, q.y, q.z, colour, s)
+            val c1 = b.point(q.x + w * 0.65f, q.y - h * 0.2f, q.z, colour, s)
+            val c2 = b.point(q.x + w * 0.15f, q.y + h, q.z, mix(lichen, edge, 0.2f), s)
+            val d = b.point(q.x - w * 0.35f, q.y + h * 0.55f, q.z, colour, s)
+            val mid = (P3(q.x - w, q.y, q.z) + P3(q.x + w * 0.65f, q.y - h * 0.2f, q.z) + P3(q.x + w * 0.15f, q.y + h, q.z)) * (1f / 3f)
+            if ((P3(w, 0f, 0f)).cross(P3(0f, h, 0f)).dot(mid - core) >= 0f) {
+                b.face(a, c1, c2); b.face(a, c2, d)
+            } else {
+                b.face(a, c2, c1); b.face(a, d, c2)
             }
         }
-        val tips = listOf(P3(-0.09f, -DEPTH_M, 0.02f), P3(0.015f, -DEPTH_M * 0.98f, -0.035f), P3(0.10f, -DEPTH_M, 0f))
-        val tipOf = intArrayOf(0, 0, 0, 1, 1, 1, 2, 2)
-        val last = rings.last()
-        for (i in 0 until SHELVES) {
-            val j = (i + 1) % SHELVES
-            val tip = tips[tipOf[i]]
-            val n = (tip - last[i]).cross(last[j] - last[i]).unit() ?: P3(0f, -1f, 0f)
-            val colour = mix(deep, rock, 0.25f)
-            tri(last[i], tip, last[j], colour, sky.shade(n))
-            if (tipOf[i] != tipOf[j]) {
-                val other = tips[tipOf[j]]
-                tri(tip, last[j], other, colour, sky.shade(n))
-            }
-        }
+        flake(P3(-0.05f, -0.03f, 0.19f), 0.042f, 0.03f)
+        flake(P3(0.07f, -0.07f, 0.17f), 0.026f, 0.022f)
+        flake(P3(-0.13f, -0.1f, 0.13f), 0.02f, 0.026f)
 
         class Pad(val p: P3, val pigment: FloatArray)
         val centre = Pad(
