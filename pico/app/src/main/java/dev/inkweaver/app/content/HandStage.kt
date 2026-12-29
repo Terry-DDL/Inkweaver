@@ -431,6 +431,10 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 }
 
+/** A step that only waits, said again every [STILL_EVERY_MS], before it has run out, while the signs are out. */
+internal val STILL = Choice("Wait", step = LifeStep(LifeAction.WAIT, secs = 1.5f))
+internal const val STILL_EVERY_MS = 1_000L
+
 /** The same ray where the signs were made, for they have been carried from there (IW-474). */
 internal fun HandRay.built(follow: SignFollow): HandRay {
     val from = follow.toBuilt(SignV(origin.x, origin.y, origin.z))
@@ -552,8 +556,5 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         const val PANE_THICK_M = 0.02f
         /** A little farther than the being usually stands. */
         const val SIGNS_FAR_M = 6f
-        /** Said again before it has run out, for as long as the signs are out. */
-        const val STILL_EVERY_MS = 1_000L
-        val STILL = Choice("Wait", step = LifeStep(LifeAction.WAIT, secs = 1.5f))
     }
 }

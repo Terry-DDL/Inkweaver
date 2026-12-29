@@ -9,12 +9,15 @@ import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.content.STILL
+import dev.inkweaver.app.content.STILL_EVERY_MS
 import dev.inkweaver.app.content.built
 import dev.inkweaver.app.form.SignFollow
 import dev.inkweaver.app.form.SignV
 import dev.inkweaver.app.form.signRotate
 import dev.inkweaver.app.form.signArea
 import dev.inkweaver.app.form.choicesOfRules
+import kotlin.math.hypot
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -250,6 +253,26 @@ class HandRestTest {
             var shown: Any? = "a"
             for (ms in 610L..2610L step 10) shown = rest.step(ms, null, room.holds(hand.built(follow)), false)
             assertNull(shown)
+        }
+    }
+
+    @Test
+    fun whileItsSignsAreOutItDoesNotSetOutForANewWalk() {
+        val random = Random(seed.value)
+        repeat(40) {
+            val player = LifePlayer(LifePlan(), 0.3f + random.nextFloat(), emptyList(), seed = random.nextLong())
+            val head = 3f + random.nextFloat() * 4f
+            repeat(random.nextInt(600)) { player.advance(0.05f, 0f, head) }
+            val still = listOf(STILL.step!!)
+            var x = 0f
+            var z = 0f
+            for (frame in 0 until 600) {
+                if (frame % (STILL_EVERY_MS / 50).toInt() == 0) player.choose(still, 0f, head)
+                player.advance(0.05f, 0f, head)
+                // A second to come to rest.
+                if (frame == 20) { x = player.posX; z = player.posZ }
+                if (frame > 20) assertTrue("walked off", hypot(player.posX - x, player.posZ - z) < 0.1f)
+            }
         }
     }
 }
