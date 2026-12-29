@@ -97,6 +97,25 @@ class ChoiceSignsTest {
     }
 
     @Test
+    fun aSignIsDarkInkInAWiderPaleHalo() {
+        val layout = signs(listOf("Come closer", "Shine", "Spin"), SignV(0f, 1.2f, -3f), 0.3f, SignV(0f, 1.4f, 0f))
+        for (place in layout.places) {
+            val shape = signGlyph(place)
+            val points = shape.positions.indices.map {
+                val c = shape.colors[it]
+                val rel = SignV(shape.positions[it].x, shape.positions[it].y, shape.positions[it].z) - place.center
+                Triple(0.21f * c.red + 0.72f * c.green + 0.07f * c.blue, signDot(rel, place.right), c.alpha)
+            }
+            val ink = points.filter { it.first < 0.15f }
+            val halo = points.filter { it.first > 0.7f }
+            assertTrue("${place.word}: no solid ink", ink.any { it.third == 1f })
+            assertTrue("${place.word}: the halo does not reach round the ink", halo.minOf { it.second } < ink.minOf { it.second } && halo.maxOf { it.second } > ink.maxOf { it.second })
+            // Drawn in this order: the halo lies under the ink.
+            assertTrue(points.indexOfLast { it.first > 0.7f } < points.indexOfFirst { it.first < 0.15f })
+        }
+    }
+
+    @Test
     fun theArcStopsShortOfEverySignAndTheMiddleStandsHigh() {
         val random = Random(seed.value + 27)
         repeat(20) {

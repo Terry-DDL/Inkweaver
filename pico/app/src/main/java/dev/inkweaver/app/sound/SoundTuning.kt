@@ -5,6 +5,31 @@ package dev.inkweaver.app.sound
  * Shape how loud and when sounds move here; playback logic stays in [WorldSound].
  */
 object SoundTuning {
+    /** The sounds of the way in (IW-401). Set to false and the older cues are heard again, all of them. */
+    const val NEW_WAY_IN = true
+
+    /** What is heard where the app asks for [event]: the event itself, its newer sound, or nothing. */
+    fun heard(event: SoundEvent, newWayIn: Boolean): SoundEvent? = if (!newWayIn) event else when (event) {
+        SoundEvent.SEAL_STRIKE -> SoundEvent.WAY_SEAL
+        SoundEvent.PAPER_WIND -> SoundEvent.WAY_PAPER
+        SoundEvent.PAPER_WIND_TAIL -> SoundEvent.WAY_WAIT
+        // One blow and one string say it: no swell, no wave, no tone on top.
+        SoundEvent.ENTER, SoundEvent.BLOOM, SoundEvent.COLOUR_COMES, SoundEvent.SUN -> null
+        else -> event
+    }
+
+    /** At the first colour the paper and the breath give way to the string. */
+    const val WAY_PAPER_FADE_MS = 1500L
+    const val WAY_WAIT_FADE_MS = 2500L
+
+    /** The world is heard from near to far: what grows close by, then a voice out there, then the wide bed. */
+    const val WORLD_NEAR_SEC = 0.9f
+    const val WORLD_VOICE_SEC = 3.0f
+    const val WORLD_FAR_SEC = 3.8f
+
+    /** While the string rings no other string is plucked. */
+    const val WAY_NOTE_RINGS_SEC = 9.0f
+
     /** Steady volume of the surrounding ambient loop (`AmbientAudioComponent`, `ORIENTATION_ONLY`). */
     const val AMBIENT_VOLUME = 0.28f
 
@@ -52,6 +77,7 @@ object SoundTuning {
     /** Fades of the music: in, out, a change of level (down is quick, up is slow), and the joint of a loop. */
     const val MUSIC_FADE_IN_MS = 3000L
     const val MUSIC_FADE_OUT_MS = 2000L
+    const val MUSIC_SEAL_FADE_MS = 300L
     const val MUSIC_LEVEL_DOWN_MS = 600L
     const val MUSIC_LEVEL_UP_MS = 2500L
     const val MUSIC_CROSSFADE_MS = 3500L
@@ -60,7 +86,7 @@ object SoundTuning {
     const val STRIKE_CUE_MAX_DELAY_NS = 300_000_000L
 
     /** STAND-IN for the world's music: a guqin phrase, far apart (first after a while, then gap + spread seconds). */
-    const val MUSIC_STAND_IN_FIRST_SEC = 6.0f
+    val MUSIC_STAND_IN_FIRST_SEC = if (NEW_WAY_IN) 14.0f else 6.0f
     const val MUSIC_STAND_IN_GAP_SEC = 28.0f
     const val MUSIC_STAND_IN_SPREAD_SEC = 20.0f
     const val MUSIC_STAND_IN_PHRASE = 0.30f
@@ -127,6 +153,10 @@ object SoundTuning {
         SoundEvent.FROG to 0.28f,
         SoundEvent.THUNDER to 0.50f,
         SoundEvent.SEAL_STRIKE to 0.38f,
+        SoundEvent.WAY_SEAL to 0.38f,
+        SoundEvent.WAY_PAPER to 0.44f,
+        SoundEvent.WAY_WAIT to 0.42f,
+        SoundEvent.WAY_NOTE to 0.50f,
         SoundEvent.PAPER_WIND to 0.44f,
         SoundEvent.PAPER_WIND_TAIL to 0.42f,
         SoundEvent.PAPER_UNWIND to 0.42f,

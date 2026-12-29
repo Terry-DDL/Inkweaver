@@ -1,18 +1,30 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActParser
+import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.choicesOf
+import dev.inkweaver.app.form.choicesOfRules
 import dev.inkweaver.app.touch.ActPlayer
+import dev.inkweaver.app.touch.GlowFront
+import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.placeGlowFront
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -32,6 +44,152 @@ class ActsTest {
     private fun run(player: ActPlayer, seconds: Float, each: () -> Unit = {}) {
         var t = 0f
         while (t < seconds) { player.advance(0.05f); each(); t += 0.05f }
+    }
+
+    @Test
+    fun choosingShineKeepsAnAlreadyLitRuleOn() {
+        val light = ActRule(ActWhen.NEAR, ActKind.LIGHT, amount = 0.8f, stay = true)
+        val otherLight = light.copy(on = ActWhen.TOUCH, amount = 0.5f)
+        val player = ActPlayer(listOf(light, otherLight))
+        player.near(true)
+        run(player, 1f)
+        val before = player.value(0)
+        assertEquals(1f, before, 0f)
+
+        for (chosen in listOf(0, 1)) {
+            player.choose(chosen)
+            run(player, 3f) { assertEquals("choice $chosen dimmed the light", before, player.value(0), 0f) }
+        }
+    }
+
+    @Test
+    fun shineClearsPaintedMeshesByDayAndNight() {
+        val random = Random(TestSeed.value)
+        for (mood in listOf(Mood.NOON, Mood.NIGHT)) {
+            val sky = if (mood == Mood.NOON) "sun" else "moon"
+            val d = design("""
+                {"kind":"creature","parts":[
+                  {"k":"ball","c":[0,0.8,0.15],"s":[0.9,0.45,0.55]},
+                  {"k":"ball","c":[0.7,1.1,-0.2],"s":[0.4,0.42,0.36]}],
+                 "life":{"touch":[[{"do":"glow"}]]},
+                 "world":{"mood":"${mood.name.lowercase()}","light":"$sky","ground":"sand","ridge":"dunes",
+                   "place":[{"k":"house","x":-8,"z":-7,"s":1,"rules":[{"on":"near","do":"light","stay":true}]},
+                            {"k":"pine","x":8,"z":-7,"s":1,"rules":[{"on":"near","do":"light","stay":true}]}]}}
+            """.trimIndent())
+            val world = PaintedWorld.of(FormEngine.build(d, TestSeed.value, PaintLimits.FORM), d.skin, TestSeed.value)
+            assertEquals(mood, world.mood)
+            val acts = PreparedActs.of(world, d, world.batches)
+            val body = acts.subjectBatches.map { world.batches[it].positions }
+            val being = CreatureLife(d, world.sculptureReach, emptyList(), TestSeed.value)
+            val head = floatArrayOf(0f, 1.65f, 4f)
+            being.advance(0f, head)
+            being.choose(choicesOf(d, canMove = true).single { it.word == "Shine" }.step!!)
+            being.advance(0.02f, head)
+            assertEquals(LifeAction.GLOW, being.worldFx)
+            val fx = LifeWorldFx()
+            assertTrue(fx.trigger(being.worldFx!!, being.offsetX, being.offsetY, being.offsetZ, world.sculptureReach, 0.02f))
+            fx.advance(0.32f)
+            assertTrue(fx.activeOf(LifeAction.GLOW)!!.strength >= 0.95f)
+            fx.advance(3f)
+            assertEquals(null, fx.activeOf(LifeAction.GLOW))
+            checkGlowPlane(body, random, "$mood being")
+
+            for (kind in listOf(WorldKind.HOUSE, WorldKind.PINE)) {
+                val item = acts.items.first { it.item.kind == kind }
+                val meshes = item.spans.map { world.batches[it.batch].positions.copyOfRange(it.from * 3, it.to * 3) }
+                checkGlowPlane(meshes, random, "$mood $kind")
+                val rules = acts.kindRules.getValue(kind)
+                val shine = choicesOfRules(rules).single { it.word == "Shine" }.rule!!
+                val player = ActPlayer(rules)
+                player.near(true)
+                run(player, 1f)
+                val index = rules.indexOf(shine)
+                val before = player.value(index) * shine.amount * 0.70f
+                fun opacity() = LifeWorldFx.glowOpacity(player.value(index) * shine.amount * 0.70f, player.shine(index), 0.95f)
+                player.choose(index)
+                assertEquals(before, opacity(), 0f)
+                repeat(6) {
+                    player.advance(0.05f)
+                    assertTrue("$mood $kind dimmed during the rise", opacity() >= before)
+                }
+                assertTrue("$mood $kind did not brighten within 0.3 s", opacity() >= before + 0.15f)
+                run(player, 3f) { assertTrue("$mood $kind dimmed during the fade", opacity() >= before) }
+                assertEquals(before, opacity(), 0f)
+            }
+        }
+    }
+
+    private fun checkGlowPlane(meshes: List<FloatArray>, random: Random, name: String) {
+        val front = GlowFront()
+        for (size in listOf(0.45f, 1f, 2.1f)) {
+            val scaleX = size * (0.75f + random.nextFloat() * 0.5f)
+            val scaleZ = size * (0.75f + random.nextFloat() * 0.5f)
+            val sized = meshes.map { mesh ->
+                FloatArray(mesh.size) { i -> mesh[i] * when (i % 3) { 0 -> scaleX; 2 -> scaleZ; else -> size } }
+            }
+            val bounds = ActBox.around(sized.mapNotNull { ActBox.of(it) })!!
+            val viewers = listOf(0f to 1f, 1f to 0f, 0.65f to -0.75f)
+            for ((dx, dz) in viewers) {
+                bounds.placeGlowFront(bounds.cx + 15f * dx, bounds.cz + 15f * dz, front)
+                val yaw = Math.toRadians(front.yawDeg.toDouble())
+                val nx = sin(yaw).toFloat()
+                val nz = cos(yaw).toFloat()
+                assertTrue("$name halo faces away", nx * dx + nz * dz > 0.9f)
+                var nearest = Float.POSITIVE_INFINITY
+                for (vertices in sized) for (i in vertices.indices step 3) {
+                    val clearance = (front.x - vertices[i]) * nx + (front.z - vertices[i + 2]) * nz
+                    nearest = minOf(nearest, clearance)
+                }
+                assertTrue("$name at scale $size has a vertex in front of its halo ($nearest m)", nearest > 0f)
+            }
+            checkCloseApproaches(bounds, random, "$name at scale $size")
+        }
+    }
+
+    private fun checkCloseApproaches(bounds: ActBox, random: Random, name: String) {
+        val front = GlowFront()
+        val previous = GlowFront()
+        repeat(20) {
+            val x = bounds.minX + bounds.size(0) * (0.2f + 0.6f * random.nextFloat())
+            val z = bounds.minZ + bounds.size(2) * (0.2f + 0.6f * random.nextFloat())
+            val yaw = (it + random.nextDouble()) * 2.0 * Math.PI / 20.0
+            val dx = sin(yaw).toFloat()
+            val dz = cos(yaw).toFloat()
+            val exitX = (if (dx > 0f) bounds.maxX - x else bounds.minX - x) / dx
+            val exitZ = (if (dz > 0f) bounds.maxZ - z else bounds.minZ - z) / dz
+            val exit = minOf(exitX, exitZ)
+
+            fun check(gap: Float) {
+                val eyeX = x + (exit + gap) * dx
+                val eyeZ = z + (exit + gap) * dz
+                bounds.placeGlowFront(eyeX, eyeZ, front, x, z)
+                val angle = Math.toRadians(front.yawDeg.toDouble())
+                val nx = sin(angle).toFloat()
+                val nz = cos(angle).toFloat()
+                val edgeX = if (nx > 0f) bounds.maxX else bounds.minX
+                val edgeZ = if (nz > 0f) bounds.maxZ else bounds.minZ
+                val clearance = (front.x - edgeX) * nx + (front.z - edgeZ) * nz
+                val depth = (eyeX - front.x) * dx + (eyeZ - front.z) * dz
+                val eyeGap = hypot(eyeX - eyeX.coerceIn(bounds.minX, bounds.maxX), eyeZ - eyeZ.coerceIn(bounds.minZ, bounds.maxZ))
+                assertTrue("$name halo crosses the footprint at $gap m", clearance >= -1e-4f)
+                assertTrue("$name halo is behind the eye at $gap m", depth > 0f)
+                if (eyeGap >= 0.06f) assertTrue("$name halo is too close at $gap m", depth >= 0.06f - 1e-4f)
+                if (depth < 0.06f - 1e-4f) assertEquals("$name halo must lie on the surface", 0f, clearance, 1e-4f)
+                if (gap == 8f && eyeGap >= 1f) assertTrue("$name distant halo turned away", dx * nx + dz * nz > 0.99f)
+            }
+
+            for (gap in listOf(0.3f, 0.6f, 1f, 2f, 4f, 8f)) check(gap)
+            check(0.01f)
+            for (step in 1..160) {
+                previous.x = front.x
+                previous.z = front.z
+                previous.yawDeg = front.yawDeg
+                check(0.01f + step * 0.005f)
+                assertTrue("$name halo jumped on approach", hypot(front.x - previous.x, front.z - previous.z) < 0.12f)
+                val turn = Math.toRadians((front.yawDeg - previous.yawDeg).toDouble())
+                assertTrue("$name halo snapped around a corner at step $step", cos(turn) > 0.8)
+            }
+        }
     }
 
     @Test

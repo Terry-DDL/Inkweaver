@@ -1,6 +1,7 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.paint.MoodPalette
 import dev.inkweaver.app.touch.Press
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.dot
@@ -28,21 +29,76 @@ class StoneTest {
     private fun points(mesh: StoneMesh) = List(mesh.positions.size / 3) { P3(mesh.positions[it * 3], mesh.positions[it * 3 + 1], mesh.positions[it * 3 + 2]) }
 
     @Test fun theStoneIsASmallRockThatFloats() {
-        for (land in StoneLand.entries) {
-            val stone = StoneShapes.stone(land)
+        for (land in StoneLand.entries) for (hour in StoneHour.entries) {
+            val stone = StoneShapes.stone(land, hour)
             val pot = StoneShapes.pot()
-            assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 6_000)
-            for (mesh in listOf(stone, pot, StoneShapes.mist())) {
+            val mist = StoneShapes.mist(hour)
+            val all = stone.triangles + pot.triangles + mist.triangles
+            assertTrue("$all triangles", all <= 2_600)
+            for (mesh in listOf(stone, pot, mist)) {
                 assertEquals(mesh.positions.size / 3 * 4, mesh.colors.size)
                 assertTrue(mesh.indices.all { it in 0 until mesh.positions.size / 3 })
             }
             val p = points(stone)
-            assertTrue("grass stands only a little over its top", p.maxOf { it.y } in 0.02f..0.1f)
-            assertEquals("it narrows to a point under it", -StoneShapes.DEPTH_M, p.minOf { it.y }, 0.06f)
-            val low = p.filter { it.y < -StoneShapes.DEPTH_M * 0.8f }
-            assertTrue("point", low.maxOf { it.x } - low.minOf { it.x } < 0.1f)
+            assertTrue("only small plants over its top", p.maxOf { it.y } in 0.01f..StoneShapes.POT_HIGH_M)
+            assertEquals("its foot", -StoneShapes.DEPTH_M, p.minOf { it.y }, 0.06f)
             val wide = (p.maxOf { it.x } - p.minOf { it.x }) * StoneShapes.SIZE
             assertTrue("about a third of a metre: $wide", wide in 0.28f..0.42f)
+        }
+    }
+
+    @Test fun theRockIsOneClosedBodyThatNarrowsToAFoot() {
+        for (land in StoneLand.entries) {
+            val rock = StoneShapes.body(land)
+            assertTrue("${rock.triangles}", rock.triangles in 800..1_100)
+            val edges = HashMap<Pair<Int, Int>, Int>()
+            val p = points(rock)
+            var volume = 0f
+            for (f in rock.indices.toList().chunked(3)) {
+                for (k in 0..2) edges.merge(f[k] to f[(k + 1) % 3], 1, Int::plus)
+                volume += p[f[0]].dot(p[f[1]].cross(p[f[2]])) / 6f
+            }
+            assertTrue("no plate and no hole: every edge has its other side", edges.all { (e, n) -> n == 1 && edges[e.second to e.first] == 1 })
+            assertTrue("seen from outside: $volume", volume > 0.01f)
+            fun wide(y: ClosedFloatingPointRange<Float>) = p.filter { it.y in y }.let { at -> at.maxOf { it.x } - at.minOf { it.x } }
+            val d = StoneShapes.DEPTH_M
+            assertTrue("shoulder over foot", wide(-0.3f * d..0f) > 1.6f * wide(-1.1f * d..-0.8f * d))
+        }
+    }
+
+    @Test fun theThingsStandOnItsTopAndNothingOfItBuriesThem() {
+        for (land in StoneLand.entries) {
+            val p = points(StoneShapes.stone(land))
+            val rock = points(StoneShapes.body(land))
+            for (thing in listOf(StoneThings.POT, StoneThings.SEAL)) {
+                fun near(at: List<P3>, far: Float) = at.filter { hypot(it.x - thing.x, it.z - thing.z) < far }
+                assertEquals("flat under it", 0f, near(rock, 0.09f).maxOf { it.y }, 0.003f)
+                assertTrue("not sunk in the moss", near(p, 0.035f).all { it.y < 0.02f })
+            }
+        }
+    }
+
+    @Test fun inAStormItIsDullAndGreyButNotNight() {
+        for (land in StoneLand.entries) {
+            fun colours(hour: StoneHour) = StoneShapes.stone(land, hour).colors.toList().chunked(4)
+            fun light(hour: StoneHour) = colours(hour).map { it[0] * 0.3f + it[1] * 0.59f + it[2] * 0.11f }.average()
+            fun colour(hour: StoneHour) = colours(hour).map { (it.take(3).max() - it.take(3).min()) / it.take(3).max().coerceAtLeast(1e-4f) }.average()
+            val day = light(StoneHour.DAY); val storm = light(StoneHour.STORM)
+            assertTrue("$land: storm $storm day $day", storm < 0.6 * day)
+            assertTrue("$land: storm $storm night ${light(StoneHour.NIGHT)}", storm > light(StoneHour.NIGHT))
+            assertTrue("$land: greyer", colour(StoneHour.STORM) < 0.85 * colour(StoneHour.DAY))
+        }
+        for (palette in MoodPalette.entries) assertEquals("$palette", palette.name.endsWith("STORM"), StoneHour.of(palette) == StoneHour.STORM)
+    }
+
+    @Test fun byNightItIsDark() {
+        for (land in StoneLand.entries) {
+            fun light(hour: StoneHour) = StoneShapes.stone(land, hour).colors.let { c -> (c.indices step 4).map { c[it] * 0.3f + c[it + 1] * 0.59f + c[it + 2] * 0.11f }.average() }
+            assertTrue("night ${light(StoneHour.NIGHT)} day ${light(StoneHour.DAY)}", light(StoneHour.NIGHT) < 0.45 * light(StoneHour.DAY))
+        }
+        for (palette in MoodPalette.entries) {
+            val hour = StoneHour.of(palette)
+            assertEquals("$palette", palette.name.endsWith("NIGHT"), hour == StoneHour.NIGHT)
         }
     }
 

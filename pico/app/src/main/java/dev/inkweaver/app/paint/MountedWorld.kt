@@ -51,6 +51,7 @@ internal class MountedWorld(
     prepared: PreparedKitScene,
 ) {
     val ground: Ground = prepared.ground
+    val palette = prepared.palette
     val terrain = prepared.terrain
     /** What stands in this world, for whatever else has to stand on its ground. */
     val obstacles = prepared.obstacles
@@ -791,19 +792,8 @@ internal class MountedWorld(
     }
 
     /** Ink at [p] = 0, all colours at 1. */
-    fun apply(p: Float, w: Float) {
-        show(p, w, height = { 1f }, lines = 1f)
-    }
-
-    /** One moment of the IW-82 handover in ink: strokes warm & loosen in water, new form gathers at full size (NO sinking/rising). */
-    fun leave(k: Float, w: Float, swell: Float) {
-        lastHandoverGlow = Metamorphosis.strokeGlow(k)
-        change(w, swell, { InkHandover.leavingInk(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.02f * k)
-    }
-
-    fun arrive(k: Float, w: Float, swell: Float) {
-        lastHandoverGlow = 0f
-        change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
+    fun apply(p: Float, w: Float, opening: Float = 1f) {
+        show(p, w, height = { 1f }, lines = 1f, opening = opening)
     }
 
     /** Same sweeping metamorphosis in colour (late answer): NO sinking/rising scenery, NO shrinking/growing body! */
@@ -839,15 +829,6 @@ internal class MountedWorld(
         return kotlin.math.hypot(head[0] - (at?.x ?: 0f), head[2] - (at?.z ?: 0f)) < subjectRadius * (life?.scale ?: 1f) + ARMS_LENGTH
     }
 
-    private fun change(w: Float, swell: Float, layerOpacity: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
-        root.enabled = true
-        val depth = swell.coerceIn(FLAT, 1f)
-        sculptureScale = Vector3(loose, loose, depth)
-        this.behind = behind
-        for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity, scale = Vector3.ONE)
-        show(0f, w, layerOpacity, lines)
-    }
-
     /** Back to the way it stands alone. */
     fun standAlone() {
         root.enabled = true
@@ -860,10 +841,10 @@ internal class MountedWorld(
         lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
     }
 
-    private fun show(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
+    private fun show(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float, opening: Float = 1f) {
         reflection?.let { r ->
             val k = smoothstep(0.02f, 0.28f, p)
-            val o = w * lines
+            val o = w * lines * opened(0f, opening)
             r.ink.components[ModelComponent::class.java]?.isVisible = k < 0.995f && o > 0.005f
             r.inkMat.setOpacity(if (k < 0.995f) o else 0f)
             r.color.components[ModelComponent::class.java]?.isVisible = k > 0.005f && o > 0.005f
@@ -879,24 +860,26 @@ internal class MountedWorld(
                 PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, heartGlowY, 0.35f), scale = Vector3(gs))
             }
         }
-        showScenery(p, w, height, lines)
+        showScenery(p, w, height, lines, opening)
         // Wind of the metamorphosis wave itself brushes swaying grass and leaves as pigment sweeps outward (IW-85).
         if (p in 0.06f..0.88f && kotlin.math.abs(p - lastWaveGustBloom) > 0.06f) {
             lastWaveGustBloom = p
             airField.pulse(0f, 0f, strength = 0.62f, durationSec = 0.95f, freqHz = 1.6f, dirX = 1f)
         }
-        seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
+        seaLight?.apply(p, w * height(PaintLayer.MIDDLE) * opened(MeadowMount.bloomWindowFor(PaintLayer.MIDDLE).first, opening))
         if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
-        letPetalsFall(p >= 0.995f && w >= 0.995f)
+        letPetalsFall(p >= 0.995f && w >= 0.995f && opening >= 1f)
     }
 
-    private fun showScenery(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
+    private fun opened(start: Float, opening: Float) = if (opening < 1f) Metamorphosis.openShare(start, opening) else 1f
+
+    private fun showScenery(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float, opening: Float) {
         for (b in group.batches) {
             val (a, z) = b.bloomWindow ?: MeadowMount.bloomWindowFor(b.layer)
             val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer)
-            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
+            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op * opened(a, opening))
         }
-        carpet?.rise(p, w * height(PaintLayer.NEAR))
+        carpet?.rise(p, w * height(PaintLayer.NEAR) * opened(MeadowMount.bloomWindowFor(PaintLayer.NEAR).first, opening))
         for (b in group.instancedBatches) {
             val (a, z) = b.bloomWindow
             val meta = fieldMetas[b]
@@ -910,7 +893,7 @@ internal class MountedWorld(
             val k = smoothstep(a, z, p)
             // In ink, blades and blossoms are a faint trace, not black splinters; they gain their weight with their colour.
             val trace = if (meta == null) 1f else inkShare(meta.isFlower, k)
-            PaintedBatchRenderer.applyInstancedBloom(b, k, w * height(b.layer) * trace)
+            PaintedBatchRenderer.applyInstancedBloom(b, k, w * height(b.layer) * trace * opened(a, opening))
         }
     }
 

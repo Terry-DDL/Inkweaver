@@ -46,6 +46,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -218,6 +219,9 @@ fun HomeStage(
     val worldCarry = remember { Entity().apply { setName("InkWorldCarry") } }
     val home = remember { arrayOf(Home()) }
     val carriedFrom = remember { arrayOf<Home?>(null) }
+    // What belongs to the desk hangs under this, and stands as high as the eyes were when one came to it (IW-397).
+    val deskRise = remember { Entity().apply { setName("InkDeskRise") } }
+    val deskHeight = remember { DeskHeight() }
     val carry: (Float) -> Unit = { left -> worldCarry.place(carriedFrom[0]?.let { home[0].holding(it, left) } ?: Home()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // The stage draws beside where the head tracking measures (IW-210). What is placed by the head hangs under this,
@@ -259,6 +263,7 @@ fun HomeStage(
     val storyJob = remember { arrayOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val hands = remember { HandStage(context) }
+    val density = LocalDensity.current.density
     // The signs of what a thing under the resting hand can do; made with the stage.
     val choosing = remember { arrayOfNulls<RestChoose>(1) }
     // What the system's pointer and the hand hold of the jade seal; either one holds it.
@@ -290,6 +295,11 @@ fun HomeStage(
     // Where the red seal is carried, in the home's metres, and where the jade seal stands.
     val carried = remember { arrayOfNulls<Vector3>(1) }
     val jadeAt = remember { arrayOfNulls<P3>(1) }
+    val standDesk = {
+        deskRise.components[TransformComponent::class.java]?.setPosition(Vector3(0f, deskHeight.rise, 0f))
+        paperDeskProp.standOn(deskHeight.rise)
+        Log.i(TAG, "desk rise=${deskHeight.rise}")
+    }
     val onEnterDrawing: () -> Unit = {
         // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
         if (!isEntered && deskFlow.depart()) {
@@ -494,6 +504,7 @@ fun HomeStage(
                     home[0] = Home.of(headView(hmdTracking), home[0], off.x, off.z)
                     carriedFrom[0] = old
                     homeRoot.place(home[0])
+                    if (deskHeight.take(headView(hmdTracking)?.y)) standDesk()
                 }
                 if (frame.paperOpacity <= 0.5f) { moveHome(); carry(1f) }
                 returnedAt[0] = inkState.revision
@@ -689,7 +700,7 @@ fun HomeStage(
         var under: WorldSceneController.Footing? = null
         var laid: List<Any>? = null
         var laidAt: P3? = null
-        var grownAsked: StoneLand? = null
+        var grownAsked: Pair<StoneLand, StoneHour>? = null
         var share = 0f
         while (isActive) {
             val now = withFrameNanos { it }
@@ -718,7 +729,7 @@ fun HomeStage(
             fun flyDust() {
                 val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
                 val at = Vector3(c.x, c.y, c.z)
-                val sheet = homeRoot.convertPositionTo(at, null) ?: at
+                val sheet = deskRise.convertPositionTo(at, null) ?: at
                 scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
             }
             // The burst seal begins the way back. Its place is that of the last frame, in which it was held.
@@ -739,7 +750,8 @@ fun HomeStage(
                 under?.let {
                     kept.ground = it.y
                     val grown = if (it.underWater) StoneLand.SEABED else if (it.sand) StoneLand.SAND else StoneLand.MEADOW
-                    if (grown != grownAsked) { grownAsked = grown; scope.launch { things.props.grow(grown) } }
+                    val next = grown to StoneHour.of(it.palette)
+                    if (next != grownAsked) { grownAsked = next; scope.launch { things.props.grow(next.first, next.second) } }
                 }
             }
             // Nothing of it is seen or touched before the world has its own colour.
@@ -843,6 +855,7 @@ fun HomeStage(
                 held?.z ?: mix(from?.z ?: (c.z + DeskLayout.SEAL_Z), target.z),
                 pitch = 90f * share, roll = firstPress.rockDeg(),
             )
+            paperDeskProp.sealHome(share <= 0f && held == null)
             things.first.glow(firstPress.hover * 0.8f)
             things.second.entity.stand(
                 c.x + DeskLayout.SECOND_SEAL_X, c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * restingPress.hover,
@@ -863,8 +876,9 @@ fun HomeStage(
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
             fun measured(at: Vector3): P3 {
-                val drawn = homeRoot.convertPositionTo(at, null) ?: at
-                return P3(drawn.x - off.x, drawn.y, drawn.z - off.z)
+                // What hangs under byHead is seen at its own numbers: the offset of the stage is not taken off a second time.
+                val drawn = deskRise.convertPositionTo(at, null) ?: at
+                return P3(drawn.x, drawn.y, drawn.z)
             }
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
@@ -873,9 +887,11 @@ fun HomeStage(
             val resting = Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + DeskSeals.HALF_M, c.z + DeskLayout.SEAL_Z)
             val dt = if (handsMs == 0L) 0f else ((nowMs - handsMs) / 1000f).coerceIn(0f, 0.1f)
             handsMs = nowMs
+            val busy = isEntered || proxyActive || inkState.activeStroke != null
+            if (deskHeight.step(headView(hmdTracking)?.y, dt, busy)) standDesk()
             val active = inkState.activeStroke?.points?.lastOrNull()
             val pen = if (!atDesk) null else active?.let {
-                val spot = PaperSpot(it.x / FreeInkState.PAPER_WIDTH + 0.5f, 0.5f - it.y / FreeInkState.PAPER_HEIGHT)
+                val spot = inkSpot(it.x, it.y, canvasBounds.width * density, canvasBounds.height * density)
                 measured(onSheet(spot, canvasBounds))
             }
             val being = if (isEntered && !frame.waitingInk) being()?.let(BeingSpace::of) else null
@@ -915,6 +931,8 @@ fun HomeStage(
                     jadeSeal = jadeAt[0],
                     being = being,
                     pen = pen,
+                    // On the way in, from the seal until the world stands in colour.
+                    away = !isReturning && if (isEntered) frame.bloomProgress < 1f else deskFlow.step == DeskStep.STAMPED,
                     far = { ray -> if (!isEntered) onPlane(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
                     open = !isEntered || aim?.let(::near) != null,
                     takes = if (isEntered) padHeld[0] else firstPress.pressing || pressWaits[0],
@@ -977,7 +995,7 @@ fun HomeStage(
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&
                     kotlin.math.abs(it.z - c.z) <= SEAL_OFF_SHEET_M
             } == true
-            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x + off.x, it.y, it.z + off.z), null) }
+            carried[0] = hands.sealAt?.let { deskRise.convertPositionFrom(Vector3(it.x, it.y, it.z), null) }
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
                 if (!press.stroke(hands.pettedBy ?: return@let)) return@let
@@ -1009,6 +1027,8 @@ fun HomeStage(
                 Lifecycle.Event.ON_RESUME -> {
                     hands.resume()
                     inFront[0] = true
+                    // A blank sheet may be met by another person, or by the same one now seated.
+                    if (!isEntered && inkState.strokes.isEmpty()) deskHeight.comeToDesk()
                     worldSound.setForeground(true)
                     val res = hmdTracking.start()
                     Log.i(TAG, "hmd_tracking start=$res support=${hmdTracking.supportState}")
@@ -1144,22 +1164,23 @@ fun HomeStage(
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             content.addEntity(homeRoot)
+            homeRoot.addChild(deskRise)
             worldController.paperPlace.build()
             homeRoot.addChild(worldController.paperPlace.root)
             homeRoot.addChild(worldCarry)
             worldCarry.addChild(worldController.rootEntity)
             worldSound.attachTo(homeRoot::addChild, worldController.rootEntity::addChild)
-            paperProxy.attachTo { homeRoot.addChild(it) }
+            paperProxy.attachTo { deskRise.addChild(it) }
             delay(STEP_MS)
-            paperDeskProp.attachTo { homeRoot.addChild(it) }
+            paperDeskProp.attachTo(context) { deskRise.addChild(it) }
             delay(STEP_MS)
-            homeRoot.addChild(paperEntity)
-            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl())
+            deskRise.addChild(paperEntity)
+            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl(paperDeskProp.thingSkin))
             desk[0] = onDesk
-            for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
+            for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) deskRise.addChild(thing)
             val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             onDesk.bowl.stand(c2.x + DeskLayout.BOWL_X, c2.y + DeskLayout.LEDGE_TOP, c2.z + DeskLayout.SEAL_Z)
-            homeRoot.addChild(deskPadsEntity)
+            deskRise.addChild(deskPadsEntity)
             delay(STEP_MS)
             deskFlow.start()
             // The second seal follows the head in stage metres, so it hangs in the stage itself.
@@ -1177,7 +1198,7 @@ fun HomeStage(
             val red = SealModels.mesh(SealKind.FIRST)
             lights += Next.RED_SEAL to light("RedSeal", red.positions, red.indices, DESK_LIGHT_M).also(onDesk.first.entity::addChild)
             val (pile, pileFaces) = pileShape()
-            val paper = light("Paper", pile, pileFaces, DESK_LIGHT_M).also(homeRoot::addChild)
+            val paper = light("Paper", pile, pileFaces, DESK_LIGHT_M).also(deskRise::addChild)
             PaintedBatchRenderer.setTransform(paper, pos = Vector3(c2.x, c2.y, c2.z))
             lights += Next.PAPER to paper
             // In the world the things are smaller and farther off: the light is wider there, in the things' own metres.
@@ -1216,7 +1237,7 @@ fun HomeStage(
             // They go with the desk.
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
-            paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
+            paperProxy.update(proxyActive, frame, timeline.phase)
             paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
@@ -1224,7 +1245,7 @@ fun HomeStage(
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
-                    deferPlacement = true,
+                    deferPlacement = true, opening = frame.opening, openSolid = frame.openSolid,
                 )
                 worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

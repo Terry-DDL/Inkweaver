@@ -21,6 +21,9 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         var again = 0f
         var much = 1f
         var times = 0
+        var shineAt = -1f
+        var shineFrom = 0f
+        var shine = 0f
     }
 
     private val runs = Array(rules.size) { Run() }
@@ -33,12 +36,13 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     private var lastTouch = -10f
 
     /** True while anything moves, glows or waits to start. */
-    val busy: Boolean get() = runs.any { it.active || it.waiting >= 0f }
+    val busy: Boolean get() = runs.any { it.active || it.waiting >= 0f || it.shineAt >= 0f }
 
     /** True while the picture differs from rest. */
-    val visible: Boolean get() = values.any { it != 0f }
+    val visible: Boolean get() = values.any { it != 0f } || runs.any { it.shine > 0f }
 
     fun value(i: Int): Float = values[i]
+    internal fun shine(i: Int): Float = runs[i].shine
 
     /**
      * A touch nearest to the part [tag] ("" for no particular part). Rules of that part and of the whole answer; if none
@@ -59,6 +63,13 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     fun choose(i: Int) {
         val run = runs[i]
         val r = rules[i]
+        if (r.kind == ActKind.LIGHT) {
+            // A chosen shine adds to the light already there. Its own trigger still controls the steady light.
+            run.shineFrom = run.shine
+            run.shineAt = 0f
+            onFire(r)
+            return
+        }
         release(r)
         if (run.active && isSpin(r)) return
         if (run.active && r.stay && !run.returning) sendBack(i) else begin(i)
@@ -202,6 +213,11 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         for (i in rules.indices) {
             val r = rules[i]
             val run = runs[i]
+            if (run.shineAt >= 0f) {
+                run.shineAt += dt
+                run.shine = LifeWorldFx.glowStrength(run.shineAt, run.shineFrom)
+                if (run.shineAt >= LifeWorldFx.GLOW_SECONDS) run.shineAt = -1f
+            }
             if (r.on == ActWhen.TIME && before <= r.delay && clock > r.delay) start(i)
             if (r.every > 0f && wasNear) {
                 run.again -= dt
@@ -255,6 +271,9 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     fun reset() {
         for (run in runs) {
             run.active = false; run.returning = false; run.waiting = -1f; run.at = 0f; run.from = 0f; run.chained = false; run.again = 0f; run.much = 1f; run.times = 0
+            run.shineAt = -1f
+            run.shineFrom = 0f
+            run.shine = 0f
         }
         values.fill(0f)
         touches.clear()

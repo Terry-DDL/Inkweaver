@@ -33,6 +33,12 @@ internal class Batches {
     private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean, val sways: Boolean, val smoothSkin: Boolean)
 
     private val all = LinkedHashMap<Key, BatchBuffer>()
+    private val groundLights = LinkedHashMap<PaintLayer, BatchBuffer>()
+
+    /** Terrain light is drawn with the scenery and stays outside every item's vertex range. */
+    fun groundLight(layer: PaintLayer): BatchBuffer = groundLights.getOrPut(layer) {
+        BatchBuffer(PaintTexture.GRAIN, layer, transparent = true, twoSided = true)
+    }
 
     fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false, sways: Boolean = false, smoothSkin: Boolean = false) =
         all.getOrPut(Key(texture, layer, clear, open, sways, smoothSkin)) {
@@ -45,7 +51,7 @@ internal class Batches {
         all.values.filterNot { it === except }.associateWith { it.vertexCount }
 
     /** Solid things first, then leaves and mist from the far layer to the near one. [built] learns which batch came of which buffer. */
-    fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = all.values
+    fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = (all.values + groundLights.values)
         .sortedWith(compareBy({ it.transparent }, { if (it.transparent) -it.layer.ordinal else it.layer.ordinal }, { it.texture.ordinal }))
         .mapNotNull { buffer -> buffer.build()?.also { built?.put(buffer, it) } }
 }
@@ -66,7 +72,7 @@ internal class Placer(
     val palette: MoodPalette,
     val out: Batches,
     composed: Boolean = false,
-    land: Land = Land.FLAT,
+    private val land: Land = Land.FLAT,
 ) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     /** A drawn cloud flattened into a bank beside a peak. */
@@ -96,6 +102,7 @@ internal class Placer(
     }
 
     fun add(mesh: ItemMesh, nearOutline: ((PaintedBatch) -> Unit)? = null) {
+        val paperLight = Buildings.lighting(p.item.kind, palette, ::place)
         val warm = nearOutline?.let { NearOutline.buffer(layer, sways) }
         val paintedLines = warm != null && mesh.pieces.any { it.line > 0f && !it.clear }
         for (piece in mesh.pieces) {
@@ -133,7 +140,8 @@ internal class Placer(
                 }
                 else -> piece.pigment
             }
-            val paint = painter.paint(positions, normals, pigment, viewer, local, piece.brush)
+            val paint = paperLight?.paint(painter, piece, pigment, positions, normals, viewer, local)
+                ?: painter.paint(positions, normals, pigment, viewer, local, piece.brush)
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
             out.of(PaintTexture.GRAIN, layer, piece.clear, open = piece.open, sways = sways).addMetric(positions, normals, m.indices, paint)
@@ -143,6 +151,7 @@ internal class Placer(
             }
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
+        paperLight?.ground(out, layer, land)
         if (warm != null) warm.build()?.let { nearOutline?.invoke(it) }
         val sea = palette.water != null
         val seaLight = if (sea) Painter.refractSeaLight(painter.light) else painter.light
