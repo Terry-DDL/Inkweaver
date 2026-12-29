@@ -199,6 +199,9 @@ fun HomeStage(
     var proxyActive by remember { mutableStateOf(false) }
     var isReturning by remember { mutableStateOf(false) }
     var unseen by remember { mutableStateOf(false) }
+    // Just after the way back: the painted sheet stays until the panel is seen.
+    var handOver by remember { mutableStateOf(false) }
+    LaunchedEffect(handOver) { if (handOver) { delay(PaperProxyOverlay.HAND_OVER_MS); handOver = false } }
     val returnedAt = remember { intArrayOf(0) }
     var canvasBounds by remember { mutableStateOf(CanvasPanelBounds()) }
 
@@ -456,7 +459,7 @@ fun HomeStage(
     LaunchedEffect(isEntered, entrySnapshot) {
         if (isEntered) {
             val snap = entrySnapshot ?: return@LaunchedEffect
-            proxyActive = true
+            proxyActive = true; handOver = false
             carriedFrom[0] = null; carry(0f)
             with(driver) {
                 runEnter(
@@ -517,6 +520,7 @@ fun HomeStage(
                     carry(1f - next.worldGather)
                 }
                 Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
+                handOver = true
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
@@ -1225,9 +1229,10 @@ fun HomeStage(
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val panel = sheetPanel(
                 deskFlow.step, proxyActive, w,
-                comingBack = isReturning && !deskFlow.ended, drawnSince = inkState.revision != returnedAt[0], swift = deskFlow.swift && !deskFlow.blankComing,
+                comingBack = isReturning && !deskFlow.ended && PaperProxyOverlay.sheetWhole(frame.paperOpacity), drawnSince = inkState.revision != returnedAt[0], swift = deskFlow.swift && !deskFlow.blankComing,
             )
-            unseen = panel == SheetPanel.UNSEEN
+            // Away too: it must not come back still showing the sheet.
+            unseen = panel != SheetPanel.SHOWN
             val showRealPanel = panel != SheetPanel.AWAY
             paperEntity.components[TransformComponent::class.java]?.apply {
                 if (showRealPanel) { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
@@ -1239,8 +1244,8 @@ fun HomeStage(
             // They go with the desk.
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
-            paperProxy.update(proxyActive, frame, timeline.phase)
-            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive,
+            paperProxy.update(proxyActive, frame, timeline.phase, held = handOver, panelShown = panel == SheetPanel.SHOWN)
+            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive && !handOver,
                 rods = !proxyActive || isReturning || frame.waySec < CocoonMotion.FIRST_FROM)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)

@@ -44,9 +44,31 @@ import dev.inkweaver.app.paint.WorldTextures
  * and `buildSmoothStrokePath` functions as the live Xuan paper panel (single implementation).
  */
 internal class PaperProxyOverlay {
-    private companion object {
+    companion object {
         /** Each band is thinner than the scroll that hides its edge. */
-        const val STRIPS = 24
+        private const val STRIPS = 24
+
+        /** So far the painted sheet stands before the live panel while the one hands over to the other. */
+        private const val HAND_OVER_LIFT = 0.002f
+
+        /** So long the painted sheet stays after the way back: the panel needs some frames until it is seen. */
+        const val HAND_OVER_MS = 250L
+
+        /**
+         * On the way back the panel comes to its place only behind a whole painted sheet: unseen, it still hides
+         * what lies behind it, and what it last showed may be seen for a moment.
+         */
+        fun sheetWhole(paperOpacity: Float): Boolean = paperOpacity >= 0.999f
+
+        /**
+         * How much of the painted sheet is seen. [active]: a way is under way, and it has [share]. [held]: the way back
+         * is just over, and it stays whole until the panel, where [shown] says it belongs, is seen.
+         */
+        fun paintedShare(active: Boolean, held: Boolean, shown: Boolean, share: Float): Float = when {
+            active -> share
+            held && shown -> 1f
+            else -> 0f
+        }
     }
 
     private val sampler = WorldTextures.makeClampSampler()
@@ -201,7 +223,7 @@ internal class PaperProxyOverlay {
         return image.asAndroidBitmap()
     }
 
-    fun update(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase) {
+    fun update(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, held: Boolean, panelShown: Boolean) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         showWayIn(proxyActive, frame, phase)
         // The sheet with its border and shade is gone before paper grows beside it, so that the bare paper under it,
@@ -211,11 +233,13 @@ internal class PaperProxyOverlay {
         } else {
             frame.paperOpacity.coerceIn(0f, 1f)
         }
-        val showProxy = proxyActive && sheet > 0.005f
+        val seen = paintedShare(proxyActive, held, panelShown, sheet)
+        val showProxy = seen > 0.005f
+        val lift = if (held || phase == EnterWorldTimeline.Phase.RETURNING) HAND_OVER_LIFT else 0f
         proxyEntity?.let { ent ->
             ent.components[ModelComponent::class.java]?.isVisible = showProxy
-            proxyMat?.setOpacity(if (showProxy) sheet else 0f)
-            if (showProxy) PaintedBatchRenderer.setTransform(ent, pos = Vector3(c.x, c.y, c.z))
+            proxyMat?.setOpacity(if (showProxy) seen else 0f)
+            if (showProxy) PaintedBatchRenderer.setTransform(ent, pos = Vector3(c.x, c.y, c.z + lift))
         }
     }
 
