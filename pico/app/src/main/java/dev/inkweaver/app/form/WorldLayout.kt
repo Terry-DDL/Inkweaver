@@ -744,6 +744,11 @@ class WorldLayout private constructor(
             val set = ArrayList<WorldItem>()
             loose.forEachIndexed { rank, i ->
                 val house = items[i]
+                // The nearest stays if it is near and in view already: it has its place.
+                if (rank == 0 && abs(bearing(house)) <= VILLAGE_VIEW && fromStart(house.x, house.z) <= VILLAGE_NEAR + 3f) {
+                    set.add(house)
+                    return@forEachIndexed
+                }
                 val u = rank.toFloat() / (loose.size - 1)
                 val wanted = VILLAGE_NEAR * (VILLAGE_FAR / VILLAGE_NEAR).pow(u) + (dice.next() - 0.5f) * 2f
                 val own = atan2(house.x, VIEWER_Z - house.z)

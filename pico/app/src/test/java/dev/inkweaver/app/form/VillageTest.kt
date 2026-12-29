@@ -80,6 +80,21 @@ class VillageTest {
     }
 
     @Test
+    fun aDrawnHouseThatStandsNearInViewStaysNear() {
+        val places = listOf(-9f to -8f, 0f to -10f, 9f to -8f).map { Placement(WorldKind.HOUSE, it.first, it.second, 1f) }
+        val plan = WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), places)
+        val design = FormDesign("", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(), plan)
+        val rng = Random(TestSeed.value)
+        repeat(8) {
+            val seed = rng.nextLong(1, 1_000_000)
+            val near = houses(WorldLayout.of(design, seed)).count {
+                WorldLayout.fromStart(it.x, it.z) < 14f && abs(atan2(it.x, WorldLayout.VIEWER_Z - it.z)) <= 0.9f
+            }
+            assertTrue("no house near in view at $seed", near >= 1)
+        }
+    }
+
+    @Test
     fun noTwoOfThreeHousesAreAlikeAndTheRequestKeepsItsNumber() {
         for (case in cases()) {
             val layout = WorldLayout.of(case.design, case.seed)
