@@ -428,6 +428,50 @@ class DrawnPeaksTest {
         }
     }
 
+    @Test
+    fun drawnPeakFootDepthMatchesSolidShareAndLeavesRoomForSetPieces() {
+        val random = Random(TestSeed.value)
+        for (variant in 0 until WorldKit.variants(WorldKind.MOUNTAIN)) {
+            var frontSum = 0.0
+            val runs = 12
+            repeat(runs) {
+                val seed = random.nextLong(1L, 1_000_000L)
+                val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level = 0, seed = seed, drawn = true)
+                val pos = mesh.pieces.first().mesh.positions
+                val maxZ = (0 until pos.size step 3).maxOf { pos[it + 2] }
+                assertTrue("variant $variant seed $seed rock depth $maxZ too shallow for solidPart=$solidPart", maxZ >= 0.54f)
+                assertTrue("variant $variant seed $seed rock depth $maxZ exceeds reach", maxZ <= 0.95f)
+                frontSum += maxZ
+            }
+            val meanMaxZ = frontSum / runs
+            assertTrue("variant $variant mean rock depth $meanMaxZ outside 0.60..0.82", meanMaxZ in 0.60..0.82)
+        }
+
+        // Multi-peak drawn landscapes across random seeds must leave room beside the peaks for at least 5 set pieces.
+        repeat(12) { trial ->
+            val span = 9f + random.nextFloat() * 4f
+            val nearZ = -31f - random.nextFloat() * 3f
+            val mountains = listOf(
+                """{"k":"mountain","x":${-28f + random.nextFloat() * 6f},"z":$nearZ,"s":${12f + random.nextFloat() * 2f}}""",
+                """{"k":"mountain","x":${-14f + random.nextFloat() * 6f},"z":${nearZ - 2f},"s":${15f + random.nextFloat() * 2f}}""",
+                """{"k":"mountain","x":${-36f + random.nextFloat() * 6f},"z":${nearZ - span},"s":${16f + random.nextFloat() * 2f}}""",
+                """{"k":"mountain","x":${16f + random.nextFloat() * 6f},"z":${nearZ - span + 2f},"s":${13f + random.nextFloat() * 2f}}""",
+            )
+            val props = listOf(
+                """{"k":"house","x":5.5,"z":-11,"s":1.15}""",
+                """{"k":"pine","x":9.5,"z":-10.5,"s":1.2}""",
+                """{"k":"rock","x":-6.5,"z":-11,"s":1.2}""",
+                """{"k":"willow","x":-8.5,"z":-13.5,"s":1}""",
+            )
+            val design = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[${(mountains + props).joinToString()}]}}""")
+            val seed = random.nextLong()
+            val world = FormEngine.build(design, seed, PaintLimits.FORM).world
+            if (world.land.summit) return@repeat
+            val placed = world.items.drop(world.planned).filter { it.piece in 1..20 }.groupBy { it.piece }
+            assertTrue("trial $trial (seed=$seed) left room for only ${placed.size} set pieces", placed.size >= 5)
+        }
+    }
+
     private fun paint(ground: String, seed: Long, vararg places: String): PaintedWorld {
         val design = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"$ground","place":[${places.joinToString()}]}}""")
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed)
