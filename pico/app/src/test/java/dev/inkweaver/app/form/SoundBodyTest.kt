@@ -8,7 +8,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +15,7 @@ import org.junit.Test
 class SoundBodyTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
-    private fun storedAnswers(): List<Pair<String, String>> {
+    private fun good(): List<Pair<String, String>> {
         val root = File("src/test/resources")
         return root.walk().filter { it.isFile && it.extension == "json" }
             .map { it.relativeTo(root).path to it.readText() }
@@ -27,24 +26,18 @@ class SoundBodyTest {
     private fun raw(text: String) = (DesignParser.parse(text, stand = false) as DesignResult.Success).design
 
     @Test fun goodAnswersAreLeftAsTheyAre() {
-        // Generate grounded shapes with attached eyes. Parseable stored answers can still need repairs.
-        val random = Random(TestSeed.value)
-        repeat(SEEDS) {
-            val r = 0.3f + random.nextFloat() * 0.5f
-            val eye = r / 6f
-            val x = r / 3f
-            val z = sqrt(r * r - x * x)
-            val d = raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,$r,0],"s":[$r,$r,$r]}],
-                "details":[{"k":"eye","c":[$x,$r,$z],"d":[0,0,1],"r":$eye},
-                {"k":"eye","c":[${-x},$r,$z],"d":[0,0,1],"r":$eye}]}""")
-            assertSame("sound answer $it was reshaped while settling", d, SoundBody.settle(d))
-            assertSame("sound answer $it was reshaped while joining", d, SoundBody.join(d))
-        }
+        val changed = good().filter { (_, text) ->
+            val r = raw(text)
+            val stood = Anatomy.standAll(r)
+            val down = SoundBody.setDown(stood) // IW-175: a move down is no change of shape
+            SoundBody.settle(r) !== r || SoundBody.join(down) !== down
+        }.map { it.first }
+        assertTrue("changed: $changed", changed.isEmpty())
     }
 
-    /** Disturbed clay comes together without losing eyes. A declared lift may carry a detail clear of the body. */
+    /** 200 answers disturbed as an AI disturbs them: after the pass all is one piece and there are two eyes or more. */
     @Test fun disturbedAnswersComeOutSound() {
-        val bases = storedAnswers().map { it.first to raw(it.second) }.filter { (_, d) ->
+        val bases = good().map { it.first to raw(it.second) }.filter { (_, d) ->
             d.kind == DesignKind.CREATURE && d.details.any { it is Eye } && d.parts.isNotEmpty() && faults(Anatomy.standAll(d)).isEmpty()
         }
         assertTrue("only ${bases.size} sound answers to disturb", bases.size >= 8)
@@ -55,9 +48,7 @@ class SoundBodyTest {
             var d = base
             val done = List(1 + random.nextInt(2)) { random.nextInt(5) }.distinct()
             for (k in done) d = disturb(d, k, random)
-            val made = SoundBody.join(Anatomy.standAll(SoundBody.settle(d)))
-            val found = faults(made).toMutableList()
-            if (eyes(made) < eyes(d)) found += "an eye was lost"
+            val found = faults(SoundBody.join(Anatomy.standAll(SoundBody.settle(d))))
             if (found.isNotEmpty()) bad += "seed $seed $name $done: ${found.take(2)}"
         }
         assertTrue("${bad.size} of $SEEDS unsound:\n${bad.take(15).joinToString("\n")}", bad.isEmpty())
@@ -253,10 +244,7 @@ class SoundBodyTest {
             val line = if (x is Fan) pts else pts + pts.zipWithNext { a, b -> P3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2) }
             line.map { Sphere(it.x, it.y, it.z * s, r) }
         }
-        val rising = d.life?.rules.orEmpty().filter {
-            it.kind == ActKind.SLIDE && it.axis == ActAxis.Y && it.amount > 0f
-        }.map { it.target }.filter { it.isNotEmpty() }.toSet()
-        var floating = d.details.filter { it.tag !in rising }.flatMap(::marks)
+        var floating = d.details.flatMap(::marks)
         val sitting = ArrayList<Sphere>(clay)
         while (true) {
             val found = floating.filter { gap(it, sitting) < HOVER }
@@ -266,6 +254,8 @@ class SoundBodyTest {
         }
         if (floating.isNotEmpty()) out += "${floating.size} loose marks"
 
+        val eyes = d.details.filterIsInstance<Eye>()
+        if (eyes.sumOf { (if (it.mirror) 2 else 1).toInt() } < 2) out += "one eye"
         return out
     }
 

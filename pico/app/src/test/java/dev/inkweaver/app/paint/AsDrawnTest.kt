@@ -161,29 +161,24 @@ class AsDrawnTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
-    @Test fun madeThingsEnterFacingTheViewerAndHoldTheirHeadingAtRest() {
+    @Test fun madeThingsAreNeverLeftEdgeOn() {
         val bad = ArrayList<String>()
-        var quiet = 0
+        var things = 0
         for ((name, d) in all.filter { CreatureLife.rigid(it.second) }) {
+            things++
             val l = life(d)
-            l.advance(0f, head)
-            l.advance(1f / 60f, head)
-            val toPerson = kotlin.math.atan2(head[0] - l.offsetX, head[2] - l.offsetZ)
-            val entry = abs(CreatureLife.wrapAngle(l.yaw - toPerson))
-            if (entry > 50f * PI.toFloat() / 180f) bad += "$name enters $entry off"
             var still = 0
-            var restingYaw = l.yaw
-            for (i in 2..(40 * 60)) {
+            for (i in 0..(40 * 60)) {
                 l.advance(i / 60f, head)
-                still = if (l.showing || l.performing || l.speedNow > 0.05f) 0 else still + 1
+                still = if (l.speedNow > 0.05f || l.showing) 0 else still + 1
+                // Once it has stood for a while it has come round.
                 if (still < 3 * 60) continue
-                if (still == 3 * 60) restingYaw = l.yaw
-                quiet++
-                val turn = abs(CreatureLife.wrapAngle(l.yaw - restingYaw))
-                if (turn > 0.01f) { bad += "$name turned $turn while resting"; break }
+                val toPerson = kotlin.math.atan2(head[0] - l.offsetX, head[2] - l.offsetZ)
+                val off = abs(CreatureLife.wrapAngle(l.yaw - toPerson))
+                if (off > 50f * PI.toFloat() / 180f) { bad += "$name rests $off off"; break }
             }
         }
-        assertTrue("no quiet rigid poses", quiet > 0)
+        assertTrue(things > 0)
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 

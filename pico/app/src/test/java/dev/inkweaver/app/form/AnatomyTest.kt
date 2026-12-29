@@ -5,7 +5,6 @@ import dev.inkweaver.app.paint.BodyBend
 import kotlin.math.cos
 import kotlin.math.sin
 import dev.inkweaver.app.paint.CreatureLife
-import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
@@ -330,46 +329,48 @@ class AnatomyTest {
     @Test
     fun standingTwiceChangesNothingMore() {
         for ((name, text) in stored() + madeUp()) {
-            val d = Anatomy.stand(read(text, stand = false))
+            val d = read(text)
             assertSame(name, d, Anatomy.stand(d))
         }
     }
 
-    private class Watched(val tiltMean: Float, val tiltHeld: Float, val neck: Float)
+    private class Watched(val tiltMean: Float, val tiltHeld: Float, val angle: Float, val neck: Float)
 
     /** A minute with somebody standing a few steps off to one side. */
     private fun watch(d: FormDesign, seed: Long): Watched {
         val front = BodyFront.angle(d)
-        val life = CreatureLife(
-            d, 0.8f, emptyList(), seed, frontX = if (cos(front) < 0f) -1f else 1f,
-            legCount = PartRig.create(d, 0f, frontAngle = front)?.legCount ?: 0, frontAngle = front,
-        )
+        val life = CreatureLife(d, 0.8f, emptyList(), seed, frontX = if (kotlin.math.cos(front) < 0f) -1f else 1f, legCount = 4, frontAngle = front)
         val head = floatArrayOf(3f, 1.65f, 3.5f)
         val dt = 1f / 60f
         var tilt = 0f; var held = 0f; var longest = 0f; var most = 0f
+        val angles = ArrayList<Float>()
         for (i in 0 until 3600) {
             life.advance(i * dt, head)
             val roll = abs(CreatureLife.wrapAngle(life.rollDeg / CreatureLife.RAD_TO_DEG)) * CreatureLife.RAD_TO_DEG
             tilt += roll
-            // Only quiet, grounded poses are expected to keep an upright stance.
-            val quiet = life.speedNow < 0.05f && !life.isAirborne && !life.performing &&
-                !life.restsAcross && life.posture == Posture.DRAWN
-            held = if (quiet && roll > 3f) held + dt else 0f
+            // A body banking into a turn while it travels is not a head held aside.
+            held = if (roll > 3f && life.speedNow < 0.05f && !life.isAirborne) held + dt else 0f
             longest = maxOf(longest, held)
             most = maxOf(most, abs(life.headYaw) * CreatureLife.RAD_TO_DEG)
+            if (i > 600 && life.speedNow < 0.02f) {
+                val to = atan2(head[2] - life.offsetZ, head[0] - life.offsetX)
+                angles += abs(CreatureLife.wrapAngle(to - (front - life.yaw))) * CreatureLife.RAD_TO_DEG
+            }
         }
-        return Watched(tilt / 3600, longest, most)
+        angles.sort()
+        return Watched(tilt / 3600, longest, if (angles.isEmpty()) 0f else angles[angles.size / 2], most)
     }
 
     @Test
-    fun motionKeepsQuietBodiesLevelAndRespectsNeckReach() {
+    fun inMotionItLooksAheadUprightAndComesWithItsFront() {
         val bad = ArrayList<String>()
         for ((name, text) in stored() + madeUp().take(10)) {
             val d = read(text)
             if (d.kind != DesignKind.CREATURE || neck(d) == null) continue
             val w = watch(d, 3L)
-            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.neck > 60.5f) {
-                bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} neck=${w.neck}"
+            println("WATCH $name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}")
+            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.angle > 30f || w.neck > 60.5f) {
+                bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}"
             }
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
