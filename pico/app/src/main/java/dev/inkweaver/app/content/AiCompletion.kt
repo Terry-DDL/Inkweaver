@@ -54,8 +54,8 @@ internal class AiCompletion<S : Any>(
     private val lateMs: Long = 0L,
     /** True while the person reaches for Return: no standing world begins to change then, however long that lasts. */
     private val leaving: () -> Boolean = { false },
-    /** How long to hold the first world in ink while preparing an answer that already arrived. */
-    private val buildWaitMs: Long = 45_000L,
+    /** Only for a build that hangs: how long an answer that arrived may take to be made before the first world shows. */
+    private val buildWaitMs: Long = BUILD_WAIT_MS,
 ) {
     private enum class Step { IDLE, READY, MOUNTING, CHANGING }
 
@@ -98,6 +98,7 @@ internal class AiCompletion<S : Any>(
             val readyAnswer = answer.takeIf { received == true }
             val release = if (readyAnswer is AiResult.Designed) {
                 ahead.cancel()
+                timeline.holdForAnswer(generation, true)
                 launch {
                     delay(buildWaitMs)
                     if (!over) {
@@ -117,6 +118,7 @@ internal class AiCompletion<S : Any>(
                 spare = null
                 if (standsAfterAll()) return@coroutineScope
             }
+            timeline.holdForAnswer(generation, false)
             // Then the person's own version, by the same way. It gets no deadline: nothing comes after it.
             if (building) ahead.join() else ahead.cancel()
             val ready = spare?.also { spare = null }
@@ -131,6 +133,7 @@ internal class AiCompletion<S : Any>(
             // No answer and no failure in time: it may still come. A failure is final.
             if (received == null) changeLate(lateMs - asked.elapsedNow().inWholeMilliseconds)
         } finally {
+            timeline.holdForAnswer(generation, false)
             ahead.cancel()
             spare?.let { second.free(it.scene) }
         }
@@ -267,8 +270,10 @@ internal class AiCompletion<S : Any>(
     companion object {
         const val MOST_WAIT_FOR_QUIET_SECONDS = 10f
 
-        /** From Enter to the AI's answer. Below the 60 s of the bridge. */
-        const val ENTRY_DEADLINE_MS = 45_000L
+        /** From Enter to the AI's answer: an answer after 45 s is still in time. Below the 60 s of the bridge. */
+        const val ENTRY_DEADLINE_MS = 50_000L
+        /** A debug build took up to 51 s to make an answer's world. */
+        const val BUILD_WAIT_MS = 120_000L
         /** This long before the patience ends the own version is built. It took up to 14 s on the emulator. */
         const val AHEAD_MS = 20_000L
 

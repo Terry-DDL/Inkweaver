@@ -361,6 +361,36 @@ class AiCompletionTest {
     }
 
     @Test
+    fun anAnswerBeingBuiltHoldsTheTimeOutBack() = runBlocking {
+        val stage = Stage()
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() }, {})
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        // Far longer than the time out of the wait, in frames.
+        repeat((EnterWorldTimeline.WAIT_TIMEOUT_SECONDS * 2 / 0.05f).toInt()) { timeline.tick(0.05f); ai.frame() }
+        assertEquals("nothing but the answer may open", Phase.WAITING_INK, timeline.phase)
+        assertEquals(0f, timeline.bloomProgress, 0f)
+        stage.gate.complete(Unit)
+        repeat(400) { timeline.tick(0.05f); ai.frame() }
+        assertSame(cat, ai.shown)
+        asking.join()
+    }
+
+    @Test
+    fun anAnswerThatCannotBeBuiltGivesTheTimeOutBack() = runBlocking {
+        val stage = Stage(built = false)
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() }, {})
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        stage.gate.complete(Unit)
+        repeat(400) { timeline.tick(0.05f); ai.frame() }
+        assertEquals(Phase.STEADY, timeline.phase)
+        asking.join()
+    }
+
+    @Test
     fun aThrownAnswerGivesTheOwnBeing() = endsWell({ error("private words") })
 
     @Test
@@ -437,9 +467,9 @@ class AiCompletionTest {
     }
 
     @Test
-    fun theAnswerHasFortyFiveSecondsFromEnter() {
-        assertEquals(45_000L, AiCompletion.patienceMs(0))
-        assertEquals(40_000L, AiCompletion.patienceMs(5_000))
+    fun anAnswerAfterFortyFiveSecondsIsStillInTime() {
+        assertEquals(50_000L, AiCompletion.patienceMs(0))
+        assertEquals(45_000L, AiCompletion.patienceMs(5_000))
         assertEquals(0L, AiCompletion.patienceMs(60_000))
     }
 

@@ -137,6 +137,13 @@ class EnterWorldTimeline {
     /** When true, the timeline holds in [Phase.WAITING_INK] with zero colour until [onChange] or [releaseWait]. */
     var waitForAi: Boolean = false
 
+    /** True while an answer that has arrived is made into its world: the time out does not count against it. */
+    private var answerBuilding = false
+
+    fun holdForAnswer(forGeneration: Int, building: Boolean) {
+        if (forGeneration == generation) answerBuilding = building
+    }
+
     /** Incremented on every Enter or Return to invalidate stale async work. */
     var generation: Int = 0
         private set
@@ -176,6 +183,7 @@ class EnterWorldTimeline {
         mountedElapsedSec = 0f
         makingElapsedSec = 0f
         released = false
+        answerBuilding = false
         opening = 1f
         openSolid = 1f
         waySec = 0f
@@ -332,7 +340,7 @@ class EnterWorldTimeline {
                     makingElapsedSec += dt
                     bloomProgress = 0f
                     phase = if (mountedElapsedSec < TAKE_BACK_SECONDS) Phase.SWELL_AND_HOLD else Phase.WAITING_INK
-                    if (makingElapsedSec >= WAIT_TIMEOUT_SECONDS) released = true
+                    if (!answerBuilding && makingElapsedSec >= WAIT_TIMEOUT_SECONDS) released = true
                 } else {
                     val b = (mountedElapsedSec / BLOOM_SECONDS).coerceIn(0f, 1f)
                     bloomProgress = b
