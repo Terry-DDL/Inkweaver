@@ -4,8 +4,10 @@ import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintTexture
 import dev.inkweaver.app.paint.PaintedBatch
+import dev.inkweaver.app.paint.PaperPlaceTones
 import java.io.DataInputStream
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -17,13 +19,17 @@ import kotlin.math.sqrt
 internal object HandModel {
     private val light = P3(-0.38f, 0.85f, 0.36f).unit()!!
     private val ink = P3(0.095f, 0.061f, 0.046f)
-    /** Dull and neutral, dark enough to be seen on pale paper and on clouds. Linear colour. */
-    private val tone = P3(0.19f, 0.23f, 0.24f)
-    private val edge = P3(0.022f, 0.028f, 0.033f)
-    private const val SEE = 0.6f
-    private const val EDGE_SEE = 0.95f
+    /** A pale warm yellow with a brown line, chosen by the owner. Given as sRGB, kept as linear colour. */
+    private val tone = linear(0xF7E0AD)
+    private val edge = linear(0x805C33)
+    private const val SEE = 0.62f
+    /** How much less the skin lets through where it turns away from the eyes. */
+    private const val RIM = 0.10f
+    private const val EDGE_SEE = 0.75f
     private const val OUTLINE = 0.022f
     private const val FADE_M = 0.055f
+
+    private fun linear(hex: Int) = PaperPlaceTones.linear(hex).let { P3(it[0], it[1], it[2]) }
 
     /** The skin as it was modelled. */
     internal class Rest(
@@ -141,7 +147,8 @@ internal object HandModel {
         private val frames = FloatArray(26 * STRIDE)
         private var normals = FloatArray(0)
 
-        fun mesh(pose: HandPose): PaintedBatch {
+        /** [eyes] is where the skin is seen from; without it there is no rim. */
+        fun mesh(pose: HandPose, eyes: P3? = null): PaintedBatch {
             val rest = rest(pose.side)
             val out = batch?.takeIf { side == pose.side } ?: empty(rest).also {
                 batch = it
@@ -178,7 +185,15 @@ internal object HandModel {
             for (v in 0 until rest.count) {
                 val i = v * 3
                 val wash = 0.80f + 0.20f * ((normals[i] * light.x + normals[i + 1] * light.y + normals[i + 2] * light.z) * 0.5f + 0.5f)
-                val alpha = SEE * rest.fade[v]
+                val rim = if (eyes == null) 0f else {
+                    val x = eyes.x - p[i]
+                    val y = eyes.y - p[i + 1]
+                    val z = eyes.z - p[i + 2]
+                    val far = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
+                    val turned = 1f - abs(normals[i] * x + normals[i + 1] * y + normals[i + 2] * z) / far
+                    turned.coerceIn(0f, 1f).let { it * it }
+                }
+                val alpha = (SEE + RIM * rim) * rest.fade[v]
                 set(colors, v, tone, wash, 0f)
                 set(colors, v + rest.count, tone, wash, alpha)
                 set(colors, v + rest.count * 2, edge, 1f, EDGE_SEE * rest.fade[v])
@@ -247,7 +262,7 @@ internal object HandModel {
     /** Triangles of one layer of the surface. */
     internal val skinTriangles get() = rest(HandSide.RIGHT).faces.size / 3
 
-    fun mesh(pose: HandPose): PaintedBatch = Skin().mesh(pose)
+    fun mesh(pose: HandPose, eyes: P3? = null): PaintedBatch = Skin().mesh(pose, eyes)
 
     /** The shaft passes through the pinch midpoint. Tapered bristles point toward the writing surface. */
     /** Where the brush in this hand ends. */
