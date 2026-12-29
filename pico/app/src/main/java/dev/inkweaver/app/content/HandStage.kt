@@ -423,7 +423,7 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
             val sign = layout.places.getOrNull(i)
             entity.enabled = sign != null
             if (sign == null) continue
-            val area = sign.area()
+            val area = sign.signArea()
             val q = signQuat(sign.right, sign.up, sign.normal)
             val middle = sign.center + sign.up * ((area.top + area.bottom) / 2f)
             PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(area.halfW * 2f, area.top - area.bottom, PANE_THICK_M))

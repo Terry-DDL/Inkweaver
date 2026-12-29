@@ -120,7 +120,7 @@ class ChoiceSignsTest {
     fun theSameAreaGrowsASignAndTakesItsClick() {
         val layout = signs(listOf("Come closer", "Shine", "Spin"), SignV(0f, 1.2f, -3f), 0.3f, SignV(0f, 1.4f, 0f))
         layout.places.forEachIndexed { i, place ->
-            val area = place.area()
+            val area = place.signArea()
             val low = place.center + place.up * (area.bottom * 0.99f)
             assertEquals(i, ChoiceSignLayout.resting(layout, low))
             assertEquals(-1, ChoiceSignLayout.resting(layout, place.center + place.up * (area.bottom * 1.02f)))

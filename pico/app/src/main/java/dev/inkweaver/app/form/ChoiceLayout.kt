@@ -63,7 +63,7 @@ internal data class SignLayout(
 /** Where a sign hears the hand and the click: its picture and word at the size they have when grown. */
 internal class SignArea(val halfW: Float, val bottom: Float, val top: Float)
 
-internal fun SignPlace.area(): SignArea {
+internal fun SignPlace.signArea(): SignArea {
     val k = ChoiceSignLayout.HOVER_SCALE
     return SignArea(halfW * k, -(glyphH * 0.5f + wordGap + wordH) * k, glyphH * 0.5f * k)
 }
@@ -215,7 +215,7 @@ internal object ChoiceSignLayout {
             if (offPlane > reach) continue
             val x = signDot(rel, sign.right)
             val y = signDot(rel, sign.up)
-            val area = sign.area()
+            val area = sign.signArea()
             if (kotlin.math.abs(x) <= area.halfW && y <= area.top && y >= area.bottom) {
                 val dist = x * x + y * y
                 if (dist < bestDist) {

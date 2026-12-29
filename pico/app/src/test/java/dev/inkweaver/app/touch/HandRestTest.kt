@@ -131,7 +131,7 @@ class HandRestTest {
             val layout = ChoiceSignLayout.places(words.shuffled(random).take(1 + random.nextInt(3)), SignV(top.x, top.y, top.z), seen.halfWidth, SignV(eye.x, eye.y, eye.z), { it.length * 0.5f })
             val room = SignRoom(eye, seen, layout)
             for ((i, sign) in layout.places.withIndex()) {
-                val area = sign.area()
+                val area = sign.signArea()
                 // The side that faces away from the thing, at the top, the middle and the bottom of the grown sign.
                 val outward = if ((sign.center.x - top.x) * sign.right.x + (sign.center.z - top.z) * sign.right.z < 0f) -1f else 1f
                 for (y in listOf(area.top * 0.98f, 0f, area.bottom * 0.98f)) {
