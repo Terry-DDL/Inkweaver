@@ -167,6 +167,12 @@ class WorldSceneController {
     /** The world that now stands in its colours, or null: what was measured on one holds only for it. */
     val standingKey: Any? get() = colouredWorld()
 
+    /** The standing world's colour and sun, or null while it is still ink. */
+    fun standingMood(): Pair<MoodPalette, FloatArray>? {
+        val world = colouredWorld() ?: return null
+        return world.palette to world.sunDir
+    }
+
     /** In ink behind the paper a world is not yet one to stand on: nothing of its ground comes in colour before it. */
     private fun colouredWorld() = standing?.takeIf { worldVisible && lastBloomProgress >= 0.5f }
 

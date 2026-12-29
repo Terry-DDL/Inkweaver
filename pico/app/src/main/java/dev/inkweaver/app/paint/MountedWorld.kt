@@ -55,6 +55,9 @@ internal class MountedWorld(
     /** What stands in this world, for whatever else has to stand on its ground. */
     val obstacles = prepared.obstacles
     val underWater = prepared.palette.water != null
+    /** The hour this world was painted in, for the stone that floats beside it. */
+    val palette = prepared.palette
+    val sunDir = prepared.sunDir.copyOf()
     val nearGround: NearGroundKey = prepared.nearGround.key
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */

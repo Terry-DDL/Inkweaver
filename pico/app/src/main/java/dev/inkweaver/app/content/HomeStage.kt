@@ -690,6 +690,7 @@ fun HomeStage(
         var laid: List<Any>? = null
         var laidAt: P3? = null
         var grownAsked: StoneLand? = null
+        var skyAsked: Int? = null
         var share = 0f
         while (isActive) {
             val now = withFrameNanos { it }
@@ -739,7 +740,13 @@ fun HomeStage(
                 under?.let {
                     kept.ground = it.y
                     val grown = if (it.underWater) StoneLand.SEABED else if (it.sand) StoneLand.SAND else StoneLand.MEADOW
-                    if (grown != grownAsked) { grownAsked = grown; scope.launch { things.props.grow(grown) } }
+                    val mood = worldController.standingMood()
+                    val sky = if (mood == null) StoneSky.NOON else StoneSky.of(mood.first, mood.second)
+                    if (grown != grownAsked || sky.key() != skyAsked) {
+                        grownAsked = grown
+                        skyAsked = sky.key()
+                        scope.launch { things.props.grow(grown, sky) }
+                    }
                 }
             }
             // Nothing of it is seen or touched before the world has its own colour.

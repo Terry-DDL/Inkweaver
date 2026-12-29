@@ -46,21 +46,19 @@ internal class StoneThings : AutoCloseable {
     private val meshes = ArrayList<MeshResource>()
     private val solid = material(BlendingMode.OPAQUE, MaterialCullingMode.BACK, depthWrite = true)
     private val soft = material(BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false)
-    private val rocks = HashMap<StoneLand, ModelEntity>()
+    private val rocks = HashMap<Int, ModelEntity>()
+    private val glazes = HashMap<Int, ModelEntity>()
+    private val veils = HashMap<Int, ModelEntity>()
     private var land: StoneLand? = null
+    private var skyKey = Int.MIN_VALUE
     var closed = false
         private set
 
     init {
         root.addChild(pot)
         pot.stand(POT.x, POT.y, POT.z, scale = StoneShapes.THINGS)
-        pot.addChild(entity("InkPotGlaze", batch(StoneShapes.pot()), solid))
-        root.addChild(entity("InkStoneMist", batch(StoneShapes.mist()), soft))
-        // It leans in the pot, its hair up where the dark tip is seen. The axis runs from the handle's end to the tip.
-        val axis = BRUSH_AXIS
-        val across = axis.cross(P3(0f, 0f, 1f)).unit()!!
-        val grip = BRUSH_HELD
-        brush.addChild(entity("InkPotBrushShaft", HandModel.brushAlong(grip, axis, across, BRUSH_WIDE_M), solid))
+        // It leans in the pot, its hair up where the dark tip is seen. The glaze and the mist wait for the world's light.
+        brush.addChild(entity("InkPotBrushShaft", potBrush(), solid))
         pot.addChild(brush)
     }
 
@@ -68,16 +66,34 @@ internal class StoneThings : AutoCloseable {
      * The grass and the rock of the world it floats in. The rock is shaped beside the main thread, uploaded in
      * a frame of its own and kept: a land seen again costs nothing and nothing piles up.
      */
-    suspend fun grow(next: StoneLand) {
-        if (next == land) return
-        land = next
-        if (next !in rocks) {
-            val mesh = withContext(Dispatchers.Default) { StoneShapes.stone(next) }
+    suspend fun grow(next: StoneLand, sky: StoneSky = StoneSky.NOON) {
+        val key = sky.key()
+        val rockId = next.ordinal * 20_000 + key
+        if (next == land && key == skyKey && rockId in rocks && key in glazes && key in veils) return
+        if (rockId !in rocks) {
+            val mesh = withContext(Dispatchers.Default) { StoneShapes.stone(next, sky) }
             withFrameNanos { }
             if (closed) return
-            if (next !in rocks) rocks[next] = entity("InkStoneRock$next", batch(mesh), solid).also { it.enabled = false; root.addChild(it) }
+            if (rockId !in rocks) rocks[rockId] = entity("InkStoneRock$rockId", batch(mesh), solid).also { it.enabled = false; root.addChild(it) }
         }
-        rocks.forEach { (of, rock) -> rock.enabled = of == land }
+        if (key !in glazes) {
+            val mesh = withContext(Dispatchers.Default) { StoneShapes.pot(sky) }
+            withFrameNanos { }
+            if (closed) return
+            if (key !in glazes) glazes[key] = entity("InkPotGlaze$key", batch(mesh), solid).also { it.enabled = false; pot.addChild(it) }
+        }
+        if (key !in veils) {
+            val mesh = withContext(Dispatchers.Default) { StoneShapes.mist(sky) }
+            withFrameNanos { }
+            if (closed) return
+            if (key !in veils) veils[key] = entity("InkStoneMist$key", batch(mesh, veil = true), soft).also { it.enabled = false; root.addChild(it) }
+        }
+        if (closed) return
+        land = next
+        skyKey = key
+        rocks.forEach { (id, rock) -> rock.enabled = id == rockId }
+        glazes.forEach { (id, glaze) -> glaze.enabled = id == key }
+        veils.forEach { (id, veil) -> veil.enabled = id == key }
     }
 
     fun brushInPot(there: Boolean) { brush.enabled = there }
@@ -85,8 +101,7 @@ internal class StoneThings : AutoCloseable {
     /** Hangs the light of what comes next on the pot and on the brush in it, so that it goes where they go. */
     fun light(make: (name: String, positions: FloatArray, indices: IntArray) -> Entity): List<Entity> {
         val glaze = StoneShapes.pot()
-        val axis = BRUSH_AXIS
-        val shaft = HandModel.brushAlong(BRUSH_HELD, axis, axis.cross(P3(0f, 0f, 1f)).unit()!!, BRUSH_WIDE_M)
+        val shaft = potBrush()
         return listOf(
             make("Pot", glaze.positions, glaze.indices).also(pot::addChild),
             make("PotBrush", shaft.positions, shaft.indices).also(brush::addChild),
@@ -96,8 +111,9 @@ internal class StoneThings : AutoCloseable {
     private fun material(blending: BlendingMode, culling: MaterialCullingMode, depthWrite: Boolean) =
         PaintedBatchRenderer.makeMaterial(tex = null, sampler = null, blending = blending, culling = culling, depthWrite = depthWrite)
 
-    private fun batch(mesh: StoneMesh) = PaintedBatch(
+    private fun batch(mesh: StoneMesh, veil: Boolean = false) = PaintedBatch(
         PaintTexture.SOLID, PaintLayer.NEAR, mesh.positions, FloatArray(mesh.positions.size / 3 * 2), mesh.colors, FloatArray(0), mesh.indices,
+        transparent = veil, twoSided = veil,
     )
 
     private fun entity(name: String, batch: PaintedBatch, material: com.pico.spatial.core.ecs.resource.UnlitMaterial): ModelEntity {
@@ -127,6 +143,13 @@ internal class StoneThings : AutoCloseable {
         /** The brush is 0.3 m long on the stone; its width is what every measure of it goes by. */
         private const val BRUSH_WIDE_M = 0.3f / (HandModel.BRUSH_END + HandModel.BRUSH_TIP) / StoneShapes.THINGS
         private val BRUSH_HELD = BRUSH_FOOT + BRUSH_AXIS * (HandModel.BRUSH_END * BRUSH_WIDE_M)
+
+        /** The brush that stands in the pot, in the pot's own frame, dark at the tip. */
+        internal fun potBrush(): PaintedBatch {
+            val axis = BRUSH_AXIS
+            val across = axis.cross(P3(0f, 0f, 1f)).unit()!!
+            return HandModel.brushAlong(BRUSH_HELD, axis, across, BRUSH_WIDE_M)
+        }
 
         /** Where the brush stands in the pot of a stone at [stone], in stage metres. */
         fun brushHome(stone: StoneFloat): BrushAt {
