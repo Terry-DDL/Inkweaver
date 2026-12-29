@@ -82,6 +82,7 @@ internal data class SignLayout(
 internal object ChoiceSignLayout {
     const val SIGN_DEGREES = 4.5f
     const val WORD_DEGREES = 2f
+    const val HOVER_SCALE = 1.2f
     private const val WORD_GAP_OF_WORD = 0.28f
     private const val HAND_MARGIN_OF_GLYPH = 0.15f
     private const val PLANE_SLACK = 0.5f
@@ -644,7 +645,7 @@ class ChoiceSigns(parent: Entity) {
         val fade = alpha
         layout.places.forEachIndexed { i, place ->
             val on = i == hover && hover >= 0
-            val scale = if (on) HOVER_SCALE else 1f
+            val scale = if (on) ChoiceSignLayout.HOVER_SCALE else 1f
             val bright = if (on) 1f else REST_DIM
             val shown = fade * bright
             glyphs.getOrNull(i)?.let { piece ->
@@ -652,7 +653,7 @@ class ChoiceSigns(parent: Entity) {
                 turn(piece, place)
             }
             labels.getOrNull(i)?.let { piece ->
-                piece.show(fade, place.center.toVector(), Vector3(scale, scale, scale))
+                piece.show(shown, place.center.toVector(), Vector3(scale, scale, scale))
                 turn(piece, place)
             }
         }
@@ -691,7 +692,6 @@ class ChoiceSigns(parent: Entity) {
         val ARC = floatArrayOf(230f / 255f, 220f / 255f, 190f / 255f)
         const val BRUSH = 0.62f
         const val GLOW_WIDTH = 2.4f
-        const val HOVER_SCALE = 1.12f
         const val REST_DIM = 0.78f
         const val ARC_DIM = 0.9f
 

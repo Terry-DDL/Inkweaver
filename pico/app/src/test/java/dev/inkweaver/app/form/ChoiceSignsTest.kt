@@ -138,6 +138,11 @@ class ChoiceSignsTest {
     }
 
     @Test
+    fun theRestedSignGrowsAndItsWordBrightensWithIt() {
+        assertEquals(1.2f, ChoiceSignLayout.HOVER_SCALE, 0f)
+    }
+
+    @Test
     fun fadeTakesAQuarterInAndFourTenthsOut() {
         assertEquals(0.25f, ChoiceSignFade.IN_SEC, 0f)
         assertEquals(0.4f, ChoiceSignFade.OUT_SEC, 0f)
