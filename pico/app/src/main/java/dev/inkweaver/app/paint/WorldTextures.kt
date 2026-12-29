@@ -438,7 +438,7 @@ object WorldTextures {
         val w = source.width
         val h = source.height
         val shift = Math.floorMod(kotlin.math.round(panorama.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
-        if (shift == 0) return source
+        if (shift == 0 && panorama.grade == null) return source
         try {
             val color = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(color)
@@ -448,6 +448,13 @@ object WorldTextures {
             }
             strip(0, w - shift, shift)
             strip(w - shift, w, 0)
+            panorama.grade?.let { colors ->
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), android.graphics.Paint().apply {
+                    shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(), IntArray(colors.size) { colors[it] or (0xff shl 24) },
+                        SkyPanorama.GRADE_AT, android.graphics.Shader.TileMode.CLAMP)
+                    xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+                })
+            }
             return color
         } finally {
             source.recycle()

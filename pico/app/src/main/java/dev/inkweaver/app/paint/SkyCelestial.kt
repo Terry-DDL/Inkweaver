@@ -84,17 +84,22 @@ object SkyCelestial {
 
         val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
         // A 27 px radius in a 1080 px, 90 degree perspective view subtends atan(27/540).
-        val discR = if (paintedColor != null && !inkOnly && !moon) CELESTIAL_DIST * 0.05f
+        // The evening sun is where the eye goes first: larger, and its glow reaches well over the hills before it.
+        val evening = paintedColor != null && !inkOnly && !moon && mood == Mood.DUSK
+        val discR = if (evening) CELESTIAL_DIST * 0.064f
+            else if (paintedColor != null && !inkOnly && !moon) CELESTIAL_DIST * 0.05f
             else if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
         val lowPaintedSun = paintedColor != null && !inkOnly && !moon && (mood == Mood.DAWN || mood == Mood.DUSK)
         // The corona reaches above the ridgeline when the low disc is behind it.
         val glowR = discR * when {
+            evening -> 7f
             lowPaintedSun -> 4.8f
             moon -> 1.55f
             else -> 1.95f
         }
         val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.98f
         val glowAlpha = when {
+            evening -> 0.46f
             lowPaintedSun -> 0.23f
             moon -> 0.08f
             else -> 0.16f
