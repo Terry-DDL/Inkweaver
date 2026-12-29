@@ -54,7 +54,9 @@ internal class Placed(
 internal fun placedItems(items: List<WorldItem>, seed: Long): List<Placed> {
     val dice = Dice(seed * 7 + 3)
     return items.mapIndexed { idx, it ->
-        val v = (dice.next() * WorldKit.variants(it.kind)).toInt()
+        val roll = (dice.next() * WorldKit.variants(it.kind)).toInt()
+        // The village deals the houses of one world their members, so that no two are alike.
+        val v = if (it.member >= 0) it.member % WorldKit.variants(it.kind) else roll
         val off = dice.range(0f, 40f)
         val unique = it.kind == WorldKind.MOUNTAIN || it.kind == WorldKind.REEF_ARCH || it.kind == WorldKind.SCHOLAR_ROCK
         val bucket = if (unique) idx else v

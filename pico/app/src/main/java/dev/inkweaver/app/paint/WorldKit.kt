@@ -12,6 +12,7 @@ internal object WorldKit {
 
     fun variants(kind: WorldKind) = when (kind) {
         WorldKind.MOUNTAIN -> 4
+        WorldKind.HOUSE -> HouseCraft.VARIANTS
         WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.ROCK, WorldKind.REED,
         WorldKind.LOTUS, WorldKind.CLOUD,
         WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL,
@@ -64,7 +65,7 @@ internal object WorldKit {
             }
             WorldKind.CLOUD -> Terrain.cloud(b, variant)
             WorldKind.PAVILION -> Buildings.pavilion(b)
-            WorldKind.HOUSE -> Buildings.house(b)
+            WorldKind.HOUSE -> HouseCraft.house(b, variant)
             WorldKind.PAGODA -> Buildings.pagoda(b)
             WorldKind.BRIDGE -> Buildings.bridge(b)
             WorldKind.BOAT -> Buildings.boat(b)
@@ -128,6 +129,7 @@ internal object WorldKit {
             WorldKind.CAMPFIRE -> Caravan.campfire(b)
         }
         val mesh = b.build(kind.reach, kind.height)
+        if (kind == WorldKind.HOUSE) HouseCraft.weather(mesh, variant, seed)
         return if (kind == WorldKind.MOUNTAIN && habitat == WorldHabitat.DESERT && drawn && waterfall) {
             Mountains.desertWaterfall(mesh, level)
         } else mesh

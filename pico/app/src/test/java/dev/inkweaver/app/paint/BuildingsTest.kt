@@ -116,6 +116,18 @@ class BuildingsTest {
         }
     }
 
+    @Test
+    fun everyHouseOfTheFamilyShowsAWarmFrontWindowAtEveryDetailLevel() {
+        for (variant in 0 until HouseCraft.VARIANTS) for (level in 0..3) {
+            val batch = PaintedWorld.item(WorldKind.HOUSE, variant, level, palette = MoodPalette.NIGHT)
+                .first { it.texture == PaintTexture.GRAIN && !it.transparent }
+            val warm = (batch.colors.indices step 4).count {
+                batch.positions[it / 4 * 3 + 2] > 0.3f && batch.colors[it] > 0.62f && batch.colors[it + 2] < batch.colors[it] * 0.36f
+            }
+            assertTrue("House $variant at detail $level", warm > 0)
+        }
+    }
+
     private fun paint(placed: Placed, mesh: ItemMesh, palette: MoodPalette): List<PaintedBatch> {
         val out = Batches()
         Placer(placed, Painter(palette), palette, out).add(mesh)

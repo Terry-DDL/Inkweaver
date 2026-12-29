@@ -1,6 +1,8 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.TestSeed
+import dev.inkweaver.app.content.CocoonMotion
+import dev.inkweaver.app.content.EnterWorldTimeline
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -32,13 +34,63 @@ class PaperPlaceTonesTest {
     }
 
     @Test
-    fun theLandSoaksInFromTheHorizonOnce() {
-        for (part in InkPart.entries) {
-            assertTrue("$part at first", PaperPlaceTones.arrival(part, 0f) == 0f)
-            assertTrue("$part there", PaperPlaceTones.arrival(part, PaperPlaceTones.ARRIVAL) == 1f)
-            assertTrue("$part stays", PaperPlaceTones.arrival(part, 1000f) == 1f)
+    fun theLandSoaksOutwardFromBehindTheSheetOnce() {
+        val end = PaperPlaceTones.ARRIVAL + 1e-3f
+        val dice = Random(TestSeed.value)
+        for (part in InkPart.entries) for (band in 0 until PaperPlaceTones.BANDS) {
+            assertTrue("$part $band at first", PaperPlaceTones.arrival(part, band, 0f) == 0f)
+            assertTrue("$part $band there", PaperPlaceTones.arrival(part, band, end) == 1f)
+            assertTrue("$part $band stays", PaperPlaceTones.arrival(part, band, 1000f) == 1f)
+            repeat(50) {
+                val t = dice.nextFloat() * end
+                if (band > 0) assertTrue("$part $band at $t", PaperPlaceTones.arrival(part, band, t) <= PaperPlaceTones.arrival(part, band - 1, t))
+            }
         }
-        assertTrue(PaperPlaceTones.arrival(InkPart.FAR, 1f) > PaperPlaceTones.arrival(InkPart.NEAR, 1f))
+        assertTrue(PaperPlaceTones.arrival(InkPart.FAR, 0, 1f) > PaperPlaceTones.arrival(InkPart.NEAR, 0, 1f))
+        assertEquals("ahead", 0, PaperPlaceTones.band(0f, -5f))
+        assertEquals("behind", PaperPlaceTones.BANDS - 1, PaperPlaceTones.band(0f, 5f))
+    }
+
+    /** A whole way in and back by the real timeline, with frames of uneven length. */
+    private fun way(silk: Boolean, stay: Float, dice: Random, seen: (returning: Boolean, waySec: Float, desk: Float, share: Float) -> Unit) {
+        val timeline = EnterWorldTimeline()
+        fun tell(returning: Boolean) =
+            seen(returning, timeline.waySec, timeline.paperOpacity, PaperPlaceTones.landShare(timeline.paperOpacity, timeline.waySec, returning))
+        timeline.onEnter()
+        var time = 0f
+        while (time < stay) {
+            val dt = 0.005f + dice.nextFloat() * 0.03f
+            time += dt
+            if (time > 1.5f) timeline.onWorldUploaded(timeline.generation)
+            timeline.tick(dt)
+            tell(false)
+        }
+        timeline.onReturn(silk)
+        while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
+            timeline.tick(0.005f + dice.nextFloat() * 0.03f)
+            if (timeline.phase == EnterWorldTimeline.Phase.RETURNING) tell(true)
+        }
+        tell(false)
+    }
+
+    @Test
+    fun theLandIsGoneFromTheMomentTheSheetGrowsAndComesBackWithTheDesk() {
+        val dice = Random(TestSeed.value)
+        repeat(40) {
+            val silk = dice.nextBoolean()
+            val stay = 2f + dice.nextFloat() * 70f
+            var before = 1f
+            var back = 0f
+            way(silk, stay, dice) { returning, waySec, desk, share ->
+                val said = "seed=${TestSeed.value} silk=$silk stay=$stay way=$waySec returning=$returning"
+                if (!returning && waySec >= CocoonMotion.FIRST_FROM) assertTrue("$share of the land on the way in, $said", share == 0f)
+                if (returning) { assertEquals(said, desk, share, 0f); back = share }
+                assertTrue("a jump from $before to $share, $said", kotlin.math.abs(share - before) < 0.25f)
+                before = share
+            }
+            assertTrue("the land is back before the return ends, seed=${TestSeed.value}", back > 0.9f)
+            assertEquals(1f, before, 0f)
+        }
     }
 
     @Test

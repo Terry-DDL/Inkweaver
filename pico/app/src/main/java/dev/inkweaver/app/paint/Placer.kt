@@ -102,7 +102,7 @@ internal class Placer(
     }
 
     fun add(mesh: ItemMesh, nearOutline: ((PaintedBatch) -> Unit)? = null) {
-        val paperLight = Buildings.lighting(p.item.kind, palette, ::place)
+        val paperLight = Buildings.lighting(p.item.kind, palette, p.variant, ::place)
         val warm = nearOutline?.let { NearOutline.buffer(layer, sways) }
         val paintedLines = warm != null && mesh.pieces.any { it.line > 0f && !it.clear }
         for (piece in mesh.pieces) {
