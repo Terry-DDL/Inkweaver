@@ -70,7 +70,7 @@ object SoundBody {
     }
 
     fun join(design: FormDesign): FormDesign = each(design, { setDown(paired(wheels(it))) }) {
-        setDown(if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(it))), carryRoots = true)))
+        setDown(if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(it))))))
     }
 
     /**
@@ -341,7 +341,7 @@ object SoundBody {
     }
 
     /** Whatever touches nothing is moved until it sits, what hangs together moving as one; far off, it is left out. */
-    private fun attach(design: FormDesign, carryRoots: Boolean = false): FormDesign {
+    private fun attach(design: FormDesign): FormDesign {
         val parts = design.parts.toMutableList<Part?>()
         val afloat = floats(design)
         val all = design.parts.indices.filter { solid(design.parts[it]) }
@@ -399,6 +399,7 @@ object SoundBody {
         }
 
         val clay = body.map { parts[it]!! }
+        val marks = design.details.toMutableList<Detail?>()
         fun thick(d: Detail) = when (d) {
             is Eye -> d.radius
             is Spike -> d.radius
@@ -407,19 +408,6 @@ object SoundBody {
             is Curl -> d.radius
             is Fan -> d.width / 2
         }
-        // Root ownership is decided before joining moves the clay. A tip near some other part does not own the mark.
-        val carried = if (!carryRoots || !changed) design.details else design.details.map { d ->
-            val root = Anatomy.points(d).firstOrNull() ?: return@map d
-            val owner = all.minByOrNull { Anatomy.distance(design.parts[it], root) } ?: return@map d
-            val was = design.parts[owner]
-            val now = parts[owner] ?: return@map d
-            if (was === now || Anatomy.distance(was, root) > thick(d) || d.tag in afloat) return@map d
-            val from = Anatomy.centre(was)
-            val to = Anatomy.centre(now)
-            val side = if (was.mirror && root.z * from.z < 0f) -1f else 1f
-            Anatomy.moved(d) { P3(it.x + (to.x - from.x), it.y + (to.y - from.y), it.z + side * (to.z - from.z)) }
-        }
-        val marks = carried.toMutableList<Detail?>()
         /** Points along the mark, so that a long line may sit anywhere on its way. */
         fun along(d: Detail, side: Float): List<P3> {
             val p = Anatomy.points(d).map { P3(it.x, it.y, it.z * side) }
@@ -436,12 +424,12 @@ object SoundBody {
         }
         val floating = design.details.indices.toMutableList()
         do {
-            val found = floating.filter { sits(carried[it]) }
-            found.forEach { sitting += carried[it] }
+            val found = floating.filter { sits(design.details[it]) }
+            found.forEach { sitting += design.details[it] }
             floating -= found.toSet()
         } while (found.isNotEmpty())
         for (i in floating) {
-            val d = carried[i]
+            val d = design.details[i]
             if (sits(d) || d.tag in afloat) continue
             changed = true
             // Of a pair the worse side is brought home; in z its move is the other side's reflected.
