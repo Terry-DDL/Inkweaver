@@ -174,8 +174,20 @@ class VillageTest {
             val plan = WorldPlan(Mood.NOON, ground, ridge, SkyLight.SUN, listOf(Scatter(WorldKind.HOUSE, 3), Scatter(WorldKind.ROCK, 4)), emptyList())
             worlds += "$ground $ridge" to FormDesign("", "", DesignKind.LANDSCAPE, null, skin, being, emptyList(), plan)
         }
+        // The same three with trees and clouds and no being: the worlds of the picture sheet.
+        val beside = listOf(
+            listOf(Scatter(WorldKind.PLUM, 4), Scatter(WorldKind.ROCK, 6)),
+            listOf(Scatter(WorldKind.PINE, 4), Scatter(WorldKind.BAMBOO, 4), Scatter(WorldKind.ROCK, 6)),
+            listOf(Scatter(WorldKind.PINE, 6), Scatter(WorldKind.PLUM, 3), Scatter(WorldKind.ROCK, 5)),
+        )
+        worlds.drop(1).forEachIndexed { n, (name, design) ->
+            val w = design.world
+            val scatter = listOf(Scatter(WorldKind.HOUSE, 3), Scatter(WorldKind.CLOUD, 5)) + beside[n]
+            val plan = WorldPlan(Mood.NOON, w.ground, w.ridge, SkyLight.SUN, scatter, emptyList())
+            worlds += "open $name" to FormDesign("", "", DesignKind.LANDSCAPE, null, skin, emptyList(), emptyList(), plan)
+        }
         val rng = Random(TestSeed.value)
-        for ((name, design) in worlds) repeat(12) {
+        for ((name, design) in worlds) repeat(8) {
             val seed = rng.nextLong(1, 1_000_000)
             val items = WorldLayout.of(design, seed).items
             fun bearing(it: WorldItem) = atan2(it.x, WorldLayout.VIEWER_Z - it.z)
