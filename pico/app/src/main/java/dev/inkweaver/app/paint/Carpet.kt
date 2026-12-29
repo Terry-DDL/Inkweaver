@@ -244,89 +244,114 @@ internal class RibbonMesh(val sector: Int, val mesh: Foliage) {
 }
 
 /**
- * Low ribbons of grass from about 4 m round where the person starts: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
- * turned any way, following the ground. They fill the view rather than the area.
+ * Loose tufts of narrow bent grass from about 4 m round where the person starts, gathered in drifts with gaps between
+ * them, thinner, lower and nearer to the ground's colour with distance, until only the painted ground is left. One mesh
+ * for each sector, so that they fill the view in few draw calls.
  */
 internal object Ribbons {
     const val SECTORS = 6
-    /** Where the person starts; the ribbons lie round this place, not round the middle of the world. */
+    /** Where the person starts; the tufts lie round this place, not round the middle of the world. */
     const val HOME_X = 0f
     const val HOME_Z = 7f
-    /** Closer to it there is carpet alone; from [NEAR_END] they stand farther apart, and at [END] they stop. */
+    /** Closer to it there is carpet alone; from [NEAR_END] the tufts stand farther apart, and at [END] they stop. */
     const val START = 3.2f
-    const val NEAR_END = 18f
-    const val END = 44f
+    const val NEAR_END = 12f
+    const val END = 27f
 
     /**
      * [open] says whether grass may stand at a place, [room] how high; [ground] is the height of the land and [colour] the
-     * sRGB colour the ground has there.
+     * sRGB colour the ground has there. [light] points to the sun, or to the moon at [night].
      */
     fun meshes(
         seed: Long, open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float,
-        light: FloatArray? = null, colour: (Float, Float) -> FloatArray,
+        light: FloatArray? = null, night: Boolean = false, colour: (Float, Float) -> FloatArray,
     ): List<RibbonMesh> {
         val out = List(SECTORS) { FoliageBuilder() }
-        val dice = Dice(seed * 31 + 7)
-        // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
-        band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour, light)
-        band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour, light)
+        val d = Dice(seed * 31 + 7)
+        // A low sun shines through the tips; a high one only brightens them.
+        val low = if (light == null) 0f else 1f - Painter.step(0.2f, 0.8f, light[1])
+        val n = ceil(END / CELL).toInt()
+        for (i in -n until n) for (j in -n until n) {
+            // Anywhere in its cell, so that no row shows along a hill.
+            val rx = (i + d.range(0f, 1f)) * CELL; val rz = (j + d.range(0f, 1f)) * CELL
+            val chance = d.next()
+            val r = hypot(rx, rz)
+            if (r < START || r >= END) continue
+            val x = HOME_X + rx; val z = HOME_Z + rz
+            val drift = Sward.drift(x, z)
+            // Drifts and gaps of a few metres, over the wider drifts of tall and low grass.
+            val gap = Painter.step(0.3f, 0.6f, Noise.value(x * 0.45f + 11f, 4.2f, z * 0.6f + 5f))
+            val thin = 1f - 0.7f * Painter.step(NEAR_END, END - 3f, r)
+            if (chance >= FULL * thin * (0.25f + 0.75f * gap) * (0.55f + 0.7f * drift)) continue
+            val into = out[CarpetLayout.sectorOf(rx, rz, SECTORS)]
+            val far = Painter.step(10f, END - 3f, r)
+            val tall = Painter.mix(LOW, TALL, drift * d.range(0.4f, 1f)) * d.range(0.55f, 1.35f) * (1f - 0.55f * far)
+            // A cloud's shade or the light between two clouds, many metres wide.
+            val cloud = 0.84f + 0.32f * Painter.step(0.3f, 0.7f, Noise.value(x * 0.07f + 3f, 9.1f, z * 0.09f + 17f))
+            // Most tufts bend with the one wind, toward +x, each by its own measure.
+            val bend = d.range(-0.9f, 0.9f)
+            val blades = 4 + (d.next() * 5).toInt().coerceAtMost(4)
+            for (b in 0 until blades) {
+                val q = d.range(0f, 2 * PI.toFloat()); val out0 = SPREAD * sqrt(d.next())
+                val px = x + cos(q) * out0; val pz = z + sin(q) * out0
+                val a = bend + d.range(-1.1f, 1.1f)
+                val face = d.range(0f, PI.toFloat())
+                val share = d.range(0.45f, 1f); val reach = d.range(0.2f, 0.75f); val half = d.range(0.8f, 1.25f) * WIDTH / 2
+                val pr = hypot(px - HOME_X, pz - HOME_Z)
+                val edge = Painter.step(START, START + 1f, pr) * (1f - Painter.step(END - 6f, END, pr))
+                val h = minOf(tall * share * edge, room(px, pz))
+                if (h < 0.04f || pr < START || !open(px, pz)) continue
+                val dx = cos(a); val dz = sin(a)
+                // 0 turned from the light, 1 toward it.
+                val facing = if (light == null) 0.5f else Painter.step(-0.5f, 0.8f, dx * light[0] + dz * light[2])
+                val under = colour(px, pz)
+                val tip = tipColour(under, drift, facing, low, night, cloud, 1f - 0.7f * far)
+                val root = FloatArray(3) { under[it] * Painter.mix(ROOT[it], 1f, far) }
+                val mid = FoliageBuilder.blend(root, tip, 0.5f)
+                val sx = -sin(face) * half; val sz = cos(face) * half
+                val y = ground(px, pz)
+                val lean = h * reach
+                val l = into.vertex(px - sx, ground(px - sx, pz - sz) - 0.01f, pz - sz, root, 0.4f)
+                val rr = into.vertex(px + sx, ground(px + sx, pz + sz) - 0.01f, pz + sz, root, 0.4f)
+                // Rises first and then bows over, so that no blade is a straight tooth.
+                val m = into.vertex(px + dx * lean * 0.3f + sx * 0.7f, y + h * 0.78f, pz + dz * lean * 0.3f + sz * 0.7f, mid, 0.35f)
+                val t = into.vertex(px + dx * lean, y + h, pz + dz * lean, tip, 0.25f)
+                into.triangle(l, rr, m); into.triangle(l, m, t)
+            }
+        }
         return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it.asMeadow()) } }
     }
 
-    private fun band(
-        out: List<FoliageBuilder>, d: Dice, from: Float, to: Float, apart: Float, step: Float, width: Float,
-        open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float, colour: (Float, Float) -> FloatArray, light: FloatArray?,
-    ) {
-        val cell = sqrt(LENGTH * apart)
-        val n = ceil(to / cell).toInt()
-        for (i in -n until n) for (j in -n until n) {
-            val rx = (i + d.range(0f, 1f)) * cell; val rz = (j + d.range(0f, 1f)) * cell
-            val r = hypot(rx, rz)
-            val x = HOME_X + rx; val z = HOME_Z + rz
-            val a = d.range(0f, 2 * PI.toFloat()); val long = d.range(1.5f, 3f)
-            if (r < from || r >= to) continue
-            val into = out[CarpetLayout.sectorOf(rx, rz, SECTORS)]
-            val cx = cos(a); val cz = sin(a)
-            val bow = d.range(-0.25f, 0.25f)
-            val teeth = (long / step).toInt()
-            for (t in 0 until teeth) {
-                val u = (t + 0.5f) / teeth - 0.5f
-                val q = bow * (0.25f - u * u) + d.range(-0.03f, 0.03f)
-                val px = x + cx * u * long - cz * q; val pz = z + cz * u * long + cx * q
-                val pr = hypot(px - HOME_X, pz - HOME_Z)
-                val drift = Sward.drift(px, pz)
-                // The ends run out low, and the whole grows out of the carpet and sinks into the painting.
-                val ends = 0.55f + 0.45f * Painter.step(0f, 0.25f, 0.5f - abs(u))
-                val edge = Painter.step(START, START + 1f, pr) * (1f - Painter.step(END - 6f, END, pr))
-                val h = minOf(Painter.mix(LOW, TALL, drift) * d.range(0.5f, 1.15f) * ends * edge, room(px, pz))
-                if (h < 0.04f || !open(px, pz)) continue
-                val foot = colour(px, pz)
-                val tip = FoliageBuilder.blend(foot, if (drift > 0.5f) PALE else DARK, 0.55f + abs(drift - 0.5f) * 0.7f + d.range(-0.2f, 0.2f))
-                val half = width / 2 * d.range(0.8f, 1.2f)
-                val l = into.vertex(px - cx * half, ground(px - cx * half, pz - cz * half) - 0.01f, pz - cz * half, foot, 0.4f)
-                val rr = into.vertex(px + cx * half, ground(px + cx * half, pz + cz * half) - 0.01f, pz + cz * half, foot, 0.4f)
-                // Every tip bends with the one wind, toward +x, and a little out of the strip so that it shows from above.
-                val lean = h * d.range(0.1f, 0.6f)
-                val dz = d.range(-0.4f, 0.4f) * h
-                if (light != null) {
-                    // The blade's tip leans toward or away from the light while its foot keeps the ground colour.
-                    val facing = (lean * light[0] + h * light[1] + dz * light[2]) / h
-                    val warm = Painter.step(-0.3f, 0.65f, facing)
-                    tip[0] *= Painter.mix(0.86f, 1.16f, warm)
-                    tip[1] *= Painter.mix(0.92f, 1.12f, warm)
-                    tip[2] *= Painter.mix(0.99f, 1.03f, warm)
-                }
-                into.triangle(l, rr, into.vertex(px + lean, ground(px, pz) + h, pz + dz, tip, 0.25f))
-            }
+    /**
+     * The colour of a tip over ground of colour [under]: always made from the ground's own, so that no mood turns the
+     * grass into a lamp. [keep] is how much of its difference is left this far off.
+     */
+    private fun tipColour(under: FloatArray, drift: Float, facing: Float, low: Float, night: Boolean, cloud: Float, keep: Float): FloatArray {
+        val lit = FloatArray(3) { under[it] * Painter.mix(if (night) NIGHT_DARK[it] else DARK[it], if (night) NIGHT_PALE[it] else PALE[it], drift) }
+        if (night) {
+            val silver = 0.35f * facing * facing * facing * Painter.step(0.9f, 1.15f, cloud)
+            for (k in 0..2) lit[k] = Painter.mix(lit[k], SILVER[k], silver)
+        } else {
+            for (k in 0..2) lit[k] *= Painter.mix(1f, WARM[k], facing * (0.45f + 0.55f * low))
         }
+        return FloatArray(3) { (under[it] + (lit[it] * cloud - under[it]) * keep).coerceIn(0f, 1f) }
     }
 
-    /** The mean length of a ribbon, and how high its blades stand beside a drift and in one. */
-    private const val LENGTH = 2.25f
+    /** Metres between places where a tuft may stand, the share of them taken where it is thickest, and its size. */
+    private const val CELL = 0.53f
+    private const val FULL = 0.86f
+    private const val SPREAD = 0.11f
+    private const val WIDTH = 0.026f
+    /** How high the tufts stand beside a drift and in one. */
     private const val LOW = 0.2f
-    private const val TALL = 0.38f
-    private val PALE = Painter.rgb(0xc4d08c)
-    private val DARK = Painter.rgb(0x3c6e52)
+    private const val TALL = 0.56f
+    private val ROOT = floatArrayOf(0.8f, 0.9f, 0.98f)
+    private val PALE = floatArrayOf(1.5f, 1.42f, 1.14f)
+    private val DARK = floatArrayOf(0.86f, 0.98f, 1.02f)
+    private val WARM = floatArrayOf(1.2f, 1.08f, 0.82f)
+    private val NIGHT_PALE = floatArrayOf(1.1f, 1.32f, 1.45f)
+    private val NIGHT_DARK = floatArrayOf(0.82f, 0.94f, 1.06f)
+    private val SILVER = Painter.rgb(0x688d9a)
 }
 
 /** What grows where, for the painted ground, the carpet, the ribbons and the flowers alike. The wind blows toward +x. */

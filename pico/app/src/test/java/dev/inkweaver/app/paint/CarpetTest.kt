@@ -158,8 +158,9 @@ class CarpetTest {
         for (ribbon in ribbons(open = { x, _ -> kotlin.math.abs(x) > half }, room = { _, z -> if (z > 0f) 0.12f else 1f })) {
             val strip = ribbon.mesh
             val p = strip.positions
-            for (t in strip.indices.indices step 3) {
-                val tip = strip.indices[t + 2] * 3
+            // Each blade is two triangles: its foot and middle, then its foot, middle and tip.
+            for (t in strip.indices.indices step 6) {
+                val tip = strip.indices[t + 5] * 3
                 val high = p[tip + 1] - (p[tip] * 0.02f + p[tip + 2] * 0.01f)
                 // The tip leans off its foot; the foot is what keeps off the path.
                 val fx = (p[strip.indices[t] * 3] + p[strip.indices[t + 1] * 3]) / 2
@@ -171,19 +172,33 @@ class CarpetTest {
         }
     }
 
-    /** Looking along the ground from where the person starts, whichever way, ribbons stand in every few metres of the way. */
-    @Test fun `no bare stretch lies along any line of sight`() {
+    /** Looking along the ground from where the person starts, whichever way, tufts stand in most stretches of the way, but not in all. */
+    @Test fun `tufts lie in drifts and gaps along every line of sight and thin out with distance`() {
         val strips = ribbons().map { it.mesh }
-        val feet = strips.flatMap { s -> (s.indices.indices step 3).map { t -> val v = s.indices[t] * 3; s.positions[v] - Ribbons.HOME_X to s.positions[v + 2] - Ribbons.HOME_Z } }
+        val feet = strips.flatMap { s -> (s.indices.indices step 6).map { t -> val v = s.indices[t] * 3; s.positions[v] - Ribbons.HOME_X to s.positions[v + 2] - Ribbons.HOME_Z } }
+        var grown = 0
+        var all = 0
         repeat(60) {
             val a = random.nextFloat() * 2 * PI.toFloat()
-            var r = 6f
-            while (r < 36f) {
-                val span = if (r < Ribbons.NEAR_END) 3f else 6f
-                val there = feet.any { (x, z) -> val along = x * cos(a) + z * sin(a); along >= r && along < r + span && kotlin.math.abs(z * cos(a) - x * sin(a)) < 0.6f }
-                assertTrue("seed $seed bare at $r toward $a", there)
-                r += span
+            var r = 5f
+            while (r < 21f) {
+                if (feet.any { (x, z) -> val along = x * cos(a) + z * sin(a); along >= r && along < r + 4f && kotlin.math.abs(z * cos(a) - x * sin(a)) < 0.6f }) grown++
+                all++
+                r += 4f
             }
+        }
+        assertTrue("seed $seed stretches with grass $grown of $all", grown >= all * 0.85f)
+        fun thick(from: Float, to: Float) = feet.count { (x, z) -> hypot(x, z) >= from && hypot(x, z) < to } / (to * to - from * from)
+        assertTrue("seed $seed thinner", thick(20f, 25f) < thick(5f, 10f) / 2)
+        assertEquals("seed $seed past the end", 0, feet.count { (x, z) -> hypot(x, z) > Ribbons.END + 0.2f })
+    }
+
+    @Test fun `no far grass is brighter or yellower by night than the moon can make it`() {
+        val ground = floatArrayOf(0.12f, 0.2f, 0.24f)
+        val tufts = Ribbons.meshes(random.nextLong(), { _, _ -> true }, { _, _ -> 1f }, { _, _ -> 0f }, floatArrayOf(0.5f, 0.5f, 0.7f), night = true) { _, _ -> ground.copyOf() }
+        for (mesh in tufts.map { it.mesh }) for (i in mesh.colors.indices step 3) {
+            assertTrue("seed $seed yellow", mesh.colors[i + 2] >= mesh.colors[i + 1] * 0.95f && mesh.colors[i + 1] >= mesh.colors[i])
+            for (k in 0..2) assertTrue("seed $seed bright ${mesh.colors[i + k]}", mesh.colors[i + k] <= ground[k] + 0.3f)
         }
     }
 
