@@ -431,10 +431,11 @@ class DrawnPeaksTest {
     @Test
     fun drawnPeakFootDepthMatchesSolidShareAndLeavesRoomForSetPieces() {
         val random = Random(TestSeed.value)
+        val squeezeLimit = WorldKind.MOUNTAIN.reach * 0.97f
         for (variant in 0 until WorldKit.variants(WorldKind.MOUNTAIN)) {
             var frontSum = 0.0
             val runs = 12
-            repeat(runs) {
+            repeat(runs) { run ->
                 val seed = random.nextLong(1L, 1_000_000L)
                 val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level = 0, seed = seed, drawn = true)
                 val pos = mesh.pieces.first().mesh.positions
@@ -442,9 +443,39 @@ class DrawnPeaksTest {
                 assertTrue("variant $variant seed $seed rock depth $maxZ too shallow for solidPart=$solidPart", maxZ >= 0.54f)
                 assertTrue("variant $variant seed $seed rock depth $maxZ exceeds reach", maxZ <= 0.95f)
                 frontSum += maxZ
+                val checkLevels = if (run < 3) 0..WorldKit.COARSEST else 0..0
+                for (level in checkLevels) for (drawn in booleanArrayOf(true, false)) {
+                    val m = WorldKit.build(WorldKind.MOUNTAIN, variant, level = level, seed = seed, drawn = drawn, waterfall = drawn && run == 0)
+                    val allPositions = m.pieces.map { it.mesh.positions } + m.sheets.map { it.positions } + m.foliage.map { it.positions }
+                    val maxHypot = allPositions.maxOf { arr ->
+                        (0 until arr.size step 3).maxOfOrNull { hypot(arr[it], arr[it + 2]) } ?: 0f
+                    }
+                    // ItemBuilder.build squeezes all X/Z to reach * 0.97f when any vertex crosses it; staying strictly below proves no squeeze occurred.
+                    assertTrue(
+                        "variant $variant level $level drawn=$drawn seed $seed vertex hypot $maxHypot hit squeeze limit $squeezeLimit",
+                        maxHypot <= squeezeLimit - 0.005f,
+                    )
+                    if (drawn && level > 0) {
+                        val coarsePos = m.pieces.first().mesh.positions
+                        val coarseMaxZ = (0 until coarsePos.size step 3).maxOf { coarsePos[it + 2] }
+                        assertTrue(
+                            "variant $variant level $level seed $seed coarse front $coarseMaxZ protrudes past level-0 front $maxZ",
+                            coarseMaxZ <= maxZ + 0.005f,
+                        )
+                    }
+                }
             }
             val meanMaxZ = frontSum / runs
             assertTrue("variant $variant mean rock depth $meanMaxZ outside 0.60..0.82", meanMaxZ in 0.60..0.82)
+        }
+
+        // Regression for IW-439 point 1: uncomposed answer-land at seed 1 (plus random seeds) must fit >= 5 set pieces.
+        val landAnswer = parsed(checkNotNull(javaClass.getResource("/ai/answer-land.json")).readText())
+        for (seed in listOf(1L, 0L, random.nextLong(), random.nextLong())) {
+            val world = FormEngine.build(landAnswer, seed, PaintLimits.FORM).world
+            if (world.land.summit) continue
+            val placed = world.items.drop(world.planned).filter { it.piece in 1..20 }.groupBy { it.piece }
+            assertTrue("answer-land seed $seed left room for only ${placed.size} set pieces", placed.size >= 5)
         }
 
         // Multi-peak drawn landscapes across random seeds must leave room beside the peaks for at least 5 set pieces.

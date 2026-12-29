@@ -78,6 +78,8 @@ internal object Mountains {
     private const val STROKE_LIFT = 0.0045f
     /** Aligns local rock depth (~0.50..0.55) with Composed's THIN_FOOT (0.76) so depthScale stays compact (~0.65). */
     private const val DEPTH_FIT = 1.30f
+    /** Keeps rock vertices safely inside ItemBuilder's reach * 0.97f (1.261f) with room for strokes and waterfalls. */
+    private const val MAX_ROCK_REACH = 1.20f
     /** Keeps mist ribbons safely within ItemBuilder's reach * 0.97f (1.261f) so rock X/Z is never squeezed. */
     private const val MAX_MIST_REACH = 1.25f
 
@@ -205,6 +207,8 @@ internal object Mountains {
 
         // Keep the three primary spanning pillars (P0, P1, P2) at every LOD including COARSEST (level 3)
         // so Composed.mountainWidth stays consistent across all LODs while coarsest matches pre-IW-373 (<= 260 tris).
+        // Each coarser LOD's sideCount divides level 0's sideCount so coarser foot vertices are always a strict subset
+        // of level 0's foot ring and can never protrude closer to the viewer than composeScenery measured at level 0.
         val pillarCount = pick(crags.size, min(4, crags.size), min(3, crags.size), min(3, crags.size))
         val ringCounts = intArrayOf(
             pick(14, 10, 8, 5),
@@ -214,11 +218,11 @@ internal object Mountains {
             pick(7, 6, 5, 4),
         )
         val sideCounts = intArrayOf(
-            pick(16, 12, 10, 10),
-            pick(14, 10, 8, 8),
-            pick(12, 10, 8, 6),
-            pick(12, 8, 8, 6),
-            pick(10, 8, 6, 6),
+            pick(16, 16, 8, 8),
+            pick(14, 14, 7, 7),
+            pick(12, 12, 6, 6),
+            pick(12, 12, 6, 6),
+            pick(10, 10, 5, 5),
         )
 
         val skins = List(pillarCount) { idx ->
@@ -791,8 +795,14 @@ internal object Mountains {
         val y = if (u >= 0.999f) -0.004f else (rawY * (1f - 0.90f * Painter.step(0.88f, 1.0f, u))).coerceAtLeast(-0.004f)
 
         val cy = cos(spec.yaw); val sy = sin(spec.yaw)
-        val wx = spec.ox + lx * cy + lz * sy
-        val wz = (spec.oz - lx * sy + lz * cy) * DEPTH_FIT
+        var wx = spec.ox + lx * cy + lz * sy
+        var wz = (spec.oz - lx * sy + lz * cy) * DEPTH_FIT
+        val radial = hypot(wx, wz)
+        if (radial > MAX_ROCK_REACH) {
+            val k = MAX_ROCK_REACH / radial
+            wx *= k
+            wz *= k
+        }
 
         val localCrease = ring.ledgeCrease * (0.25f + 0.75f * shelfWeightHere)
         val localLip = ring.ledgeLip * (0.25f + 0.75f * shelfWeightHere)
@@ -831,7 +841,7 @@ internal object Mountains {
         val z0 = p.z / DEPTH_FIT
         val n1 = Noise.cloud(p.x * 3.8f + 4f, p.y * 3.0f + 2f, z0 * 3.8f + spec.noiseSeed * 0.03f) - 0.5f
         val n2 = Noise.cloud(p.x * 6.6f + 11f, p.y * 2.8f, z0 * 6.6f + spec.noiseSeed * 0.07f) - 0.5f
-        val farSide = (Painter.step(0.28f, -0.34f, z0) * 0.68f + spec.farBias * 0.68f).coerceIn(0f, 1f)
+        val farSide = (Painter.step(0.28f, -0.34f, p.z) * 0.68f + spec.farBias * 0.68f).coerceIn(0f, 1f)
         val wash = spec.wash
 
         // 1. Pale silver-grey rock body (bright & clean so Painter's shadow makes cool silver-blue,
@@ -1543,12 +1553,15 @@ internal object Mountains {
             }
         }
         if (!skin.spec.drawn) {
-            val mistZ = footPos[2] + 0.06f * DEPTH_FIT
-            b.sheet(
-                PaintTexture.MIST,
-                floatArrayOf(footPos[0], max(0.02f, footPos[1] - 0.04f), mistZ, footPos[0], footPos[1] + 0.24f, mistZ),
-                1f, 0f, 0.42f, MIST_WHITE, MIST_WHITE, 0.65f,
-            )
+            val mistZ = (footPos[2] + 0.06f * DEPTH_FIT).coerceIn(-MAX_MIST_REACH * 0.85f, MAX_MIST_REACH * 0.85f)
+            val fitW = fitMistWidth(footPos[0], mistZ, 1f, 0f, 0.42f, MAX_MIST_REACH)
+            if (fitW >= 0.20f) {
+                b.sheet(
+                    PaintTexture.MIST,
+                    floatArrayOf(footPos[0], max(0.02f, footPos[1] - 0.04f), mistZ, footPos[0], footPos[1] + 0.24f, mistZ),
+                    1f, 0f, fitW, MIST_WHITE, MIST_WHITE, 0.65f,
+                )
+            }
         }
     }
 
@@ -1668,7 +1681,9 @@ internal object Mountains {
             val h = d.range(0.18f, 0.26f)
             val alpha = if (level < 3) d.range(0.30f, 0.38f) else 0.24f
             val z = z0 * DEPTH_FIT
-            b.sheet(PaintTexture.MIST, floatArrayOf(x, 0.005f, z, x, h, z), 1f, 0f, width, MIST_WHITE, MIST_WHITE, alpha)
+            val fitW = fitMistWidth(x, z, 1f, 0f, width, MAX_MIST_REACH)
+            if (fitW < 0.28f) continue
+            b.sheet(PaintTexture.MIST, floatArrayOf(x, 0.005f, z, x, h, z), 1f, 0f, fitW, MIST_WHITE, MIST_WHITE, alpha)
         }
     }
 }
