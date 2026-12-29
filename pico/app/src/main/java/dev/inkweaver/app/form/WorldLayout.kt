@@ -238,7 +238,7 @@ class WorldLayout private constructor(
 
         /**
          * Sets every item on the ground. What flies or swims keeps its height above it. A building on a slope stands on
-         * a level terrace, and what rests on a thing, as a perched on a roof or a qin on its table, moves with that thing.
+         * a level terrace, and what rests on a thing, as a bird on a roof or a qin on its table, moves with that thing.
          */
         /** What has ground under it, on its own or through what it rests on. */
         private fun staying(items: List<WorldItem>, land: Land): Set<WorldItem> {
