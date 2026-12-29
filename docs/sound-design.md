@@ -92,8 +92,8 @@ Music files are stereo 16-bit WAV at 32 kHz, played through `AmbientAudioCompone
 could not be read here; a web summary says ogg and mp3 load, which is not verified, so the kit stays WAV.
 
 The piece since 12-29 is "Gold Thread Pathway". It is no loop (`restSec`): played to its own end, then 25 s of nothing, then
-again. After the seal it fades out over 1.8 s under the rods and the paper; the wait has no music. The colour has it from the
-first note; after 70 s it fades over 6 s and leaves the world to its own sounds and the guqin phrases. At the desk it goes on.
+again. After the seal it fades out over 1.8 s under the rods and the paper; the wait has no music. The world
+has no music, only its own sounds and the guqin phrases now and then. Back at the desk the piece goes on where it was.
 
 ## Which SDK component plays what
 
