@@ -1123,12 +1123,7 @@ fun HomeStage(
                         return@detectSpatialTapGesture
                     }
                     choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
-                        val off = stageOff()
-                        val on = viewContent.value
-                            ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
-                        val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
-                            ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { P3(it.x, it.y, it.z) }
-                        if (on != null) choice.tap(P3(on.x - off.x, on.y, on.z - off.z), eyes)
+                        choice.tap(tap.targetEntity)
                         return@detectSpatialTapGesture
                     }
                     if (tap.targetEntity?.getName() == GroundLine.PAD) return@detectSpatialTapGesture

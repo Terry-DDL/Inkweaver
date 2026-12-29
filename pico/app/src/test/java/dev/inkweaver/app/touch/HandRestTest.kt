@@ -5,7 +5,6 @@ import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.ChoiceSignLayout
-import dev.inkweaver.app.form.ChoiceStrokes
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
@@ -99,21 +98,23 @@ class HandRestTest {
     }
 
     @Test
-    fun everySignLiesInTheRoomThatKeepsThemOut() {
+    fun aRayAtASignFindsItAndTheRoomKeepsItOut() {
         val words = listOf("Come closer", "Move away", "Change color", "Shed petals", "Blow bubbles", "Turn away", "Make mist", "Spread out", "Shine")
-            .filter { ChoiceStrokes.of(it) != null }
         val random = Random(seed.value)
-        repeat(200) {
-            val eye = P3(0f, 1.6f, 7f)
-            val top = P3(random.nextFloat() * 6f - 3f, 0.5f + random.nextFloat() * 2f, random.nextFloat() * 6f - 6f)
-            val room = SignRoom.of(top, eye)
-            val seen = Seen(top, top.y - 1f, 0.1f)
-            val layout = ChoiceSignLayout.places(words.shuffled(random).take(3), SignV(top.x, top.y, top.z), SignV(eye.x, eye.y, eye.z))
-            for (sign in layout.places) for (side in listOf(-1f, 1f)) {
-                val c = sign.center + sign.right * (side * sign.halfW) + sign.up * (sign.glyphH * 0.5f)
-                val onSheet = signSheet(HandRay(eye, (P3(c.x, c.y, c.z) - eye).unit()!!), top, eye)!!
-                assertTrue("${sign.word} is outside", room.holds(onSheet, seen, eye))
+        repeat(300) {
+            val eye = P3(0f, 1.6f, 0f)
+            val top = P3(random.nextFloat() * 4f - 2f, 0.4f + random.nextFloat() * 1.8f, -3f - random.nextFloat() * 3f)
+            val seen = Seen(top, 0f, 0.2f + random.nextFloat())
+            val layout = ChoiceSignLayout.places(words.shuffled(random).take(1 + random.nextInt(3)), SignV(top.x, top.y, top.z), seen.halfWidth, SignV(eye.x, eye.y, eye.z))
+            val room = SignRoom(eye, seen, layout)
+            for ((i, sign) in layout.places.withIndex()) {
+                val ray = HandRay(eye, (P3(sign.center.x, sign.center.y, sign.center.z) - eye).unit()!!)
+                assertEquals(sign.word, i, ray.signUnder(layout))
+                assertTrue("${sign.word} is outside", room.holds(ray))
             }
+            val away = HandRay(eye, (P3(top.x, top.y + 8f, top.z) - eye).unit()!!)
+            assertEquals(-1, away.signUnder(layout))
+            assertTrue(!room.holds(away))
         }
     }
 

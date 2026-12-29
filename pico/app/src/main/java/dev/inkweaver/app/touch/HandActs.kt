@@ -1,15 +1,18 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.Choice
+import dev.inkweaver.app.form.ChoiceSignLayout
+import dev.inkweaver.app.form.SignLayout
+import dev.inkweaver.app.form.SignV
 import dev.inkweaver.app.form.P3
-import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.abs
-import kotlin.math.tan
+import kotlin.math.PI
+import kotlin.math.atan2
 
 /*
  * What the hands do to things. All places are in the metres the hands are measured in; times are monotonic milliseconds.
@@ -421,33 +424,52 @@ internal fun HandRay.meets(seen: Seen): Float? {
     return along.takeIf { hypot(p.x - seen.top.x, p.z - seen.top.z) <= seen.halfWidth && p.y >= seen.bottom && p.y <= seen.top.y }
 }
 
-/** Where [ray] goes through the upright sheet at [top] that faces [eye]: there the signs hang. */
-internal fun signSheet(ray: HandRay, top: P3, eye: P3): P3? {
-    val normal = (eye - top).unit() ?: return null
-    val into = ray.direction.dot(normal)
-    if (into > -0.05f) return null
-    val along = (top - ray.origin).dot(normal) / into
-    return if (along > 0f) ray.origin + ray.direction * along else null
-}
+/** The sign of [layout] that [ray] goes through, or -1. */
+internal fun HandRay.signUnder(layout: SignLayout): Int = layout.places.indices.firstOrNull { i ->
+    val sign = layout.places[i]
+    val normal = sign.normal.p3()
+    val into = direction.dot(normal)
+    val along = if (into > -0.05f) 0f else (sign.center.p3() - origin).dot(normal) / into
+    val at = origin + direction * along
+    along > 0f && ChoiceSignLayout.resting(layout, SignV(at.x, at.y, at.z)) == i
+} ?: -1
 
-/** How far the signs of a thing reach to each side of its top and above it, by how far off it is seen. */
-internal class SignRoom(val half: Float, val high: Float) {
-    /** Whether [at] on the sheet lies on the thing, on its signs or on the way between. */
-    fun holds(at: P3, seen: Seen, eye: P3): Boolean {
-        val right = P3(eye.z - seen.top.z, 0f, seen.top.x - eye.x).unit() ?: return false
-        return abs((at - seen.top).dot(right)) <= maxOf(half, seen.halfWidth) && at.y >= seen.bottom && at.y <= seen.top.y + high
+private fun SignV.p3() = P3(x, y, z)
+
+/** The part of the view that a thing and its signs take, in angles from [eye]: in it the signs stay out. */
+internal class SignRoom(private val eye: P3, seen: Seen, layout: SignLayout) {
+    private val ahead = P3(seen.top.x - eye.x, 0f, seen.top.z - eye.z).unit() ?: P3(0f, 0f, -1f)
+    private val right = P3(-ahead.z, 0f, ahead.x)
+    private val far = (seen.top - eye).length()
+    private val across: ClosedFloatingPointRange<Float>
+    private val up: ClosedFloatingPointRange<Float>
+
+    init {
+        val points = ArrayList<P3>()
+        for (side in listOf(-seen.halfWidth, seen.halfWidth)) {
+            points += seen.top + right * side
+            points += P3(seen.top.x, seen.bottom, seen.top.z) + right * side
+        }
+        for (sign in layout.places) for (side in listOf(-sign.halfW, sign.halfW)) {
+            val middle = sign.center.p3() + sign.right.p3() * side
+            points += middle + sign.up.p3() * (sign.glyphH / 2f)
+            points += middle - sign.up.p3() * (sign.glyphH / 2f + sign.wordGap + sign.wordH)
+        }
+        val angles = points.map(::angles)
+        across = angles.minOf { it.first }..angles.maxOf { it.first }
+        up = angles.minOf { it.second }..angles.maxOf { it.second }
     }
 
-    companion object {
-        /** Three signs of three degrees with their words, as seen: 28 degrees wide and 10 high at the most. */
-        private const val HALF_DEG = 14f
-        private const val HIGH_DEG = 10f
+    private fun angles(at: P3): Pair<Float, Float> {
+        val v = at - eye
+        val a = v.dot(ahead); val r = v.dot(right)
+        return atan2(r, a) to atan2(v.y, hypot(a, r))
+    }
 
-        fun of(top: P3, eye: P3): SignRoom {
-            val far = (top - eye).length()
-            fun at(deg: Float) = far * tan(deg * PI.toFloat() / 180f)
-            return SignRoom(at(HALF_DEG), at(HIGH_DEG))
-        }
+    /** Whether the hand on [ray] is on the thing, on its signs or on the way between. */
+    fun holds(ray: HandRay): Boolean {
+        val (a, u) = angles(ray.origin + ray.direction * far)
+        return a in across && u in up
     }
 }
 

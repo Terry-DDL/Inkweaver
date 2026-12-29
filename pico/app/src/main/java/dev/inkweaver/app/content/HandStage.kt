@@ -1,7 +1,13 @@
 package dev.inkweaver.app.content
 
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Quat
+import dev.inkweaver.app.form.ChoiceSignLayout
+import dev.inkweaver.app.form.SignLayout
+import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.signQuat
+import dev.inkweaver.app.touch.signUnder
 import com.pico.spatial.core.ecs.Entity
-import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
@@ -15,9 +21,6 @@ import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import dev.inkweaver.app.touch.meets
-import dev.inkweaver.app.touch.signSheet
-import kotlin.math.atan2
-import kotlin.math.hypot
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -345,32 +348,29 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 }
 
-/** Build the signs from what the thing measures; ChoiceSigns places them over its top. */
-internal fun ChoiceSigns.show(choices: List<Choice>, top: Vector3, halfWidth: Float, eye: Vector3) = show(choices, top, eye)
-
 /**
  * The signs of what the thing under a resting hand can do (IW-344), and the unseen pane over it that hears the click.
  * All places are the hands' own metres; [parent] is where those are drawn. [frame] once per frame.
  */
 internal class RestChoose(parent: Entity) : AutoCloseable {
     private val signs = ChoiceSigns(parent)
-    private val pane = TouchColliders.mount(parent, listOf(TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX)))
+    /** One unseen pane to each sign, so that the thing itself is still clicked as before. */
+    private val panes = TouchColliders.mount(parent, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
     private val rest = HandRest()
     private var out: Out? = null
 
     /** What is shown, as it stood when its signs came. */
-    private class Out(var thing: HandThing, val seen: Seen, val eye: P3, val room: SignRoom)
+    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom)
 
     val showing: Boolean get() = out != null
 
-    fun owns(entity: Entity?): Boolean = entity != null && entity in pane.entities
+    fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
     fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
         val under = if (ray == null) null else things
             .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
             .minByOrNull { it.first }?.second
-        val at = out?.let { o -> ray?.let { signSheet(it, o.seen.top, o.eye) } }
-        val among = out?.let { o -> at != null && o.room.holds(at, o.seen, o.eye) } == true
+        val among = ray != null && out?.room?.holds(ray) == true
         val key = rest.step(nowMs, under?.key, among, blocked)
         val shown = things.firstOrNull { it.key == key }
         val had = out
@@ -378,24 +378,25 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
             if (had != null) away()
         } else if (had == null || had.thing.key != shown.key) {
             val seen = Seen.of(shown.corners, eye).within(eye, SIGNS_FAR_M)
-            val room = SignRoom.of(seen.top, eye)
-            out = Out(shown, seen, eye, room)
+            // The same numbers the signs are placed by.
+            val layout = ChoiceSignLayout.places(shown.choices.map { it.word }, seen.top.sign(), seen.halfWidth, eye.sign())
+            out = Out(shown, layout, SignRoom(eye, seen, layout))
             signs.show(shown.choices, seen.top.vector(), seen.halfWidth, eye.vector())
-            layPane(seen, eye, room)
+            layPanes(layout)
             Log.i(TAG, "signs ${shown.choices.joinToString { it.word }}")
         } else {
             had.thing = shown
         }
-        signs.resting(at?.vector())
+        val now = out
+        val on = if (ray == null || now == null) -1 else ray.signUnder(now.layout)
+        signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
         signs.advance(dt)
     }
 
-    /** A click on the pane at [point]: the sign there is taken. */
-    fun tap(point: P3, eye: P3) {
+    /** A click on a pane: the sign there is taken. */
+    fun tap(entity: Entity?) {
         val o = out ?: return
-        val from = (point - eye).unit() ?: return
-        val at = signSheet(HandRay(eye, from), o.seen.top, o.eye) ?: return
-        val choice = o.thing.choices.getOrNull(signs.resting(at.vector())) ?: return
+        val choice = o.thing.choices.getOrNull(panes.entities.indexOf(entity)) ?: return
         Log.i(TAG, "sign taken: ${choice.word}")
         o.thing.play(choice)
         rest.took()
@@ -410,29 +411,30 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
     private fun away() {
         out = null
         signs.hide()
-        pane.setEnabled(false)
+        panes.setEnabled(false)
     }
 
-    /** From just above the thing to the top of the signs, so that the thing itself is still clicked as before. */
-    private fun layPane(seen: Seen, eye: P3, room: SignRoom) {
-        val middle = seen.top + P3(0f, room.high / 2f, 0f)
-        val to = eye - middle
-        val degrees = 180f / Math.PI.toFloat()
-        for (entity in pane.entities) PaintedBatchRenderer.setTransform(
-            entity,
-            pos = middle.vector(),
-            eulerDeg = EulerAngles(atan2(-to.y, hypot(to.x, to.z)) * degrees, atan2(to.x, to.z) * degrees, 0f),
-            scale = Vector3(maxOf(room.half, seen.halfWidth) * 2f, room.high, PANE_THICK_M),
-        )
-        pane.setEnabled(true)
+    private fun layPanes(layout: SignLayout) {
+        for ((i, entity) in panes.entities.withIndex()) {
+            val sign = layout.places.getOrNull(i)
+            entity.enabled = sign != null
+            if (sign == null) continue
+            val high = sign.glyphH + sign.wordGap + sign.wordH
+            val q = signQuat(sign.right, sign.up, sign.normal)
+            val middle = sign.center - sign.up * ((sign.wordGap + sign.wordH) / 2f)
+            PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(sign.halfW * 2f, high, PANE_THICK_M))
+            entity.components[TransformComponent::class.java]?.setQuaternion(Quat(q[0], q[1], q[2], q[3]))
+        }
     }
 
     override fun close() {
         signs.release()
-        pane.release()
+        panes.release()
     }
 
     private fun P3.vector() = Vector3(x, y, z)
+
+    private fun P3.sign() = SignV(x, y, z)
 
     private companion object {
         const val TAG = "InkweaverHands"
