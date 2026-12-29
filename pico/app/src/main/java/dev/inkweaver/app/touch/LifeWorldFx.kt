@@ -2,10 +2,12 @@ package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.paint.ActBox
 import dev.inkweaver.app.sound.SoundEvent
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -32,6 +34,7 @@ class LifeWorldFx {
         val local: Boolean = false,
         /** Bubbles become drops that fall; mist becomes dust that stays low. */
         val falls: Boolean = false,
+        internal val glowFrom: Float = 0f,
     )
 
     private val active = HashMap<LifeAction, ActiveFx>(7)
@@ -56,7 +59,11 @@ class LifeWorldFx {
             petalBurstsUsed++
         }
         val r = radius.coerceIn(if (local) 0.2f else 0.4f, 4.0f)
-        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, progress = 0f, strength = 0f, local = local, falls = falls)
+        val previous = active[action]
+        val from = if (action == LifeAction.GLOW && previous != null) {
+            glowStrength(nowSec - previous.startSec, previous.glowFrom)
+        } else 0f
+        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, strength = from, local = local, falls = falls, glowFrom = from)
         return true
     }
 
@@ -77,7 +84,7 @@ class LifeWorldFx {
             }
             val p = (elapsed / fx.durationSec).coerceIn(0f, 1f)
             fx.progress = p
-            fx.strength = strengthAt(fx.action, p)
+            fx.strength = if (fx.action == LifeAction.GLOW) glowStrength(elapsed, fx.glowFrom) else strengthAt(fx.action, p)
         }
     }
 
@@ -113,10 +120,11 @@ class LifeWorldFx {
     companion object {
         const val MAX_PETAL_BURSTS = 2
         const val PETAL_EMIT_FRACTION = 0.34f
+        internal const val GLOW_SECONDS = 2.6f
 
         /** Duration in seconds for each of the seven world effects, or null for non-FX actions. */
         fun durationOf(action: LifeAction): Float? = when (action) {
-            LifeAction.GLOW -> 2.6f
+            LifeAction.GLOW -> GLOW_SECONDS
             LifeAction.PETALS -> 2.8f
             LifeAction.MIST -> 4.2f
             LifeAction.SPARKS -> 1.8f
@@ -138,12 +146,7 @@ class LifeWorldFx {
         fun strengthAt(action: LifeAction, progress: Float): Float {
             val p = progress.coerceIn(0f, 1f)
             return when (action) {
-                LifeAction.GLOW -> {
-                    val rise = smoothstep(0f, 0.16f, p)
-                    val fall = 1f - smoothstep(0.32f, 1f, p)
-                    val breath = 0.88f + 0.12f * sin(p * PI.toFloat() * 3f)
-                    (rise * fall * breath).coerceIn(0f, 1f)
-                }
+                LifeAction.GLOW -> glowStrength(p * GLOW_SECONDS)
                 LifeAction.INK_RIPPLE, LifeAction.WATER_RING -> {
                     val rise = smoothstep(0f, 0.10f, p)
                     val fall = 1f - smoothstep(0.28f, 1f, p)
@@ -167,6 +170,16 @@ class LifeWorldFx {
                 else -> 0f
             }
         }
+
+        /** Ease in from any light still visible, then wash out once. */
+        internal fun glowStrength(seconds: Float, from: Float = 0f): Float {
+            val rise = smoothstep(0f, 0.30f, seconds)
+            val fall = 1f - smoothstep(0.80f, GLOW_SECONDS, seconds)
+            return (from + (1f - from) * rise) * fall
+        }
+
+        internal fun glowOpacity(base: Float, pulse: Float, peak: Float): Float =
+            base + (peak - base).coerceAtLeast(0f) * pulse.coerceIn(0f, 1f)
 
         /**
          * Scans sculpture triangles and pulls out bright or warm-lit faces (windows, lamps, lanterns, pale paint)
@@ -263,4 +276,19 @@ class LifeWorldFx {
             return lum >= 0.42f || warm
         }
     }
+}
+
+internal data class GlowFront(val x: Float, val z: Float, val yawDeg: Float)
+
+/** Place the whole upright quad beyond the box's support plane facing the viewer. */
+internal fun ActBox.glowFront(eyeX: Float, eyeZ: Float, x: Float = cx, z: Float = cz): GlowFront {
+    val dx = eyeX - x
+    val dz = eyeZ - z
+    val distance = hypot(dx, dz)
+    val nx = if (distance > 1e-4f) dx / distance else 0f
+    val nz = if (distance > 1e-4f) dz / distance else 1f
+    val support = (size(0) * abs(nx) + size(2) * abs(nz)) * 0.5f
+    val clearance = (radius * 0.02f).coerceIn(0.002f, 0.03f)
+    val push = support + (cx - x) * nx + (cz - z) * nz + clearance
+    return GlowFront(x + nx * push, z + nz * push, atan2(nx, nz) * 180f / PI.toFloat())
 }

@@ -48,6 +48,25 @@ class LifeWorldFxTest {
     }
 
     @Test
+    fun choosingGlowDuringTheFadeKeepsTheLightAndRisesAgain() {
+        val fx = LifeWorldFx()
+        fun trigger(now: Float) = fx.trigger(LifeAction.GLOW, 0f, 0f, 0f, 1f, now)
+        fun strength() = fx.activeOf(LifeAction.GLOW)!!.strength
+        trigger(0f)
+        fx.advance(1.5f)
+        val before = strength()
+        assertTrue(before in 0.1f..0.9f)
+        trigger(1.5f)
+        assertEquals(before, strength(), 1e-6f)
+        fx.advance(1.65f)
+        assertTrue(strength() > before)
+        fx.advance(1.8f)
+        assertEquals(1f, strength(), 1e-5f)
+        fx.advance(4.11f)
+        assertNull(fx.activeOf(LifeAction.GLOW))
+    }
+
+    @Test
     fun resetClearsEverythingImmediately() {
         val fx = LifeWorldFx()
         fx.trigger(LifeAction.GLOW, 0f, 0f, 0f, 1f, nowSec = 0f)
