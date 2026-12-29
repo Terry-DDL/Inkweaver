@@ -217,8 +217,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled,
             tiltX = life.tiltX * uncurled, tiltZ = life.tiltZ * uncurled)
         // A long body that waves or flies lives with its whole length, and nothing else bends it (IW-187).
-        val winds = bend != null && bend.canWind(pr.rig.legCount, life!!.flight != null) &&
-            (life.flight != null || life.motion.wave > 0.15f && life.motion.carry != MotionCarry.ROLL)
+        val winds = bend != null && (bend.comesDown || bend.canWind(pr.rig.legCount, life!!.flight != null) &&
+            (life.flight != null || life.motion.wave > 0.15f && life.motion.carry != MotionCarry.ROLL))
         if (winds) {
             val motion = life!!.motion
             val posture = life.posture
@@ -226,7 +226,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
-                life.can.creep, life.can.rear, life.can.coil,
+                life.can.creep, life.can.rear, life.can.coil, ground = pr.rig.groundY,
             )
         }
         life?.longBody = if (winds) bend!!.winding else 0f
