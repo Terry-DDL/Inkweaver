@@ -29,6 +29,31 @@ internal object ContactShadows {
     private const val CAST_STEP_CELLS = 1.7f
     private const val PROJ_CELL = 0.07f
     private const val MAX_GRID = 128
+    private val SHADOW_INK = FloatArray(3) { Painter.linear(Painter.INK[it]) }
+
+    /** Paints a feathered patch using world XZ for both the terrain samples and the grain UVs. */
+    fun addPatch(
+        buffer: BatchBuffer, land: Land, at: FloatArray, indices: IntArray, rgb: FloatArray,
+        inkRgb: FloatArray = SHADOW_INK, inkOpacity: Float = 0.6f, lift: Float = LIFT,
+        opacity: (Int, Float, Float, Float) -> Float,
+    ) {
+        val size = at.size / 2
+        val positions = FloatArray(size * 3)
+        val color = FloatArray(size * 4)
+        val ink = FloatArray(size * 4)
+        for (i in 0 until size) {
+            val x = at[i * 2]; val z = at[i * 2 + 1]
+            val y = land.height(x, z)
+            positions[i * 3] = x; positions[i * 3 + 1] = y + lift; positions[i * 3 + 2] = z
+            val offset = i * 4
+            rgb.copyInto(color, offset)
+            inkRgb.copyInto(ink, offset)
+            val alpha = if (land.onTop(x, z)) opacity(i, x, y, z) else 0f
+            color[offset + 3] = alpha
+            ink[offset + 3] = alpha * inkOpacity
+        }
+        buffer.addPlain(positions, at, indices, Paint(color, ink))
+    }
 
     /** The world's contact shadows, split so a living subject's own shadow can follow it (IW-30C). */
     class Result(val items: PaintedBatch?, val subject: PaintedBatch?)
@@ -73,11 +98,7 @@ internal object ContactShadows {
 
         /** [at] holds x and z per vertex. */
         fun add(at: FloatArray, alpha: FloatArray, indices: IntArray) {
-            // Nothing past the rim of a summit takes a shadow.
-            val alpha = FloatArray(alpha.size) { if (land.onTop(at[it * 2], at[it * 2 + 1])) alpha[it] else 0f }
-            val color = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] else dark[it % 4] }
-            val ink = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] * 0.6f else Painter.linear(Painter.INK[it % 4]) }
-            buffer.addPlain(FloatArray(alpha.size * 3) { if (it % 3 == 1) LIFT + land.height(at[it / 3 * 2], at[it / 3 * 2 + 1]) else at[it / 3 * 2 + it % 3 / 2] }, at, indices, Paint(color, ink))
+            addPatch(buffer, land, at, indices, dark) { i, _, _, _ -> alpha[i] }
         }
     }
 
