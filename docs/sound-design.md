@@ -11,8 +11,8 @@ but plays nothing. The PICO Spatial SDK plays the files. The files live in
 
 ## Files and formats
 
-All files are **mono, 16-bit PCM WAV** at 24 kHz, or 16 kHz where there is
-little above 7 kHz. All audio together stays under 16 MB. Loops are turned so
+All files but `way_paper.wav` (stereo) are **mono, 16-bit PCM WAV** at 24 kHz, or 16 kHz where there is
+little above 7 kHz. All audio together stays under 18 MB. Loops are turned so
 that the wrap falls in an even stretch; short sounds start and end softly.
 Files of one kind are made at the same felt loudness, and `SoundTuning` alone
 places them in the room. `docs/sound-credits.md` lists every file.
@@ -43,6 +43,24 @@ of the being. No drawing is named.
 Up to two **point sounds** belong to things in the picture (reeds, grass,
 corals, lanterns). Single sounds come from a random side, far apart, and only
 when a player is free. No more than six players sound at once.
+
+## The way in (IW-401)
+
+Timed to the growing sheet, in seconds after the seal; `tools/sound/way_in.py` holds the same times as `CocoonMotion`,
+and a test reads them from there.
+
+| Second | Picture | Sound |
+|---|---|---|
+| 0 | the seal | one soft low thud; the desk music is gone with it; then half a second of nothing |
+| 0.75 to 2.2 | the rods slide away, the sheet grows | dry wood, one rod in each ear; under it long paper |
+| 2.2 to 3.5 | two ribbons cross | the rustle goes with them from ear to ear, denser and lighter |
+| 3.1 to 6 | quicker, paler turns; mist | ever thinner, gone at 6 |
+| 6 to the answer | the wait | a breath of air, 52 s long, never looped; the desk music sinks away |
+| the first colour | the world opens | one guqin string, left to ring; paper and breath give way |
+| + 0.9, + 3, + 3.8 | | near things, a voice out there, the wide bed |
+
+The app still asks for the older cues; `SoundTuning.heard` puts these in their place. `SoundTuning.NEW_WAY_IN = false`
+brings every older sound back.
 
 ## The change to colour
 
@@ -94,6 +112,7 @@ Mixing, distance and fading belong to the SDK. The kit writes none of them.
 ```
 python3 tools/sound/synth.py  pico/app/src/main/assets/audio
 python3 tools/sound/refine.py SOURCE_DIR pico/app/src/main/assets/audio
+python3 tools/sound/way_in.py pico/app/src/main/assets/audio
 python3 tools/sound/check.py  pico/app/src/main/assets/audio
 python3 tools/sound/mixes.py  pico/app/src/main/assets/audio OUT_DIR
 ```

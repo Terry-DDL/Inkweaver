@@ -250,6 +250,7 @@ internal class TransitionDriver(
                 if (!answerTaken && request.isCompleted) {
                     answerTaken = true
                     val design = (request.await().getOrNull() as? AiResult.Designed)?.design
+                    Log.i(TRANSITION_TAG, "answer_in designed=${design != null} since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs}")
                     if (design != null && ready?.design == null && timeline.takeBack()) {
                         asking?.cancel()
                         completion?.cancel()
