@@ -24,7 +24,8 @@ internal object Garden {
     private const val TURN = 2 * PI.toFloat()
     private const val LACQUER = 0x6e2a1e
     private const val BRONZE = 0x5f7f68
-    private const val GLOW = 0xffd98a
+    internal const val LANTERN_PAPER_Y = 1.16f
+    private val lanternWindows = (0 until 6).map { Buildings.radialWindow(it, 0.176f, LANTERN_PAPER_Y, 0.055f, 0.095f) }
     private const val BAMBOO = 0xb89a56
 
     /** Seven strings over a long black and red lacquer body, the thirteen gold marks on its far edge. The right end is the head. */
@@ -124,10 +125,7 @@ internal object Garden {
             if (level < 2) eaveShadedColumn(0f, 1f, 1.32f, 0f, 0.19f, 0.2f, 6, 0xd4cab0, 0x5c564a, shadowStart = 0.58f, footHex = 0xbfb59c, turn = a0)
             else shadedColumn(0f, 1f, 1.32f, 0f, 0.19f, 0.2f, 6, 0xcac0a6, 0x625c4e, a0)
         }
-        solid(dark = -0.2f, shade = 0f, line = 0f) {
-            color(GLOW)
-            for (i in 0 until 6) { val a = i * TURN / 6; box(cos(a) * 0.168f, 1.16f, -sin(a) * 0.168f, 0.055f, 0.095f, 0.008f, a + TURN / 4) }
-        }
+        with(Buildings) { windows(lanternWindows) }
         solid {
             // Sweeping stone roof with upturned corners and deep shaded underside.
             lathe(6, pick(12, 12, 6, 6), { n, s ->

@@ -10,7 +10,11 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. A [clear] part shows mostly its rim; an [open] part is two-sided and lit. */
+/**
+ * One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out.
+ * A [clear] part shows mostly its rim. An [open] part is two-sided and lit.
+ * [litPaper] marks paper that transmits light from an internal lamp.
+ */
 internal class Piece(
     val mesh: FormMesh,
     val pigment: Pigment,
@@ -18,6 +22,7 @@ internal class Piece(
     val line: Float,
     val clear: Boolean = false,
     val open: Boolean = false,
+    val litPaper: Boolean = false,
 ) {
     val triangles get() = mesh.triangleCount * if (line > 0) 2 else 1
 }
@@ -42,6 +47,7 @@ internal class ItemBuilder(val level: Int) {
         val line: Float,
         val clear: Boolean = false,
         val open: Boolean = false,
+        val litPaper: Boolean = false,
     )
     private class SheetPart(val texture: PaintTexture) {
         val buffer = MeshBuffer()
@@ -91,9 +97,12 @@ internal class ItemBuilder(val level: Int) {
     fun <T> pick(vararg byLevel: T): T = byLevel[level.coerceAtMost(byLevel.size - 1)]
 
     /** Without a [pigment] the colours set on the buffer are used. */
-    fun solid(pigment: Pigment? = null, dark: Float = 0f, shade: Float = 1f, line: Float = 1f, fill: MeshBuffer.() -> Unit) {
+    fun solid(
+        pigment: Pigment? = null, dark: Float = 0f, shade: Float = 1f, line: Float = 1f,
+        litPaper: Boolean = false, fill: MeshBuffer.() -> Unit,
+    ) {
         val width = if (level == 3) 0f else line
-        parts.add(Part(MeshBuffer().apply(fill), pigment, Brush(dark, shade, 1f), width))
+        parts.add(Part(MeshBuffer().apply(fill), pigment, Brush(dark, shade, 1f), width, litPaper = litPaper))
     }
 
     /** Something seen through, such as a bubble. */
@@ -148,7 +157,7 @@ internal class ItemBuilder(val level: Int) {
         return ItemMesh(
             solids.map { (p, mesh, points) ->
                 fit(points)
-                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line, p.clear, p.open)
+                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line, p.clear, p.open, p.litPaper)
             },
             soft.map { (s, mesh) ->
                 fit(mesh.positions)

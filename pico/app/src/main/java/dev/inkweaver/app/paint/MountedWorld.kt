@@ -51,6 +51,7 @@ internal class MountedWorld(
     prepared: PreparedKitScene,
 ) {
     val ground: Ground = prepared.ground
+    val palette = prepared.palette
     val terrain = prepared.terrain
     /** What stands in this world, for whatever else has to stand on its ground. */
     val obstacles = prepared.obstacles
