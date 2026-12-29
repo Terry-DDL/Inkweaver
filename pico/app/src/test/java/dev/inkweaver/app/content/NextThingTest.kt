@@ -87,6 +87,32 @@ class NextThingTest {
     }
 
     @Test
+    fun theWordsAboutALineAreLearnedWhenItsTurnIsOver() {
+        repeat(200) {
+            val learned = learned()
+            val saying = Saying(learned)
+            val dt = 0.005f + random.nextFloat() * 0.1f
+            val follows = random.nextBoolean()
+            var since = 0f
+            while (since < FOLLOW_SEC + 1f) {
+                val next = nextThing(Doing(inWorld = true, ready = true, brushHeld = true, brushUsed = true, followSec = since, follows = follows))
+                saying.hear(learned.line(next, silent = false), dt, penDown = false)
+                since += dt
+            }
+            assertTrue("dt $dt", learned.has(if (follows) Step.FOLLOW else Step.BLOOM))
+        }
+    }
+
+    @Test
+    fun wordsCutOffEarlyAreNotLearned() {
+        val learned = learned()
+        val saying = Saying(learned)
+        repeat(20) { saying.hear(Step.FOLLOW, 0.05f, penDown = false) }
+        saying.hear(null, 0.05f, penDown = false)
+        assertTrue(!learned.has(Step.FOLLOW))
+    }
+
+    @Test
     fun theNextStrokeEndsTheWordsOfTheBowlButOnlyIfTheyWereSeen() {
         val learned = learned()
         val saying = Saying(learned)

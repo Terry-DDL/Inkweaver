@@ -81,12 +81,19 @@ internal class Saying(private val learned: Learned) {
     /** Every frame, with the [line] that is to be seen. The next stroke after the bowl's words ends them. */
     fun hear(line: Step?, dt: Float, penDown: Boolean) {
         if (penDown && undoSaid) learned.did(Step.UNDO)
-        if (line != on) { on = line; sec = 0f } else sec += dt
+        if (line != on) {
+            // Its turn ended with its time: the frame that ended it is the one that was missing.
+            on?.let { if (sec >= (it.lasts ?: Float.MAX_VALUE) - LAST_FRAME_SEC) learned.did(it) }
+            on = line
+            sec = 0f
+        } else sec += dt
         if (line == Step.UNDO) undoSaid = true
         val lasts = line?.lasts ?: return
         if (sec >= lasts) learned.did(line)
     }
 }
+
+private const val LAST_FRAME_SEC = 0.3f
 
 internal const val PULSE_S = 1.3f
 private const val DIMMEST = 0.15f
