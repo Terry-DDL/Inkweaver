@@ -31,7 +31,10 @@ internal object Buildings {
     private const val PAVILION_LAMP_Y = 1.76f
     private const val PAVILION_LAMP_Z = 0.88f
     private const val SPILL_REACH = 2f
-    private val SPILL_RGB = Painter.rgb(0xeeb262).map { Painter.linear(it) }
+    private val SPILL_RGB = Painter.rgb(0xeeb262).apply {
+        for (i in indices) this[i] = Painter.linear(this[i])
+    }
+    private val NO_INK = FloatArray(3)
 
     internal class Window(
         val x: Float, val y: Float, val z: Float, val halfWidth: Float, val halfHeight: Float, val yaw: Float = 0f,
@@ -48,7 +51,7 @@ internal object Buildings {
                 val u = -1f + col * step
                 val v = -1f + row * step
                 val bias = Noise.value(x * 5f + col * 2f, y * 7f + row * 3f, z * 9f) - 0.5f
-                color(if (lit) Openings.paperGlow(bias * 0.10f) else 0xc9bca0)
+                color(if (lit) Openings.paperGlow(0.05f + bias * 0.10f) else 0xc9bca0)
                 val a = point(u, v); val b = point(u + step, v)
                 val c = point(u + step, v + step); val d = point(u, v + step)
                 val weight = 0.98f - 0.30f * kotlin.math.abs(v + step * 0.5f + 0.22f) + bias * 0.14f
@@ -60,11 +63,10 @@ internal object Buildings {
 
         fun lattice(mesh: MeshBuffer) = with(mesh) {
             color(WOOD_WALNUT)
-            val depth = 0.012f
             val beam = minOf(0.014f, halfWidth * 0.09f)
-            val sx = x + sin(yaw) * depth
-            val sz = z + cos(yaw) * depth
-            fun strip(u: Float, v: Float, w: Float, h: Float) {
+            fun strip(u: Float, v: Float, w: Float, h: Float, depth: Float) {
+                val sx = x + sin(yaw) * depth
+                val sz = z + cos(yaw) * depth
                 fun p(a: Float, b: Float) = vertex(sx + cos(yaw) * (u + a), y + v + b, sz - sin(yaw) * (u + a))
                 val a = p(-w, -h); val b = p(w, -h); val c = p(w, h); val d = p(-w, h)
                 triangle(a, b, c); triangle(a, c, d)
@@ -72,15 +74,18 @@ internal object Buildings {
             for (k in 1 until panes) {
                 val u = halfWidth * (2f * k / panes - 1f)
                 val v = halfHeight * (2f * k / panes - 1f)
-                strip(u, 0f, beam, halfHeight)
-                strip(0f, v, halfWidth, beam)
+                strip(u, 0f, beam, halfHeight, 0.012f)
+                strip(0f, v, halfWidth, beam, 0.013f)
             }
         }
     }
 
     internal val hutWindow = Window(0.46f, 0.88f, 0.81f, 0.25f, 0.22f, panes = 4)
     private val houseWindows = listOf(-1f, 1f).flatMap { z ->
-        listOf(-1f, 1f).map { x -> Window(x, 1.2f, z * 1.025f, 0.34f, 0.36f, if (z > 0f) 0f else TURN / 2, x != z, panes = 4) }
+        listOf(-1f, 1f).map { x ->
+            val front = z > 0f
+            Window(x, 1.2f, z * 1.025f, 0.34f, 0.36f, if (front) 0f else TURN / 2, lit = front, panes = 4)
+        }
     }
 
     internal fun radialWindow(face: Int, r: Float, y: Float, wide: Float, high: Float, lit: Boolean = true, turn: Float = 0f, panes: Int = 1): Window {
@@ -101,12 +106,12 @@ internal object Buildings {
         }
     }
 
-    /** The unshaded pieces of these items are their paper only. */
     fun ItemBuilder.windows(windows: List<Window>) {
         val lit = windows.filter { it.lit }
         val quiet = windows.filterNot { it.lit }
-        if (lit.isNotEmpty()) solid(shade = 0f, line = 0f) { lit.forEach { it.paper(this, level < 2) } }
+        if (lit.isNotEmpty()) solid(line = 0f, litPaper = true) { lit.forEach { it.paper(this, level < 2) } }
         if (quiet.isNotEmpty()) solid(line = 0f) { quiet.forEach { it.paper(this, false) } }
+        if (level < 2 && windows.any { it.panes > 1 }) solid(line = 0f) { windows.forEach { it.lattice(this) } }
     }
 
     private class Lamp(val x: Float, val y: Float, val z: Float, val yaw: Float? = null)
@@ -152,11 +157,11 @@ internal object Buildings {
             painter: Painter, piece: Piece, pigment: Pigment, positions: FloatArray, normals: FloatArray,
             viewer: FloatArray, local: FloatArray,
         ): Paint {
-            if (piece.brush.shade == 0f) {
+            if (piece.litPaper) {
                 val paper = Painter.rgb(0xdacdb1)
                 val colors = piece.mesh.colors
                 val tint = Pigment.Each(FloatArray(colors.size) { i ->
-                    Painter.mix(paper[i % 3] * (0.88f + 0.12f * colors[i / 3 * 3 + 1]), colors[i], strength)
+                    Painter.mix(paper[i % 3], colors[i], strength)
                 })
                 return painter.paint(positions, normals, tint, viewer, local, Brush(shade = 1f - strength, scenery = 1f))
             }
@@ -166,7 +171,7 @@ internal object Buildings {
                 val ny = normals[i + 1]
                 if (kotlin.math.abs(ny) < 0.1f) continue
                 val x = positions[i]; val y = positions[i + 1]; val z = positions[i + 2]
-                val light = sources.maxOf { it.falloff(x, y, z) * ((it.y - y) * ny).coerceIn(0f, 1f) } * strength * 0.19f
+                val light = sources.maxOf { it.falloff(x, y, z) * ((it.y - y) * ny).coerceIn(0f, 1f) } * strength * 0.38f
                 for (k in 0..2) {
                     val j = i / 3 * 4 + k
                     paint.color[j] += (1f - paint.color[j]) * SPILL_RGB[k] * light
@@ -175,7 +180,7 @@ internal object Buildings {
             return paint
         }
 
-        /** A feathered ground wash, following terrain like the contact shadow. */
+        /** A feathered ground wash that shares terrain sampling with the contact shadows. */
         fun ground(out: Batches, layer: PaintLayer, land: Land) {
             for (lamp in sources) {
                 val y = land.height(lamp.x, lamp.z)
@@ -186,28 +191,23 @@ internal object Buildings {
                 val cz = lamp.z + lamp.fz * radius * 0.44f
                 val extent = radius * if (lamp.fx == 0f && lamp.fz == 0f) 1f else 0.56f
                 val sides = 8
-                val positions = FloatArray((1 + sides * 2) * 3)
-                val color = FloatArray((1 + sides * 2) * 4)
-                val ink = FloatArray(color.size)
+                if (!land.onTop(cx, cz) || lamp.falloff(cx, land.height(cx, cz), cz) <= 0f) continue
+                val at = FloatArray((1 + sides * 2) * 2)
                 val triangles = IntArray(sides * 9)
                 for (i in 0..sides * 2) {
                     val a = (i - 1) % sides * TURN / sides
                     val r = when (i) { 0 -> 0f; in 1..sides -> extent * 0.52f; else -> extent }
-                    val x = cx + r * cos(a); val z = cz + r * sin(a)
-                    val h = land.height(x, z)
-                    positions[i * 3] = x; positions[i * 3 + 1] = h + 0.026f; positions[i * 3 + 2] = z
-                    for (k in 0..2) color[i * 4 + k] = SPILL_RGB[k]
-                    if (i <= sides && land.onTop(x, z)) {
-                        color[i * 4 + 3] = lamp.falloff(x, h, z) * strength * if (i == 0) 0.39f else 0.24f
-                    }
+                    at[i * 2] = cx + r * cos(a)
+                    at[i * 2 + 1] = cz + r * sin(a)
                 }
                 for (i in 1..sides) {
                     val next = i % sides + 1
                     intArrayOf(0, i, next, i, i + sides, next + sides, i, next + sides, next)
                         .copyInto(triangles, (i - 1) * 9)
                 }
-                if (color[3] > 0f) out.of(PaintTexture.GRAIN, layer, clear = true, open = true)
-                    .addPlain(positions, null, triangles, Paint(color, ink))
+                ContactShadows.addPatch(out.groundLight(layer), land, at, triangles, SPILL_RGB, NO_INK, inkOpacity = 0f, lift = 0.026f) { i, x, h, z ->
+                    if (i > sides) 0f else lamp.falloff(x, h, z) * strength * if (i == 0) 0.78f else 0.48f
+                }
             }
         }
     }
@@ -256,7 +256,7 @@ internal object Buildings {
         solid(dark = 0.05f) { roof(2.42f, 2.26f, 1.32f, 6, pick(6, 4, 2, 2), pick(6, 4, 3, 2), lift = 0.52f) }
         ribs(2.42f, 2.26f, 1.32f, 6, lift = 0.52f)
         finial(3.74f, 0.15f)
-        solid(shade = 0f, line = 0f) {
+        solid(line = 0f, litPaper = true) {
             lathe(5, pick(8, 7, 6, 5), { ring, side ->
                 val light = 1f - kotlin.math.abs(ring - 2) * 0.30f
                 color(Openings.paperGlow(light), if (side % 2 == 0) 0.95f else 1f)
@@ -319,12 +319,11 @@ internal object Buildings {
             for (z in floatArrayOf(-1.02f, 1.02f)) shadedBox(0f, 2f, z, 1.56f, 0.08f, 0.06f, WOOD_WALNUT, WOOD_EAVE_SHADE)
         }
         solid(line = if (level < 2) 0.5f else 0f) {
-            // Door leaves and lattice on both long sides.
+            // Door leaves on both long sides.
             for (z in floatArrayOf(-1f, 1f)) {
                 shadedBox(-0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_CEDAR, WOOD_WALNUT)
                 shadedBox(0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_ROSEWOOD, WOOD_WALNUT)
             }
-            if (level < 2) houseWindows.forEach { it.lattice(this) }
         }
         windows(houseWindows)
         val stretch = 1.02f; val deep = 0.94f; val ridge = 0.95f; val r = 2.22f
@@ -363,7 +362,6 @@ internal object Buildings {
                         shadedBox(cos(f) * r * 1.09f, y + 0.17f, -sin(f) * r * 1.09f, 0.5f * s, 0.022f, 0.022f, WOOD_WALNUT, WOOD_OCHRE, f + TURN / 4)
                     }
                 }
-                if (level < 2) pagodaWindows[i].forEach { it.lattice(this) }
             }
             windows(if (level < 2) pagodaWindows[i] else pagodaWindows[i].filter { it.lit })
             solid(dark = 0.05f) { roof(y + 0.95f, 1.72f * s, 0.62f * s, 6, pick(4, 2, 2, 1), pick(4, 3, 2, 1), lift = 0.60f) }

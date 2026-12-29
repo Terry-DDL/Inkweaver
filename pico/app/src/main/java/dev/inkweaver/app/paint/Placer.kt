@@ -33,6 +33,12 @@ internal class Batches {
     private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean, val sways: Boolean, val smoothSkin: Boolean)
 
     private val all = LinkedHashMap<Key, BatchBuffer>()
+    private val groundLights = LinkedHashMap<PaintLayer, BatchBuffer>()
+
+    /** Terrain light is drawn with the scenery and stays outside every item's vertex range. */
+    fun groundLight(layer: PaintLayer): BatchBuffer = groundLights.getOrPut(layer) {
+        BatchBuffer(PaintTexture.GRAIN, layer, transparent = true, twoSided = true)
+    }
 
     fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false, sways: Boolean = false, smoothSkin: Boolean = false) =
         all.getOrPut(Key(texture, layer, clear, open, sways, smoothSkin)) {
@@ -45,7 +51,7 @@ internal class Batches {
         all.values.filterNot { it === except }.associateWith { it.vertexCount }
 
     /** Solid things first, then leaves and mist from the far layer to the near one. [built] learns which batch came of which buffer. */
-    fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = all.values
+    fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = (all.values + groundLights.values)
         .sortedWith(compareBy({ it.transparent }, { if (it.transparent) -it.layer.ordinal else it.layer.ordinal }, { it.texture.ordinal }))
         .mapNotNull { buffer -> buffer.build()?.also { built?.put(buffer, it) } }
 }

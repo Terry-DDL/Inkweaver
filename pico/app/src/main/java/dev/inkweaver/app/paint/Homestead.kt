@@ -33,7 +33,6 @@ internal object Homestead {
             shadedBox(0f, 1.42f, 0.79f, 1.02f, 0.05f, 0.05f, WOOD_WALNUT, 0x2e1c13)
             shadedBox(-0.3f, 0.68f, 0.79f, 0.27f, 0.54f, 0.025f, WOOD_CEDAR, WOOD_WALNUT)
             if (level < 2) {
-                Buildings.hutWindow.lattice(this)
                 color(WOOD_OCHRE); box(0.46f, 0.65f, 0.81f, 0.27f, 0.016f, 0.022f)
             }
         }
