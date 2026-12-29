@@ -95,4 +95,5 @@ internal suspend fun whileSeen(seen: StateFlow<Boolean>, over: () -> Boolean, na
     }
 }
 
-private const val LONGEST_STEP = 0.1f
+/** Seconds. A tick that is late in a busy app counts; a process that slept does not. */
+private const val LONGEST_STEP = 1f

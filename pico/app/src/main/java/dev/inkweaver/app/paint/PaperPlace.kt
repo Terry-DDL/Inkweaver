@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import android.util.Log
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -57,6 +58,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     suspend fun addRanges() {
         uploadLand()
         val arrived = HashMap<InkPart, Float>()
+        Log.i("InkweaverLand", "the land arrives")
         whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
             for ((part, painted) in land) {
                 val opacity = PaperPlaceTones.arrival(part, time)

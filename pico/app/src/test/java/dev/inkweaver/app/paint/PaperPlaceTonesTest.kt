@@ -74,7 +74,8 @@ class PaperPlaceTonesTest {
         yield()
         repeat(200) {
             if (dice.nextInt(4) == 0) { seen.value = !seen.value; sleeping = !seen.value; repeat(3) { yield() } }
-            val step = dice.nextInt(1, 60)
+            // A busy app ticks late: those seconds are seen too.
+            val step = dice.nextInt(1, 600)
             val before = ticks
             if (sleeping) {
                 clock += dice.nextLong(1, 100_000) * 1_000_000L
