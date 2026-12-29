@@ -18,6 +18,7 @@ import dev.inkweaver.app.form.PartMove
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Spike
 import dev.inkweaver.app.form.SubjectMaterial
+import dev.inkweaver.app.touch.TouchNumbers
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -217,11 +218,59 @@ internal class BodyBend private constructor(
     fun canWind(legs: Int, flying: Boolean): Boolean = winding > 0f && pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
 
     val comesDown: Boolean get() = groundProfile != null
-    /** Ease the space for the fall in at first sight and out as the body reaches its living size. */
-    val descentClearance: Float get() {
-        val arrival = GROUND_HOLD + GROUND_FLOW + CreatureLife.WALK_SEC
-        return smooth(lived / GROUND_STAGGER) * (1f - smooth((lived - arrival) / 0.5f))
+    private var fallStretch = 1f
+    private var fallPlanned = false
+    private var fallTarget: FloatArray? = null
+    private var fallContact = 1f
+    private val fallTwist = FloatArray(if (comesDown) pieces * 2 else 0)
+    private val fallDuration get() = GROUND_FLOW * fallStretch
+    val descentTime: Float get() = lived
+    val canPlanDescent: Boolean get() = comesDown && !fallPlanned && lived < GROUND_HOLD
+
+    /** Sample the planted descent before playing it. The visitor plan uses the same clock as the live skin. */
+    fun previewDescent(look: Float, sample: (Int) -> Unit): Boolean {
+        if (!canPlanDescent) return false
+        val savedTime = lived
+        val savedYaw = headYaw
+        val savedContact = contactStartsAt
+        val savedHeadHold = held.map { it.copyOf() }
+        val radii = groundProfile!!
+        val clock = groundClock(0f, radii, true)
+        fallClock = clock
+        headYaw = 0f
+        fallPlanned = true
+        for (i in 0..DESCENT_SAMPLES) {
+            val t = i.toFloat() / DESCENT_SAMPLES
+            lived = GROUND_HOLD + t * GROUND_FLOW
+            winds = i != 0
+            bent = winds
+            if (winds) {
+                val time = poseTime(clock, t, true)
+                layDescent(time)
+                setSkinTurns()
+            } else restChain.copyInto(chain)
+            sample(i)
+        }
+        val oldGaze = gaze
+        gaze = look.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW)
+        turnSkin(layGround(GROUND_FLOW, 0f, 0f, radii, 1f))
+        sample(DESCENT_SAMPLES + 1)
+        gaze = oldGaze
+        lived = savedTime
+        headYaw = savedYaw
+        contactStartsAt = savedContact
+        for ((i, turn) in savedHeadHold.withIndex()) turn.copyInto(held[i])
+        winds = false
+        bent = false
+        restChain.copyInto(chain)
+        return true
     }
+
+    fun stretchDescent(factor: Float): Float {
+        fallStretch = factor.coerceIn(1f, (GROUND_FLOW + 1.5f) / GROUND_FLOW)
+        return fallStretch
+    }
+
     private val skinFloor = FloatArray(if (comesDown) pieces * CONTACT_SAMPLES + 1 else 0)
     private val skinShift = FloatArray(skinFloor.size)
     private var contactStartsAt = 1f
@@ -381,7 +430,7 @@ internal class BodyBend private constructor(
             return
         }
         winds = true; bent = true; active = true
-        val living = smooth((elapsed - GROUND_FLOW) / 0.5f)
+        val living = smooth((elapsed - fallDuration) / 0.5f)
         val going = living * smooth(speed / (GOING * length))
         stir += (going - stir) * min(1f, 2f * dt)
         // Give the original pose time to settle before the later gestures take over.
@@ -394,7 +443,15 @@ internal class BodyBend private constructor(
         gaze += (wantLook - gaze).coerceIn(-dt, dt)
 
         val clock = fallClock ?: groundClock(ground, radii, firstSight).also { fallClock = it }
-        val time = (elapsed / GROUND_FLOW).coerceAtMost(1f)
+        val time = poseTime(clock, (elapsed / fallDuration).coerceAtMost(1f), firstSight)
+        val compact = if (firstSight) 1f else living
+        if (firstSight && elapsed < fallDuration) {
+            layDescent(time)
+            setSkinTurns()
+        } else turnSkin(layGround(time, canCreep, ground, radii, compact))
+    }
+
+    private fun poseTime(clock: FloatArray, time: Float, firstSight: Boolean): Float {
         val at = time * clock.last()
         val right = clock.binarySearch(at).let { if (it >= 0) it else -it - 1 }.coerceIn(1, clock.lastIndex)
         val left = right - 1
@@ -409,22 +466,30 @@ internal class BodyBend private constructor(
             val rest = 1f - part
             part * part * (3f - 2f * part) + part * rest * (rest * startRate - part * endRate)
         } else part
-        val poseTime = GROUND_FLOW * (left + share) / clock.lastIndex
-        val compact = if (firstSight) descentCompact(poseTime) else living
-        turnSkin(layGround(poseTime, canCreep, ground, radii, compact))
+        return GROUND_FLOW * (left + share) / clock.lastIndex
     }
-
-    // Feed length into the final curves while the spine is still coming down.
-    private fun descentCompact(time: Float): Float = smooth((time - GROUND_STAGGER) / (GROUND_FLOW - GROUND_STAGGER))
 
     /** Redistribute the descent time by its fastest joint's travel, preserving the same path and finish time. */
     private fun groundClock(ground: Float, radii: FloatArray, firstSight: Boolean): FloatArray {
         val steps = 90
         val clock = FloatArray(steps + 1)
+        if (firstSight) {
+            val heading = layGround(GROUND_FLOW, 0f, ground, radii, 1f)
+            fallContact = contactStartsAt
+            fallTarget = chain.copyOf()
+            frames(chain, heading, liveFrames)
+            for (i in 0 until pieces) {
+                val o = i * 3
+                val startYaw = atan2(restChain[o + 2] - restChain[o + 5], restChain[o + 3] - restChain[o])
+                val endYaw = atan2(chain[o + 2] - chain[o + 5], chain[o + 3] - chain[o])
+                fallTwist[2 * i] = skinTwist(restFrames, i * 9, startYaw)
+                fallTwist[2 * i + 1] = skinTwist(liveFrames, i * 9, endYaw)
+            }
+        }
         val last = restChain.copyOf()
         for (i in 1..steps) {
             val time = i * GROUND_FLOW / steps
-            layGround(time, 0f, ground, radii, if (firstSight) descentCompact(time) else 0f)
+            if (firstSight) layDescent(time) else layGround(time, 0f, ground, radii, 0f)
             var far = 0f
             for (o in chain.indices step 3) {
                 val dx = chain[o] - last[o]; val dy = chain[o + 1] - last[o + 1]; val dz = chain[o + 2] - last[o + 2]
@@ -443,8 +508,65 @@ internal class BodyBend private constructor(
         return clock
     }
 
+    /** Turn each link toward its laid tangent, keeping the drawn and laid spines as the endpoints. */
+    private fun layDescent(time: Float) {
+        val target = checkNotNull(fallTarget)
+        val rest = 1f - TouchNumbers.ease(time / GROUND_FLOW)
+        contactStartsAt = fallContact
+        val tail = chain.size - 3
+        for (a in 0..2) chain[tail + a] = target[tail + a] + rest * (restChain[tail + a] - target[tail + a])
+        for (i in pieces - 1 downTo 0) {
+            val o = i * 3
+            val ax = restChain[o + 3] - restChain[o]
+            val ay = restChain[o + 4] - restChain[o + 1]
+            val az = restChain[o + 5] - restChain[o + 2]
+            val bx = target[o + 3] - target[o]
+            val by = target[o + 4] - target[o + 1]
+            val bz = target[o + 5] - target[o + 2]
+            val fromYaw = atan2(-az, ax)
+            val toYaw = atan2(-bz, bx)
+            val fromPitch = atan2(ay, hypot(ax, az))
+            val toPitch = atan2(by, hypot(bx, bz))
+            val high = maxOf(restChain[o + 1], restChain[o + 4]) - restChain[tail + 1]
+            val delay = GROUND_STAGGER * (high / max(drawnHeight, thick)).coerceIn(0f, 1f)
+            val phase = TouchNumbers.ease((time - delay) / (GROUND_FLOW - delay))
+            val yaw = fromYaw + phase * CreatureLife.wrapAngle(toYaw - fromYaw)
+            val pitch = fromPitch + phase * (toPitch - fromPitch)
+            val len = pieceLength(i)
+            val cy = cos(yaw); val sy = sin(yaw)
+            val cp = cos(pitch); val sp = sin(pitch)
+            val x = cp * cy; val y = sp; val z = -cp * sy
+            chain[o] = chain[o + 3] - len * x
+            chain[o + 1] = chain[o + 4] - len * y
+            chain[o + 2] = chain[o + 5] - len * z
+
+            // The yaw supplies a side even at vertical pitch. Blend the drawn and lying
+            // rotations around the link's tangent without switching reference sides.
+            val start = fallTwist[2 * i]
+            val twist = start + phase * CreatureLife.wrapAngle(fallTwist[2 * i + 1] - start)
+            val c = cos(twist); val s = sin(twist)
+            val sx = sy * c + sp * cy * s
+            val sideY = -cp * s
+            val sz = cy * c - sp * sy * s
+            val m = i * 9
+            liveFrames[m] = x; liveFrames[m + 1] = y; liveFrames[m + 2] = z
+            liveFrames[m + 3] = sx; liveFrames[m + 4] = sideY; liveFrames[m + 5] = sz
+            liveFrames[m + 6] = y * sz - z * sideY
+            liveFrames[m + 7] = z * sx - x * sz
+            liveFrames[m + 8] = x * sideY - y * sx
+        }
+    }
+
+    private fun skinTwist(basis: FloatArray, m: Int, yaw: Float): Float {
+        val sy = sin(yaw); val cy = cos(yaw)
+        val side = basis[m + 3] * sy + basis[m + 5] * cy
+        val up = basis[m + 3] * basis[m + 1] * cy +
+            basis[m + 4] * (basis[m + 2] * sy - basis[m] * cy) - basis[m + 5] * basis[m + 1] * sy
+        return atan2(up, side)
+    }
+
     private fun layGround(
-        elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray, compact: Float = 0f,
+        elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray, compact: Float,
     ): Float {
         val settled = settlingProgress(elapsed / GROUND_FLOW, 0f)
         val tau = 2f * Math.PI.toFloat()
@@ -584,6 +706,10 @@ internal class BodyBend private constructor(
 
     private fun turnSkin(way: Float) {
         frames(chain, way, liveFrames)
+        setSkinTurns()
+    }
+
+    private fun setSkinTurns() {
         for (i in 0 until pieces) {
             val m = i * 9
             for (r in 0..2) for (c in 0..2) {
@@ -607,6 +733,7 @@ internal class BodyBend private constructor(
         air = null
         winds = false; taken = 0f; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f; gaze = 0f; aloft = 0f
         fallClock = null
+        fallPlanned = false; fallStretch = 1f; fallTarget = null
         laid.indices.forEach { laid[it] = restChain[it] }
         for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
         for (q in held) { q.fill(0f); q[0] = 1f }
@@ -784,10 +911,22 @@ internal class BodyBend private constructor(
      */
     fun hold(binds: Collection<PartRig.SkinBinding>, ground: Float) {
         if (comesDown && winds) {
-            // The first link already carries the skull as one. Clamp its posed underside without fitting a second turn.
+            // Hand the skull to the first link over the same interval as the ground wave.
+            val release = if (fallPlanned) TouchNumbers.ease((lived - GROUND_HOLD) / GROUND_STAGGER) else 1f
+            if (release < 1f && necks.isNotEmpty()) {
+                val posed = binds.map { it.outPos.copyOf() }
+                holdHead(binds, ground)
+                for ((i, bind) in binds.withIndex()) {
+                    val points = bind.outPos
+                    val carried = posed[i]
+                    for (o in points.indices) points[o] += release * (carried[o] - points[o])
+                }
+            }
             clampGroundHead(binds, ground)
-            return
-        }
+        } else holdHead(binds, ground)
+    }
+
+    private fun holdHead(binds: Collection<PartRig.SkinBinding>, ground: Float) {
         for (k in necks.indices) {
             val from = DoubleArray(3); val to = DoubleArray(3)
             var total = 0.0
@@ -868,7 +1007,7 @@ internal class BodyBend private constructor(
         }
         // Stand the drawn pose on its skin during the opening, then take up contact along the body as it descends.
         val elapsed = lived - GROUND_HOLD
-        val landing = smooth(elapsed / GROUND_FLOW)
+        val landing = smooth(elapsed / fallDuration)
         val opening = smooth(lived / GROUND_STAGGER)
         val first = skinFloor.indexOfFirst { it.isFinite() }
         if (first < 0) return
@@ -1111,8 +1250,10 @@ internal class BodyBend private constructor(
         /** A living body: seen as drawn this long, then this long to flow out of it. */
         private const val AS_DRAWN_SEC = 4f
         private const val FLOW_SEC = 3f
-        private const val GROUND_HOLD = 2f
-        private const val GROUND_FLOW = 3f
+        const val GROUND_HOLD = 2f
+        const val DESCENT_SAMPLES = 216
+        const val DESCENT_HZ = 72f
+        const val GROUND_FLOW = DESCENT_SAMPLES / DESCENT_HZ
         private const val GROUND_STAGGER = 0.35f
         private const val CONTACT_SAMPLES = 2
         private const val GROUND_REST_HZ = 0.035f

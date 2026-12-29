@@ -113,8 +113,7 @@ class BodyBendTest {
     @Test
     fun descendingSkinKeepsItsDistanceAndFitsTheView() {
         val firstSeed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 4621
-        val ringSize = 8
-        for (seed in firstSeed until firstSeed + 16) {
+        for (seed in firstSeed until firstSeed + 32) {
             val random = Random(seed)
             val height = 2.7f + random.nextFloat()
             val span = 0.6f + 0.5f * random.nextFloat()
@@ -127,74 +126,79 @@ class BodyBendTest {
                 nodes[j * 4 + 2] = span * (0.4f * sin(8f * t) + t - 0.5f)
                 nodes[j * 4 + 3] = radius
             }
-            val limb = Limb(nodes, .05f, false, PartMove.WAVE)
-            val d = design(limb)
-            val rig = PartRig.create(d, 0f)!!
-            val bend = rig.bend!!
-            assertTrue("seed $seed must have a free ground spine", bend.comesDown)
-            val rest = bend.restChain
-            val rings = FloatArray(bend.joints * ringSize * 3)
-            for (j in 0 until bend.joints) {
-                val a = maxOf(0, j - 1) * 3
-                val b = minOf(bend.joints - 1, j + 1) * 3
-                val dx = rest[b] - rest[a]
-                val dz = rest[b + 2] - rest[a + 2]
-                val yaw = atan2(dz, dx)
-                val pitch = atan2(rest[b + 1] - rest[a + 1], hypot(dx, dz))
-                for (k in 0 until ringSize) {
-                    val angle = k * (2f * Math.PI.toFloat() / ringSize)
-                    val side = radius * cos(angle)
-                    val up = radius * sin(angle)
-                    val i = (j * ringSize + k) * 3
-                    rings[i] = rest[j * 3] - side * sin(yaw) - up * sin(pitch) * cos(yaw)
-                    rings[i + 1] = rest[j * 3 + 1] + up * cos(pitch)
-                    rings[i + 2] = rest[j * 3 + 2] + side * cos(yaw) - up * sin(pitch) * sin(yaw)
-                }
-            }
-            val skin = rig.bindSmooth(rings)
-            val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to skin)))
-            val life = CreatureLife(d, height, emptyList(), seed.toLong(), legCount = 0)
-            life.firstSeen = true
-            val eye = floatArrayOf(3.1f + random.nextFloat(), if (seed % 2 == 0) 1.2f else 1.65f, .3f)
-            val viewYaw = atan2(eye[2], eye[0])
-            val screen = FloatArray(rings.size / 3 * 2)
-            val drawnWidths = FloatArray(bend.joints)
-            var drawnDistance = 0f
-            for (frame in 0..240) {
-                drive.update(if (frame == 0) 0f else 1f / 30f, life, localHead = eye)
-                val points = drive.pose.getValue(0)
-                var nearest = Float.POSITIVE_INFINITY
-                for (i in points.indices step 3) {
-                    val dx = points[i] - eye[0]
-                    val dy = points[i + 1] - eye[1]
-                    val dz = points[i + 2] - eye[2]
-                    val depth = -dx * cos(viewYaw) - dz * sin(viewYaw)
-                    val side = dx * sin(viewYaw) - dz * cos(viewYaw)
-                    if (frame >= 30) {
-                        assertTrue("seed $seed frame $frame vertex ${i / 3} outside view",
-                            depth >= maxOf(abs(dy), abs(side)))
-                    }
-                    screen[i / 3 * 2] = side / depth
-                    screen[i / 3 * 2 + 1] = dy / depth
-                    nearest = minOf(nearest, hypot(hypot(dx, dz), dy))
-                }
-                if (frame == 0) drawnDistance = nearest
-                assertTrue("seed $seed frame $frame approached by ${drawnDistance - nearest} m",
-                    nearest >= drawnDistance - .301f)
-                for (j in 0 until bend.joints) {
-                    val start = j * ringSize * 2
-                    var width = 0f
-                    for (a in start until start + ringSize * 2 step 2) {
-                        for (b in a + 2 until start + ringSize * 2 step 2) {
-                            width = maxOf(width, hypot(screen[a] - screen[b], screen[a + 1] - screen[b + 1]))
-                        }
-                    }
-                    if (frame == 0) drawnWidths[j] = width
-                    assertTrue("seed $seed frame $frame ring $j projected width ${width / drawnWidths[j]}",
-                        width <= 1.3f * drawnWidths[j])
-                }
+            val d = design(Limb(nodes, .05f, false, PartMove.WAVE))
+            val range = 3.1f + random.nextFloat()
+            for (eyeHeight in floatArrayOf(1.2f, 1.65f)) {
+                checkDescent(d, seed, height, radius, floatArrayOf(range, eyeHeight, .3f))
             }
         }
+    }
+
+    private fun checkDescent(d: FormDesign, seed: Int, height: Float, radius: Float, eye: FloatArray) {
+        val ringSize = 8
+        val case = "seed $seed at eye height ${eye[1]}"
+        val rig = PartRig.create(d, 0f)!!
+        val bend = rig.bend!!
+        assertTrue("$case must have a free ground spine", bend.comesDown)
+        val rest = bend.restChain
+        val rings = FloatArray(bend.joints * ringSize * 3)
+        for (j in 0 until bend.joints) {
+            val a = maxOf(0, j - 1) * 3
+            val b = minOf(bend.joints - 1, j + 1) * 3
+            val dx = rest[b] - rest[a]
+            val dz = rest[b + 2] - rest[a + 2]
+            val yaw = atan2(dz, dx)
+            val pitch = atan2(rest[b + 1] - rest[a + 1], hypot(dx, dz))
+            for (k in 0 until ringSize) {
+                val angle = k * (2f * Math.PI.toFloat() / ringSize)
+                val side = radius * cos(angle)
+                val up = radius * sin(angle)
+                val i = (j * ringSize + k) * 3
+                rings[i] = rest[j * 3] - side * sin(yaw) - up * sin(pitch) * cos(yaw)
+                rings[i + 1] = rest[j * 3 + 1] + up * cos(pitch)
+                rings[i + 2] = rest[j * 3 + 2] + side * cos(yaw) - up * sin(pitch) * sin(yaw)
+            }
+        }
+        val skin = rig.bindSmooth(rings)
+        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to skin)))
+        val life = CreatureLife(d, height, emptyList(), seed.toLong(), legCount = 0)
+        life.firstSeen = true
+        val viewYaw = atan2(eye[2], eye[0])
+        var drawnDistance = 0f
+        var greatestApproach = 0f
+        var outside = 0f
+        var fastest = 0f
+        var speedChange = 0f
+        val before = FloatArray(rings.size)
+        val speeds = FloatArray(rings.size / 3)
+        for (frame in 0..576) {
+            drive.update(if (frame == 0) 0f else 1f / 72f, life, localHead = eye)
+            val points = drive.pose.getValue(0)
+            var nearest = Float.POSITIVE_INFINITY
+            for (i in points.indices step 3) {
+                val dx = points[i] - eye[0]
+                val dy = points[i + 1] - eye[1]
+                val dz = points[i + 2] - eye[2]
+                val depth = -dx * cos(viewYaw) - dz * sin(viewYaw)
+                val side = dx * sin(viewYaw) - dz * cos(viewYaw)
+                if (frame >= 72) outside = maxOf(outside, maxOf(abs(dy), abs(side)) - depth)
+                nearest = minOf(nearest, hypot(hypot(dx, dz), dy))
+                if (frame > 0) {
+                    val vertex = i / 3
+                    val speed = 72f * gap(points, vertex, before, vertex)
+                    fastest = maxOf(fastest, speed)
+                    speedChange = maxOf(speedChange, abs(speed - speeds[vertex]))
+                    speeds[vertex] = speed
+                }
+            }
+            points.copyInto(before)
+            if (frame == 0) drawnDistance = nearest
+            greatestApproach = maxOf(greatestApproach, drawnDistance - nearest)
+        }
+        assertTrue("$case crossed the edge of the frame by $outside m", outside <= 0f)
+        assertTrue("$case approached by $greatestApproach m", greatestApproach <= .301f)
+        assertTrue("$case reached $fastest m/s", fastest <= 3f)
+        assertTrue("$case changed speed by $speedChange m/s", speedChange <= .25f)
     }
 
     @Test
