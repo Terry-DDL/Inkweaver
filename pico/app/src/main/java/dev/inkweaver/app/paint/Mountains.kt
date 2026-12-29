@@ -50,38 +50,38 @@ internal object Mountains {
 
     enum class Character { NEEDLE, TABLE, SADDLE, LEANING_CLIFF }
 
-    // Song mineral & rice-paper stone palette (no clay brown): pale silver-grey rock whose lit
-    // faces glow nearly rice-paper, cool blue in shade, deep indigo-blue under moonlight, with
-    // mineral azurite & malachite reused from the original peaks and a faint warm ochre breath
+    // Song mineral & rice-paper stone palette (no clay brown): luminous pale silver-grey rock whose
+    // lit faces glow nearly rice paper, cool blue in shade, deep indigo-blue under moonlight, with
+    // clear mineral azurite & malachite reused from the original peaks and a faint warm ochre breath
     // reserved only for exposed lower slopes.
-    private val STONE_RICE = Painter.rgb(0xf0ece2)
-    private val STONE_SILVER_LIGHT = Painter.rgb(0xdce1e4)
-    private val STONE_SILVER = Painter.rgb(0xc2cbd1)
-    private val STONE_SHADE_BLUE = Painter.rgb(0x7492b0)
-    private val OCHRE_BREATH = Painter.rgb(0xdfd0ae)
-    private val CREVICE_INK = Painter.rgb(0x142f44)
+    private val STONE_RICE = Painter.rgb(0xf5f1e6)
+    private val STONE_SILVER_LIGHT = Painter.rgb(0xdde3e5)
+    private val STONE_SILVER = Painter.rgb(0xbfc9d3)
+    private val STONE_SHADE_BLUE = Painter.rgb(0x6e8fb2)
+    private val OCHRE_BREATH = Painter.rgb(0xe8cf9c)
+    private val CREVICE_INK = Painter.rgb(0x132c42)
 
-    private val MALACHITE_DEEP = Painter.rgb(0x1f6956)
-    private val MALACHITE = Painter.rgb(0x3e936d)
-    private val MALACHITE_PALE = Painter.rgb(0x6da88d)
-    private val AZURITE_DEEP = Painter.rgb(0x174a7c)
-    private val AZURITE = Painter.rgb(0x286ca0)
-    private val AZURITE_LIGHT = Painter.rgb(0x5b96be)
+    private val MALACHITE_DEEP = Painter.rgb(0x186e52)
+    private val MALACHITE = Painter.rgb(0x2fa06d)
+    private val MALACHITE_PALE = Painter.rgb(0x6ab990)
+    private val AZURITE_DEEP = Painter.rgb(0x11407a)
+    private val AZURITE = Painter.rgb(0x1d64a6)
+    private val AZURITE_LIGHT = Painter.rgb(0x4c90c6)
 
-    private val MOSS_DEEP = Painter.rgb(0x1a463b)
-    private val MOSS_JADE = Painter.rgb(0x2f6d57)
+    private val MOSS_DEEP = Painter.rgb(0x164a38)
+    private val MOSS_JADE = Painter.rgb(0x2a7657)
 
-    // Silver-blue mountain air for farther peaks and soft misty dissolution of the lower third.
-    private val AIR_SILVER_BLUE = Painter.rgb(0x9bc4e8)
-    private val MIST_VEIL = Painter.rgb(0xe9eef2)
+    // Silver-blue mountain air for farther peaks and luminous pale mist for the lower third.
+    private val AIR_SILVER_BLUE = Painter.rgb(0x9ec6e6)
+    private val MIST_VEIL = Painter.rgb(0xedf0ed)
 
-    private const val STROKE_LIFT = 0.0028f
+    private const val STROKE_LIFT = 0.0045f
 
     // Cool pine-soot indigo ink for fine rock-fall cunfa families and distant summit pines.
-    private val INK_STROKE_DEEP = Painter.rgb(0x182e3d)
-    private val INK_STROKE_SOFT = Painter.rgb(0x466174)
-    private val PINE_INK_DARK = Painter.rgb(0x13262c)
-    private val PINE_INK_NEEDLE = Painter.rgb(0x1f3f3c)
+    private val INK_STROKE_DEEP = Painter.rgb(0x142838)
+    private val INK_STROKE_SOFT = Painter.rgb(0x476376)
+    private val PINE_INK_DARK = Painter.rgb(0x0d1f22)
+    private val PINE_INK_NEEDLE = Painter.rgb(0x14332f)
     private val WATER_CORE = Painter.rgb(0xf6f3e8)
     private val WATER_EDGE = Painter.rgb(0xb8dcd6)
     private val WATER_THREAD = Painter.rgb(0x487c8e)
@@ -152,13 +152,13 @@ internal object Mountains {
         val wash: WashProfile = run {
             val wd = Dice(abs(noiseSeed.toLong() * 31337L + 101L) + 19L)
             WashProfile(
-                base = wd.range(0.54f, 0.78f),
-                span = wd.range(0.38f, 0.54f),
+                base = wd.range(0.36f, 0.70f),
+                span = wd.range(0.42f, 0.60f),
                 tiltAngle = wd.range(0f, TURN),
-                tiltAmp = wd.range(0.22f, 0.34f),
-                cleftFlow = wd.range(0.44f, 0.66f),
-                azuriteShare = wd.range(0.28f, 0.86f),
-                jointReach = FloatArray(joints.size) { wd.range(0.44f, 0.88f) },
+                tiltAmp = wd.range(0.34f, 0.50f),
+                cleftFlow = wd.range(0.62f, 0.90f),
+                azuriteShare = wd.range(0.22f, 0.76f),
+                jointReach = FloatArray(joints.size) { wd.range(0.48f, 0.90f) },
             )
         }
     }
@@ -228,8 +228,8 @@ internal object Mountains {
         }
 
         // 1. Solid sculpted jointed rock pillars with selective geological creasing.
-        //    Slightly finer ink outline preserves the thin silver moonlit rim at night.
-        solid(dark = -0.02f, line = pick(0.30f, 0.26f, 0.20f, 0f)) {
+        //    Delicate ink contour preserves the thin silver moonlit rim along silhouettes at night.
+        solid(dark = -0.02f, line = pick(0.20f, 0.17f, 0.14f, 0f)) {
             for (skin in skins) buildSculptedCragMesh(skin, peakH = 1f)
         }
 
@@ -243,13 +243,14 @@ internal object Mountains {
                 val sd = Dice(abs(mixSeed % 2_000_000_000L) + 193L)
                 for ((idx, skin) in skins.withIndex()) {
                     val families = when (idx) {
-                        0 -> cunfaBudget * 2 + 1
-                        1 -> cunfaBudget + 1
+                        0 -> cunfaBudget * 3
+                        1 -> cunfaBudget * 2
                         2 -> cunfaBudget + 1
-                        else -> cunfaBudget
+                        3 -> max(1, cunfaBudget - 1)
+                        else -> if (cunfaBudget >= 2) 1 else 0
                     }
                     addCunfaFamilies(skin, families, sideSign, sd)
-                    if (cunfaBudget >= 2 && idx < 3) addLedgeMossTufts(skin, if (idx == 0) 4 else 2, sd)
+                    if (cunfaBudget >= 2 && idx < 3) addLedgeMossTufts(skin, if (idx == 0) 3 else 2, sd)
                 }
                 addCrownPines(skins, level, sideSign, sd)
             }
@@ -792,7 +793,9 @@ internal object Mountains {
         val localLip = ring.ledgeLip * (0.25f + 0.75f * shelfWeightHere)
         val steepVal = if (localLip > 0.55f) 0.14f else Painter.step(0.95f, 0.68f, u)
         val edgeVal = max(cornerVal * (1f - cleftVal), localLip * 0.92f).coerceIn(0f, 1f)
-        val creaseBreak = cornerFrac > 0.78f || cleftVal > 0.42f
+        // Split normals sharply at real deep clefts & sharpest fractured edges while letting outer
+        // silhouette turns catch the thin silver moonlit rim smoothly at night.
+        val creaseBreak = cleftVal > 0.44f || (cornerFrac > 0.88f && spec.facetSharpness > 0.70f)
         return EvalPoint(
             wx, y, wz, theta, cleftVal, cleftRunoff, ledgeDrip, edgeVal, steepVal,
             localCrease, localLip, shelfWeightHere, creaseBreak,
@@ -803,10 +806,10 @@ internal object Mountains {
      * Paints one rock vertex in *A Thousand Li of Rivers and Mountains* mineral & paper tones:
      * - Pale silver-grey rock body (lit faces glow nearly rice paper; shade turns cool silver-blue;
      *   night turns deep blue with a thin silver edge toward the moon via [Painter])
-     * - A breath of pale warm ochre ONLY low down on exposed open faces (never muddy brown)
-     * - Azurite and malachite following the rock — sitting on crowns, shoulders and ledges and
-     *   pouring unevenly down vertical clefts, thinning out over > 1/3 height differently per peak
-     *   (never a level line or ring)
+     * - A breath of pale warm ochre ONLY low down on exposed open faces (sun warms it; shade & night stay cool blue)
+     * - Azurite and malachite following the rock — malachite emerald-jade sitting on shoulders,
+     *   ledges and the thinning mineral skirt, azurite blue capping fractured crowns and streaming
+     *   down vertical clefts, thinning over > 1/3 height differently per peak (no level line, no belt)
      * - Fine directional rock-fall grain in shaded pockets & deep cool indigo ink in clefts
      * - Lower third dissolving smoothly into soft mist, and farther pillars turning paler and bluer
      */
@@ -826,84 +829,102 @@ internal object Mountains {
         val farSide = (Painter.step(0.28f, -0.34f, p.z) * 0.68f + spec.farBias * 0.68f).coerceIn(0f, 1f)
         val wash = spec.wash
 
-        // 1. Pale silver-grey rock body with cool slate-blue in recessed pockets & strata.
-        val rockTone = (0.50f + n1 * 0.44f + (p.edgeVal - 0.5f) * 0.28f).coerceIn(0f, 1f)
+        // 1. Pale silver-grey rock body (bright & clean so Painter's shadow makes cool silver-blue,
+        //    Painter's sun makes glowing rice paper, and night turns rich deep blue).
+        val rockTone = (0.50f + n1 * 0.44f + (p.edgeVal - 0.5f) * 0.32f).coerceIn(0f, 1f)
         val strataBand = 0.5f + 0.5f * sin(localH * 19f + n1 * 3.2f + spec.noiseSeed * 0.11f)
-        val coolPocketW = (p.cleftRunoff * 0.48f + p.ledgeCrease * 0.42f + Painter.step(0.48f, 0.86f, strataBand) * 0.22f)
-            .coerceIn(0f, 0.72f) * Painter.step(0.08f, 0.28f, hNorm)
+        val coolPocketW = (p.cleftRunoff * 0.52f + p.ledgeCrease * 0.22f + Painter.step(0.52f, 0.88f, strataBand) * 0.16f)
+            .coerceIn(0f, 0.66f) * Painter.step(0.08f, 0.28f, hNorm)
 
-        // 2. Breath of warm pale ochre ONLY low down on open non-cleft rock (sun warms it; shade & night stay blue).
+        // 2. Breath of warm pale ochre ONLY low down on exposed open faces:
+        //    moderate weight onto pale silver-paper stays cool blue in Painter's shade and night,
+        //    while glowing delicate warm golden-ochre on faces that see the sun.
         val lowBand = Painter.step(0.05f, 0.15f, hNorm + n1 * 0.06f) * Painter.step(0.38f, 0.18f, hNorm + n1 * 0.08f)
-        val openFace = (1f - p.cleftRunoff * 0.85f) * (1f - p.ledgeCrease) * (1f - farSide * 0.72f) *
-            Painter.step(-0.20f, 0.30f, nyHint + 0.32f)
-        val ochreBreathW = (lowBand * openFace * (0.28f + 0.10f * p.edgeVal)).coerceIn(0f, 0.32f)
+        val openFace = (1f - p.cleftRunoff * 0.85f) * (1f - p.ledgeCrease) * (1f - farSide * 0.78f) *
+            Painter.step(-0.20f, 0.28f, nyHint + 0.32f)
+        val ochreBreathW = (lowBand * openFace * (0.34f + 0.12f * p.edgeVal)).coerceIn(0f, 0.40f)
 
-        // 3. NO LEVEL LINE: azurite & malachite follow crowns, ledges, shoulders and stream unevenly down clefts,
-        //    tilted diagonally across each pillar and thinning gradually over wash.span (> 1/3 height).
-        //    Open protruding rock faces stay luminous pale silver-grey while clefts, ledges and tops hold rich mineral.
+        // 3. NO LEVEL LINE: mineral coverage follows crowns, ledges, shoulders and runs unevenly down clefts,
+        //    tilted steeply across each pillar and thinning gradually over wash.span (> 1/3 height).
+        //    Open protruding rock corners shed pigment (dry-brush feibai) to show pale rice-paper stone.
         val washTilt = cos(p.theta - wash.tiltAngle) * wash.tiltAmp
-        val effectiveH = localH + n1 * 0.28f + n2 * 0.16f + washTilt +
-            p.cleftRunoff * wash.cleftFlow + p.ledgeDrip * 0.42f - p.edgeVal * 0.22f
-        val mistClear = Painter.step(0.08f, 0.34f, hNorm + n1 * 0.08f)
+        val effectiveH = localH + n1 * 0.34f + n2 * 0.22f + washTilt +
+            p.cleftRunoff * wash.cleftFlow + p.ledgeDrip * 0.56f - p.edgeVal * 0.28f
+        val mistClear = Painter.step(0.06f, 0.30f, hNorm + n1 * 0.10f)
 
-        val malRaw = Painter.step(wash.base - wash.span * 0.55f, wash.base + wash.span * 0.45f, effectiveH)
-        var malachiteW = max(malRaw * (0.72f + 0.20f * (1f - p.steepVal * 0.35f)), p.ledgeDrip * 0.72f)
-        if (isCrown) malachiteW = max(malachiteW, 0.68f + 0.22f * n2)
-        if (isShelf) malachiteW = max(malachiteW, (0.56f + 0.32f * p.shelfWeight) * Painter.step(0.12f, 0.28f, localH))
-        malachiteW = (malachiteW * mistClear).coerceIn(0f, 0.90f)
+        val minRaw = Painter.step(wash.base - wash.span * 0.55f, wash.base + wash.span * 0.45f, effectiveH)
+        val shelfPatch = Painter.step(-0.18f, 0.28f, n2 + 0.10f) * p.shelfWeight
+        var mineralW = max(minRaw * (0.84f + 0.12f * (1f - p.steepVal * 0.30f)), p.ledgeDrip * (0.36f + 0.48f * minRaw) * shelfPatch)
+        mineralW = max(mineralW, p.cleftRunoff * 0.80f * Painter.step(0.14f, 0.48f, localH))
+        if (isCrown) mineralW = max(mineralW, 0.78f + 0.18f * n2)
+        if (isShelf) mineralW = (mineralW + 0.24f * shelfPatch * Painter.step(0.14f, 0.34f, localH)).coerceAtMost(0.92f)
+        mineralW = (mineralW * mistClear).coerceIn(0f, 0.94f)
 
-        val azStart = wash.base + 0.10f - wash.azuriteShare * 0.16f
-        val azRaw = Painter.step(azStart - wash.span * 0.45f, azStart + wash.span * 0.55f, effectiveH + n2 * 0.18f + p.cleftVal * 0.24f)
-        var azuriteW = max(azRaw * (0.48f + 0.40f * wash.azuriteShare), p.cleftRunoff * 0.42f * Painter.step(0.24f, 0.65f, localH))
-        if (isCrown) azuriteW = max(azuriteW, 0.50f + 0.34f * wash.azuriteShare)
-        azuriteW = (azuriteW * mistClear).coerceIn(0f, 0.88f)
+        // Interlock malachite green (shoulders, ledges, mid-slope mineral wash & thinning skirt) with
+        // azurite blue (summit crests & deep vertical clefts) so azurite never erases malachite.
+        var azShare = Painter.step(0.56f, 0.94f, localH + washTilt * 0.40f + n2 * 0.24f) *
+            (0.42f + 0.46f * wash.azuriteShare)
+        azShare += p.cleftVal * 0.54f + p.cleftRunoff * 0.28f
+        azShare -= p.ledgeDrip * 0.58f + Painter.step(0.78f, 0.30f, localH) * 0.32f
+        if (isShelf) azShare -= 0.42f * p.shelfWeight
+        if (isCrown) azShare = max(azShare, 0.50f + 0.38f * wash.azuriteShare)
+        azShare = azShare.coerceIn(0.04f, 0.92f)
 
-        // 4. Fine rock-fall painterly brushwork grain concentrated in cleft flanks and shaded hollows (never loud on lit faces).
+        // 4. Fine rock-fall painterly brushwork grain concentrated in cleft flanks and shaded hollows.
         val fallGrain = Noise.ridged((p.x + p.z) * 14.5f + p.y * 2.4f, p.y * 3.2f, spec.noiseSeed + 91, 2)
-        val shadeGrainW = Painter.step(0.56f, 0.88f, fallGrain) *
-            (0.10f + 0.22f * p.cleftRunoff + 0.12f * p.ledgeCrease) * (1f - p.edgeVal * 0.65f) * mistClear
+        val shadeGrainW = Painter.step(0.54f, 0.86f, fallGrain) *
+            (0.10f + 0.22f * p.cleftRunoff + 0.08f * p.ledgeCrease) * (1f - p.edgeVal * 0.70f) * mistClear
 
-        // 5. Cool deep indigo-slate ink inside vertical clefts & under ledges (fades in lower-third mist and far air).
-        val cleftDark = (p.cleftVal * 0.82f + p.ledgeCrease * 0.36f).coerceIn(0f, 0.84f) *
-            Painter.step(0.10f, 0.34f, hNorm) * (1f - farSide * 0.50f)
+        // 5. Cool deep indigo-slate ink inside vertical clefts (keep ledge creases subtle so no dark horizontal ring forms).
+        val cleftDark = (p.cleftVal * 0.78f + p.ledgeCrease * 0.08f * shelfPatch).coerceIn(0f, 0.80f) *
+            Painter.step(0.10f, 0.32f, hNorm) * (1f - farSide * 0.52f)
 
-        // 6. Luminous rice-paper dry-brush stone on vertical ridge corners & crown lips (catches moon rim at night!).
-        val paleEdge = (p.edgeVal * 0.42f + p.ledgeLip * 0.24f).coerceIn(0f, 0.52f) * Painter.step(0.08f, 0.22f, hNorm)
+        // 6. Luminous rice-paper dry-brush stone on vertical ridge corners & crown lips (catches silver moon rim at night!).
+        val paleEdge = (p.edgeVal * 0.52f + p.ledgeLip * 0.16f * p.shelfWeight).coerceIn(0f, 0.60f) *
+            (1f - p.cleftVal * 0.72f) * Painter.step(0.08f, 0.22f, hNorm)
 
-        // 7. Subtle mineral jade-moss on localized horizontal ledges and broken crowns.
-        val flatUp = Painter.step(0.46f, 0.78f, nyHint)
-        val mossPatch = Painter.step(-0.22f, 0.24f, n2 + 0.14f)
-        val shelfFactor = if (isCrown) 0.75f else (0.28f + 0.72f * p.shelfWeight)
+        // 7. Localized patchy mineral jade-moss on sunlit/upper shelves & broken crowns (never a continuous horizontal belt).
+        val flatUp = Painter.step(0.48f, 0.80f, nyHint)
+        val mossPatch = Painter.step(-0.14f, 0.26f, n2 + 0.08f)
+        val shelfFactor = if (isCrown) 0.56f else (p.shelfWeight * p.shelfWeight * (0.45f + 0.55f * minRaw))
         val mossW = if (isShelf || isCrown) {
-            ((0.46f + 0.30f * mossPatch) * shelfFactor * mistClear * (1f - p.cleftVal * 0.55f)).coerceIn(0f, 0.76f)
+            ((0.30f + 0.30f * mossPatch) * shelfFactor * mistClear * (1f - p.cleftVal * 0.55f)).coerceIn(0f, 0.58f)
         } else {
-            (flatUp * mossPatch * 0.34f * mistClear).coerceIn(0f, 0.44f)
+            (flatUp * mossPatch * 0.24f * mistClear).coerceIn(0f, 0.34f)
         }
 
-        // 8. THE AIR: farther pillars & back flanks turn paler and bluer; lower third dissolves smoothly in soft mist.
-        val farAirW = farSide * (0.40f + 0.32f * Painter.step(0.08f, 0.85f, hNorm))
-        val lowerMistW = Painter.step(0.38f, 0.0f, hNorm + n1 * 0.09f) * 0.56f
+        // 8. THE AIR: farther pillars & back flanks turn paler and bluer; lower third dissolves softly in mist
+        //    without bleaching the mid-body white (keeping night peaks deep blue!).
+        val farAirW = farSide * (0.34f + 0.30f * Painter.step(0.08f, 0.85f, hNorm))
+        val lowerMistW = Painter.step(0.32f, 0.0f, hNorm + n1 * 0.08f) * 0.36f
 
         for (k in 0..2) {
             var c = Painter.mix(STONE_SILVER[k], STONE_SILVER_LIGHT[k], rockTone)
-            c = Painter.mix(c, STONE_SHADE_BLUE[k], coolPocketW * 0.52f)
+            c = Painter.mix(c, STONE_SHADE_BLUE[k], coolPocketW * 0.44f)
             c = Painter.mix(c, OCHRE_BREATH[k], ochreBreathW)
 
-            val malTone = Painter.mix(MALACHITE_DEEP[k], Painter.mix(MALACHITE[k], MALACHITE_PALE[k], 0.36f + 0.34f * p.edgeVal), 0.44f + 0.36f * p.edgeVal + n2 * 0.22f)
-            c = Painter.mix(c, malTone, malachiteW)
-
-            val azTone = Painter.mix(AZURITE_DEEP[k], Painter.mix(AZURITE[k], AZURITE_LIGHT[k], 0.32f + 0.36f * p.edgeVal), 0.42f + 0.36f * p.edgeVal + n1 * 0.20f)
-            c = Painter.mix(c, azTone, azuriteW)
+            val malTone = Painter.mix(
+                MALACHITE_DEEP[k],
+                Painter.mix(MALACHITE[k], MALACHITE_PALE[k], 0.32f + 0.38f * p.edgeVal),
+                0.44f + 0.36f * p.edgeVal + n2 * 0.22f,
+            )
+            val azTone = Painter.mix(
+                AZURITE_DEEP[k],
+                Painter.mix(AZURITE[k], AZURITE_LIGHT[k], 0.30f + 0.38f * p.edgeVal),
+                0.40f + 0.36f * p.edgeVal + n1 * 0.20f,
+            )
+            val mineralCol = Painter.mix(malTone, azTone, azShare)
+            c = Painter.mix(c, mineralCol, mineralW)
 
             val mossCol = Painter.mix(MOSS_DEEP[k], MOSS_JADE[k], 0.45f + 0.35f * p.edgeVal + n1 * 0.25f)
             c = Painter.mix(c, mossCol, mossW)
 
-            c = Painter.mix(c, STONE_RICE[k], paleEdge * (1f - mossW * 0.55f))
+            c = Painter.mix(c, STONE_RICE[k], paleEdge * (1f - mossW * 0.48f))
             c = Painter.mix(c, CREVICE_INK[k], shadeGrainW)
             c = Painter.mix(c, CREVICE_INK[k], cleftDark)
 
             c = Painter.mix(c, AIR_SILVER_BLUE[k], farAirW)
-            val mistTarget = Painter.mix(MIST_VEIL[k], AIR_SILVER_BLUE[k], 0.30f + 0.46f * farSide)
+            val mistTarget = Painter.mix(MIST_VEIL[k], AIR_SILVER_BLUE[k], 0.16f + 0.46f * farSide)
             c = Painter.mix(c, mistTarget, lowerMistW)
 
             out[k] = c.coerceIn(0f, 1f)
@@ -1043,84 +1064,153 @@ internal object Mountains {
         }
     }
 
-    /** Samples the underlying rock vertex pigment at ([pt], [theta], [nyHint]) so ink strokes blend seamlessly. */
-    private fun sampleRockTone(spec: CragSpec, pt: FloatArray, theta: Float, nyHint: Float, cleftRunoff: Float, out: FloatArray) {
-        val fake = EvalPoint(pt[0], pt[1], pt[2], theta, cleftRunoff * 0.35f, cleftRunoff, 0f, 0.28f, 1f - nyHint.coerceIn(0f, 1f), 0f, 0f, 0f, false)
-        paintVertex(fake, spec, peakH = 1f, nyHint = nyHint, isShelf = false, isCrown = false, out = out)
+    /** Samples the exact interpolated underlying rock pigment on [skin] at ([u], [theta]) so ink stroke tips vanish cleanly. */
+    private fun sampleRockTone(skin: Skin, u: Float, theta: Float, nyHint: Float, out: FloatArray) {
+        var i = 0
+        while (i < skin.rings - 1 && skin.ringDefs[i + 1].u < u) i++
+        val top = skin.ringDefs[i].u
+        val bottom = skin.ringDefs[i + 1].u
+        val g = ((u - top) / max(bottom - top, 1e-5f)).coerceIn(0f, 1f)
+        var turn = (theta / TURN * skin.sides) % skin.sides
+        if (turn < 0f) turn += skin.sides
+        val s0 = turn.toInt().coerceAtMost(skin.sides - 1)
+        val s1 = (s0 + 1) % skin.sides
+        val f = turn - s0
+        val p00 = skin.grid[i][s0]; val p01 = skin.grid[i][s1]
+        val p10 = skin.grid[i + 1][s0]; val p11 = skin.grid[i + 1][s1]
+        fun lerp(a: Float, b: Float, c: Float, d: Float): Float {
+            val ab = a + (b - a) * f
+            val cd = c + (d - c) * f
+            return ab + (cd - ab) * g
+        }
+        val interp = EvalPoint(
+            lerp(p00.x, p01.x, p10.x, p11.x),
+            lerp(p00.y, p01.y, p10.y, p11.y),
+            lerp(p00.z, p01.z, p10.z, p11.z),
+            theta,
+            lerp(p00.cleftVal, p01.cleftVal, p10.cleftVal, p11.cleftVal),
+            lerp(p00.cleftRunoff, p01.cleftRunoff, p10.cleftRunoff, p11.cleftRunoff),
+            lerp(p00.ledgeDrip, p01.ledgeDrip, p10.ledgeDrip, p11.ledgeDrip),
+            lerp(p00.edgeVal, p01.edgeVal, p10.edgeVal, p11.edgeVal),
+            lerp(p00.steepVal, p01.steepVal, p10.steepVal, p11.steepVal),
+            lerp(p00.ledgeCrease, p01.ledgeCrease, p10.ledgeCrease, p11.ledgeCrease),
+            lerp(p00.ledgeLip, p01.ledgeLip, p10.ledgeLip, p11.ledgeLip),
+            lerp(p00.shelfWeight, p01.shelfWeight, p10.shelfWeight, p11.shelfWeight),
+            false,
+        )
+        paintVertex(interp, skin.spec, peakH = 1f, nyHint = nyHint, isShelf = false, isCrown = false, out = out)
     }
 
     /**
-     * Lays coherent parallel **families of fine *cunfa* ink strokes** following the downward fall
-     * of the rock:
-     * - Dense families (5–7 fine strokes of changing length) tucked into cleft flanks, under ledges,
-     *   and along shaded hollows
-     * - Sparse whisper-light families (3–4 fine strokes) along edge flanks, leaving open sunlit rock
-     *   bright like rice paper — never a single isolated crack standing alone.
+     * Lays coherent parallel **families of fine *cunfa* ink strokes** strictly hugging the smooth
+     * rock faces along the downward fall of the stone:
+     * - Dense families (6–9 fine hairline strokes of changing length) tucked into cleft flanks,
+     *   below localized ledges, and along shaded hollows
+     * - Sparse whisper-light families (3–4 fine strokes) on open faces, leaving sunlit rock bright
+     *   like rice paper
+     * - Every stroke stays inside one continuous wall band between ledges (never bridging out in
+     *   mid-air or sinking under a convex ridge), and a family is only emitted if >= 3 strokes fit,
+     *   so no stroke ever looks like a crack drawn alone.
      */
     private fun MeshBuffer.addCunfaFamilies(skin: Skin, families: Int, side: Float, d: Dice) {
         if (families <= 0) return
         val nrm = FloatArray(3)
         val rockLocal = FloatArray(3)
-        val cCore = FloatArray(3)
-        val cTip = FloatArray(3)
         val spec = skin.spec
 
-        // Natural downward fall slant matching the pillar's geological character (never random criss-cross).
+        // Collect continuous vertical wall bands between ledge shelves so no stroke ever bridges a ledge crease.
+        val wallBands = ArrayList<Pair<Float, Float>>()
+        var r = 0
+        while (r < skin.rings) {
+            val isShelfBand = skin.ringDefs[r].ledgeCrease > 0.5f && skin.ringDefs[r + 1].ledgeLip > 0.5f
+            if (isShelfBand) {
+                r++
+                continue
+            }
+            val startR = r
+            var endR = r + 1
+            while (endR < skin.rings && !(skin.ringDefs[endR].ledgeCrease > 0.5f && skin.ringDefs[endR + 1].ledgeLip > 0.5f)) {
+                endR++
+            }
+            val uTop = max(0.05f, skin.ringDefs[startR].u + 0.010f)
+            val uBot = min(0.76f, skin.ringDefs[endR].u - 0.010f)
+            if (uBot - uTop >= 0.055f) wallBands.add(uTop to uBot)
+            r = endR
+        }
+        if (wallBands.isEmpty()) return
+
+        // Natural downward fall slant matching the pillar's geological character.
         val baseTilt = when (spec.character) {
-            Character.NEEDLE -> side * 0.16f
-            Character.LEANING_CLIFF -> cos(spec.leanDir) * 0.24f
-            Character.TABLE -> side * 0.28f
-            Character.SADDLE -> side * 0.22f
+            Character.NEEDLE -> side * 0.14f
+            Character.LEANING_CLIFF -> cos(spec.leanDir) * 0.22f
+            Character.TABLE -> side * 0.24f
+            Character.SADDLE -> side * 0.20f
         }
 
+        class StrokeGeom(
+            val ax: Float, val ay: Float, val az: Float,
+            val lx: Float, val ly: Float, val lz: Float,
+            val rx: Float, val ry: Float, val rz: Float,
+            val bx: Float, val by: Float, val bz: Float,
+            val tipR: Float, val tipG: Float, val tipB: Float,
+            val coreR: Float, val coreG: Float, val coreB: Float,
+            val flip: Boolean,
+        )
+
+        val pending = ArrayList<StrokeGeom>(10)
+        val goldenStep = 2.3999632f
+        val startTheta = d.range(0f, TURN)
         for (fam in 0 until families) {
-            // Most families anchor tightly in shaded cleft flanks & under ledges; only 1 in 4 sits on a broader flank.
+            pending.clear()
+            // Cycle cleanly across all vertical wall bands and spread azimuths around the full pillar
+            // so families never pile up on one joint while leaving other faces bare.
+            // 3 of every 4 families sit densely in shaded cleft flanks & hollows; 1 of 4 is a light whisper on an open face.
             val mode = fam % 4
             val denseShade = mode != 3
+            val band = wallBands[fam % wallBands.size]
+            val bandSpan = band.second - band.first
             val baseA: Float
-            val baseU: Float
             val familyTilt: Float
             when {
-                mode == 1 && spec.ledges.isNotEmpty() -> {
-                    val l = spec.ledges[fam % spec.ledges.size]
-                    baseA = l.faceAngle + d.range(-0.42f, 0.42f)
-                    baseU = (l.u + 0.025f).coerceIn(0.14f, 0.64f)
-                    familyTilt = baseTilt + d.range(-0.08f, 0.08f)
+                mode == 0 && spec.joints.isNotEmpty() -> {
+                    val j = spec.joints[(fam / 4) % spec.joints.size]
+                    val flankSign = if ((fam / 4) % 2 == 0) 1f else -1f
+                    baseA = j.angle + flankSign * j.halfWidth * d.range(0.70f, 1.35f)
+                    familyTilt = j.drift * 0.85f + baseTilt * 0.50f
                 }
-                spec.joints.isNotEmpty() -> {
-                    val j = spec.joints[fam % spec.joints.size]
-                    val flankSign = if (fam % 2 == 0) 1f else -1f
-                    val offset = if (denseShade) j.halfWidth * d.range(0.55f, 1.15f) else j.halfWidth * d.range(1.35f, 1.95f)
-                    baseA = j.angle + flankSign * offset
-                    baseU = d.range(0.14f, 0.56f)
-                    familyTilt = j.drift * 0.85f + baseTilt * 0.55f
+                mode == 1 && spec.ledges.isNotEmpty() -> {
+                    val l = spec.ledges[(fam / 4) % spec.ledges.size]
+                    baseA = l.faceAngle + d.range(-0.55f, 0.55f)
+                    familyTilt = baseTilt + d.range(-0.07f, 0.07f)
                 }
                 else -> {
-                    baseA = -PI.toFloat() * 0.5f + d.range(-1.8f, 1.8f)
-                    baseU = d.range(0.18f, 0.58f)
-                    familyTilt = baseTilt
+                    // Golden-angle azimuth spacing covers every side of the pillar evenly from 360 degrees.
+                    baseA = startTheta + fam * goldenStep + d.range(-0.20f, 0.20f)
+                    familyTilt = baseTilt + d.range(-0.06f, 0.06f)
                 }
             }
 
-            // Always a coherent family: 5-7 parallel strokes in shaded pockets, 3-4 delicate strokes on lighter flanks.
             val count = if (denseShade) 5 + (d.next() * 3f).toInt().coerceAtMost(2) else 3 + (d.next() * 2f).toInt().coerceAtMost(1)
-            val spacingA = if (denseShade) d.range(0.028f, 0.044f) else d.range(0.040f, 0.058f)
-            val baseLen = if (denseShade) d.range(0.075f, 0.135f) else d.range(0.050f, 0.090f)
+            val spacingA = if (denseShade) d.range(0.022f, 0.036f) else d.range(0.034f, 0.052f)
+            val baseLen = min(bandSpan * 0.90f, if (denseShade) d.range(0.080f, 0.155f) else d.range(0.048f, 0.088f))
             val sizeScale = (spec.radiusX / 0.30f).coerceIn(0.75f, 1.25f)
+            val anchorU = d.range(band.first, max(band.first, band.second - baseLen * 0.65f))
 
             for (k in 0 until count) {
                 val rank = k - (count - 1) * 0.5f
-                val a0 = baseA + rank * spacingA + d.range(-0.008f, 0.008f)
-                // Changing stroke lengths in natural calligraphic rhythm (long anchor + shorter companions).
+                val a0 = baseA + rank * spacingA + d.range(-0.006f, 0.006f)
+                // Changing stroke lengths in natural calligraphic rhythm (long anchor + medium + short companions).
                 val lenFactor = when (k % 3) {
-                    0 -> d.range(0.95f, 1.32f)
-                    1 -> d.range(0.56f, 0.84f)
-                    else -> d.range(0.38f, 0.68f)
+                    0 -> d.range(0.92f, 1.24f)
+                    1 -> d.range(0.58f, 0.86f)
+                    else -> d.range(0.36f, 0.66f)
                 }
-                val uLen = (baseLen * lenFactor).coerceIn(0.038f, 0.175f)
-                val u0 = (baseU + rank * 0.014f + d.range(-0.035f, 0.045f)).coerceIn(0.06f, 0.72f)
-                val uMid = (u0 + uLen * 0.42f).coerceAtMost(0.84f)
-                val u1 = (u0 + uLen).coerceAtMost(0.86f)
+                val uLen = (baseLen * lenFactor).coerceIn(0.036f, bandSpan * 0.96f)
+                val maxU0 = max(band.first, band.second - uLen)
+                val u0 = (anchorU + rank * 0.012f + d.range(-0.032f, 0.036f)).coerceIn(band.first, maxU0)
+                val uMid = u0 + uLen * 0.44f
+                val u1 = min(band.second, u0 + uLen)
+                if (u1 - u0 < 0.030f) continue
                 val aMid = a0 + familyTilt * (uMid - u0)
                 val a1 = a0 + familyTilt * (u1 - u0)
 
@@ -1131,33 +1221,38 @@ internal object Mountains {
                 val p1 = onSkin(skin, u1, a1, nrm)
                 val n1 = nrm.copyOf()
 
-                // Keep strokes above the dissolving foot mist and off horizontal shelves.
-                if (p1[1] < 0.16f || nMid[1] > 0.46f) continue
+                // Keep strokes above the dissolving foot mist and strictly on cliff faces (never flat shelves).
+                if (p1[1] < 0.16f || nMid[1] > 0.45f) continue
+
+                // Reject only sharp crease-bridges (2-segment stroke already bends cleanly through pMid).
+                val sagX = pMid[0] - 0.5f * (p0[0] + p1[0])
+                val sagY = pMid[1] - 0.5f * (p0[1] + p1[1])
+                val sagZ = pMid[2] - 0.5f * (p0[2] + p1[2])
+                val sag = sagX * nMid[0] + sagY * nMid[1] + sagZ * nMid[2]
+                if (abs(sag) > 0.016f) continue
 
                 val tx = p1[0] - p0[0]; val ty = p1[1] - p0[1]; val tz = p1[2] - p0[2]
                 val tLen = sqrt(tx * tx + ty * ty + tz * tz)
-                if (tLen < 0.012f) continue
+                if (tLen < 0.014f) continue
                 var sx = ty * nMid[2] - tz * nMid[1]
                 var sy = tz * nMid[0] - tx * nMid[2]
                 var sz = tx * nMid[1] - ty * nMid[0]
                 val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-6f)
-                val halfW = d.range(0.0020f, 0.0038f) * sizeScale * (if (denseShade) 1.05f else 0.80f) / sl
+                val halfW = d.range(0.0015f, 0.0026f) * sizeScale * (if (denseShade) 1.05f else 0.78f) / sl
                 sx *= halfW; sy *= halfW; sz *= halfW
 
-                val mistFade = Painter.step(0.16f, 0.40f, pMid[1])
+                val mistFade = Painter.step(0.16f, 0.38f, pMid[1])
                 val farFade = (Painter.step(0.28f, -0.34f, pMid[2]) * 0.55f + spec.farBias * 0.60f).coerceIn(0f, 0.82f)
-                val runoffHint = if (denseShade) 0.55f else 0.12f
-                sampleRockTone(spec, pMid, aMid, nMid[1], runoffHint, rockLocal)
+                sampleRockTone(skin, uMid, aMid, nMid[1], rockLocal)
                 val inkBase = if (denseShade) INK_STROKE_DEEP else INK_STROKE_SOFT
-                val inkWeight = (if (denseShade) d.range(0.46f, 0.62f) else d.range(0.22f, 0.34f)) * mistFade * (1f - farFade * 0.55f)
-                for (ch in 0..2) {
-                    cCore[ch] = Painter.mix(rockLocal[ch], inkBase[ch], inkWeight)
-                    cTip[ch] = rockLocal[ch]
-                }
+                val inkWeight = (if (denseShade) d.range(0.50f, 0.68f) else d.range(0.18f, 0.30f)) * mistFade * (1f - farFade * 0.55f)
+                if (inkWeight < 0.08f) continue
 
-                val ax = p0[0] + n0[0] * STROKE_LIFT; val ay = p0[1] + n0[1] * STROKE_LIFT; val az = p0[2] + n0[2] * STROKE_LIFT
-                val mx = pMid[0] + nMid[0] * STROKE_LIFT; val my = pMid[1] + nMid[1] * STROKE_LIFT; val mz = pMid[2] + nMid[2] * STROKE_LIFT
-                val bx = p1[0] + n1[0] * STROKE_LIFT; val by = p1[1] + n1[1] * STROKE_LIFT; val bz = p1[2] + n1[2] * STROKE_LIFT
+                val lift0 = STROKE_LIFT
+                val liftMid = STROKE_LIFT + max(0f, sag) * 0.38f
+                val ax = p0[0] + n0[0] * lift0; val ay = p0[1] + n0[1] * lift0; val az = p0[2] + n0[2] * lift0
+                val mx = pMid[0] + nMid[0] * liftMid; val my = pMid[1] + nMid[1] * liftMid; val mz = pMid[2] + nMid[2] * liftMid
+                val bx = p1[0] + n1[0] * lift0; val by = p1[1] + n1[1] * lift0; val bz = p1[2] + n1[2] * lift0
 
                 val lx = mx - sx; val ly = my - sy; val lz = mz - sz
                 val rx = mx + sx; val ry = my + sy; val rz = mz + sz
@@ -1167,11 +1262,26 @@ internal object Mountains {
                 val crx = e1y * e2z - e1z * e2y; val cry = e1z * e2x - e1x * e2z; val crz = e1x * e2y - e1y * e2x
                 val flip = crx * nMid[0] + cry * nMid[1] + crz * nMid[2] < 0f
 
-                color(cTip[0], cTip[1], cTip[2]); val vStart = vertex(ax, ay, az)
-                color(cCore[0], cCore[1], cCore[2]); val vLeft = vertex(lx, ly, lz)
-                color(cCore[0], cCore[1], cCore[2]); val vRight = vertex(rx, ry, rz)
-                color(cTip[0], cTip[1], cTip[2]); val vEnd = vertex(bx, by, bz)
-                if (!flip) {
+                pending.add(
+                    StrokeGeom(
+                        ax, ay, az, lx, ly, lz, rx, ry, rz, bx, by, bz,
+                        rockLocal[0], rockLocal[1], rockLocal[2],
+                        Painter.mix(rockLocal[0], inkBase[0], inkWeight),
+                        Painter.mix(rockLocal[1], inkBase[1], inkWeight),
+                        Painter.mix(rockLocal[2], inkBase[2], inkWeight),
+                        flip,
+                    )
+                )
+            }
+
+            // Never emit a lone crack drawn alone: require a genuine family of at least 3 coherent strokes.
+            if (pending.size < 3) continue
+            for (st in pending) {
+                color(st.tipR, st.tipG, st.tipB); val vStart = vertex(st.ax, st.ay, st.az)
+                color(st.coreR, st.coreG, st.coreB); val vLeft = vertex(st.lx, st.ly, st.lz)
+                color(st.coreR, st.coreG, st.coreB); val vRight = vertex(st.rx, st.ry, st.rz)
+                color(st.tipR, st.tipG, st.tipB); val vEnd = vertex(st.bx, st.by, st.bz)
+                if (!st.flip) {
                     triangle(vStart, vLeft, vRight)
                     triangle(vLeft, vEnd, vRight)
                 } else {
@@ -1222,8 +1332,8 @@ internal object Mountains {
     }
 
     /**
-     * Small distant pines painted as fine dark ink strokes perched in asymmetric groves on the
-     * summit crowns and highest ledges — their miniature stature tells how monumental each peak is.
+     * Small distant pines painted as fine calligraphic dark ink strokes perched in asymmetric groves
+     * on the summit crowns and high shoulders — their miniature stature tells how monumental each peak is.
      */
     private fun MeshBuffer.addCrownPines(skins: List<Skin>, level: Int, side: Float, d: Dice) {
         val counts = when (level) {
@@ -1244,25 +1354,28 @@ internal object Mountains {
             // Cluster pines asymmetrically on one ridge side of the crown so they read as a natural windswept grove.
             val clusterAngle = d.range(-1.2f, 1.2f) + (if (sIdx % 2 == 0) 0f else PI.toFloat() * 0.55f)
             for (pIdx in 0 until nPines) {
-                val u = if (pIdx == 0) 0.012f else d.range(0.012f, 0.11f)
-                val a = clusterAngle + (pIdx - (nPines - 1) * 0.5f) * d.range(0.32f, 0.54f) + d.range(-0.14f, 0.14f)
+                val u = if (pIdx == 0) 0.018f else d.range(0.020f, 0.11f)
+                val a = clusterAngle + (pIdx - (nPines - 1) * 0.5f) * d.range(0.28f, 0.48f) + d.range(-0.12f, 0.12f)
                 val pt = onSkin(skin, u, a, nrm)
-                if (pt[1] < spec.height * 0.62f) continue
+                if (pt[1] < spec.height * 0.64f) continue
 
-                val h = d.range(0.025f, 0.044f) * (0.88f + 0.18f * spec.height)
-                val wind = side * h * d.range(0.12f, 0.36f)
-                val windZ = d.range(-0.16f, 0.16f) * h
+                // Delicate miniature far-pine stature (tells monumental peak scale without looking bulky).
+                val heightBias = if (pIdx == 0) 1.12f else d.range(0.68f, 0.96f)
+                val h = d.range(0.025f, 0.040f) * heightBias * (0.88f + 0.16f * spec.height)
+                val wind = side * h * d.range(0.14f, 0.32f)
+                val windZ = d.range(-0.12f, 0.12f) * h
                 val bx = pt[0]; val by = pt[1] - 0.004f; val bz = pt[2]
                 val tx = bx + wind; val ty = by + h; val tz = bz + windZ
 
-                val farFade = (Painter.step(0.28f, -0.34f, bz) * 0.45f + spec.farBias * 0.62f).coerceIn(0f, 0.74f)
+                // Keep pines as fine dark calligraphic ink strokes (Painter's distance mist already fades far peaks).
+                val farFade = (Painter.step(0.28f, -0.34f, bz) * 0.22f + spec.farBias * 0.34f).coerceIn(0f, 0.42f)
                 for (k in 0..2) {
-                    trunkCol[k] = Painter.mix(PINE_INK_DARK[k], AIR_SILVER_BLUE[k], farFade * 0.66f)
-                    needleCol[k] = Painter.mix(PINE_INK_NEEDLE[k], AIR_SILVER_BLUE[k], farFade * 0.66f)
+                    trunkCol[k] = Painter.mix(PINE_INK_DARK[k], AIR_SILVER_BLUE[k], farFade * 0.50f)
+                    needleCol[k] = Painter.mix(PINE_INK_NEEDLE[k], AIR_SILVER_BLUE[k], farFade * 0.50f)
                 }
 
-                // 1. Slender 3-sided vertical ink trunk stroke (3 triangles, visible from 360 deg).
-                val rTrunk = h * 0.068f
+                // 1. Slender leaning 3-sided ink trunk stroke (3 triangles, visible from 360 deg).
+                val rTrunk = h * 0.080f
                 color(trunkCol[0], trunkCol[1], trunkCol[2])
                 val b0 = vertex(bx + rTrunk, by, bz)
                 val b1 = vertex(bx - rTrunk * 0.5f, by, bz + rTrunk * 0.866f)
@@ -1272,13 +1385,13 @@ internal object Mountains {
                 triangle(b2, b1, top)
                 triangle(b1, b0, top)
 
-                // 2. Two horizontal dark-ink pine-needle bough stroke tiers (3 triangles each, 360 deg visible).
-                val tiers = 2
-                for (tIdx in 0 until tiers) {
-                    val frac = if (tIdx == 0) 0.58f else 0.86f
-                    val span = h * (if (tIdx == 0) d.range(0.46f, 0.64f) else d.range(0.32f, 0.46f))
-                    val lift = h * 0.14f
-                    val cx = Painter.mix(bx, tx, frac) + wind * (if (tIdx == 0) 0.18f else -0.06f)
+                // 2. Two flat, gently drooping Song-style dark-ink needle brush strokes (closed underside
+                //    so canopies read as crisp dark strokes when viewed upward from the ground).
+                for (tIdx in 0 until 2) {
+                    val frac = if (tIdx == 0) 0.58f else 0.88f
+                    val span = h * (if (tIdx == 0) d.range(0.68f, 0.90f) else d.range(0.46f, 0.64f))
+                    val lift = h * (if (tIdx == 0) 0.12f else 0.10f)
+                    val cx = Painter.mix(bx, tx, frac) + wind * (if (tIdx == 0) 0.22f else -0.04f)
                     val cy = Painter.mix(by, ty, frac)
                     val cz = Painter.mix(bz, tz, frac)
                     val rot = a + tIdx * 1.05f
@@ -1287,14 +1400,15 @@ internal object Mountains {
                     val c2 = cos(rot + 4.189f); val s2 = sin(rot + 4.189f)
 
                     color(needleCol[0], needleCol[1], needleCol[2])
-                    val p0 = vertex(cx + c0 * span, cy - lift * 0.25f, cz + s0 * span)
-                    val p1 = vertex(cx + c1 * span, cy - lift * 0.25f, cz + s1 * span)
-                    val p2 = vertex(cx + c2 * span, cy - lift * 0.25f, cz + s2 * span)
+                    val p0 = vertex(cx + c0 * span, cy - lift * 0.35f, cz + s0 * span)
+                    val p1 = vertex(cx + c1 * span, cy - lift * 0.35f, cz + s1 * span)
+                    val p2 = vertex(cx + c2 * span, cy - lift * 0.35f, cz + s2 * span)
                     color(trunkCol[0], trunkCol[1], trunkCol[2])
                     val apex = vertex(cx, cy + lift, cz)
                     triangle(p0, p2, apex)
                     triangle(p2, p1, apex)
                     triangle(p1, p0, apex)
+                    triangle(p0, p1, p2)
                 }
             }
         }
@@ -1429,12 +1543,12 @@ internal object Mountains {
 
     /**
      * Soft layered mist & clouds for landscape mountains (reused from the pre-IW-373 air):
-     * lower-third mist dissolves the foot, while higher thin cloud wisps drift before the
+     * lower-third mist dissolves the foot, while higher soft cloud veils drift before the
      * foreground crag and behind it in front of the rear companion peaks.
      */
     private fun addMistBank(b: ItemBuilder, crags: List<CragSpec>, d: Dice, side: Float, level: Int) {
         val count = b.pick(6, 4, 3, 2)
-        val bandY = d.range(0.14f, 0.26f)
+        val bandY = d.range(0.14f, 0.25f)
         val tilt = side * d.range(0.04f, 0.09f)
         for (i in 0 until count) {
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
@@ -1443,44 +1557,44 @@ internal object Mountains {
             val x = sin(ang) * dist
             val z = cos(ang) * dist
             val y = bandY + f * tilt + d.range(-0.03f, 0.03f)
-            val h = d.range(0.24f, 0.34f)
-            val w = d.range(0.76f, 1.08f)
+            val h = d.range(0.26f, 0.38f)
+            val w = d.range(0.78f, 1.12f)
             val sx = cos(ang); val sz = -sin(ang)
             b.sheet(
                 PaintTexture.MIST,
-                floatArrayOf(x, max(0.005f, y - h * 0.52f), z, x, y + h * 0.48f, z),
+                floatArrayOf(x, max(0.005f, y - h * 0.54f), z, x, y + h * 0.46f, z),
                 sx, sz, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.68f else 0.50f,
             )
         }
-        // Layered cloud ribbons: one weaving between front and rear pillars, one drifting across the waist.
+        // Delicate elongated cloud wisps: one drifting before the foreground peak, one behind it before the rear peak.
         val ribbons = b.pick(3, 2, 2, 1)
         val front = crags[0]
         val rear = crags.getOrNull(1) ?: front
         val midZ = (front.oz + rear.oz) * 0.5f
         for (i in 0 until ribbons) {
             val between = i % 2 == 0
-            val x = (if (between) (front.ox + rear.ox) * 0.5f else front.ox) + d.range(-0.24f, 0.24f)
-            val z = if (between) midZ + d.range(-0.04f, 0.05f) else front.oz + d.range(0.54f, 0.78f)
-            val y = if (between) d.range(0.38f, 0.56f) else d.range(0.26f, 0.40f)
-            val w = d.range(0.92f, 1.24f)
-            val h = w * d.range(0.075f, 0.105f)
+            val x = (if (between) (front.ox + rear.ox) * 0.5f else front.ox) + d.range(-0.30f, 0.30f)
+            val z = if (between) midZ + d.range(-0.05f, 0.05f) else front.oz + d.range(0.50f, 0.78f)
+            val y = if (between) d.range(0.42f, 0.62f) else d.range(0.24f, 0.40f)
+            val w = d.range(0.84f, 1.18f)
+            val h = w * d.range(0.085f, 0.115f)
             b.sheet(
                 PaintTexture.MIST,
                 floatArrayOf(x, max(0.005f, y - h * 0.5f), z, x, y + h * 0.5f, z),
-                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.50f else 0.38f,
+                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.36f else 0.28f,
             )
         }
     }
 
     /**
-     * Layered thin cloud ribbons across drawn peaks (restored from pre-IW-373):
-     * alternates ribbons drifting in front of the foreground pillar and ribbons weaving behind it
-     * in front of the taller/rear companion peak.
+     * Delicate elongated cloud wisps weaving across drawn peaks at varied heights (never giant fog blobs
+     * or flat level bars): one drifting before the foreground pillar, another tucked behind it in front
+     * of the rear companion peak.
      */
     private fun addWaistMist(b: ItemBuilder, crags: List<CragSpec>, d: Dice, side: Float, level: Int) {
-        val count = b.pick(5, 4, 3, 2)
-        val bandY = d.range(0.32f, 0.44f)
-        val tilt = side * d.range(0.01f, 0.03f)
+        val count = b.pick(3, 3, 2, 2)
+        val bandY = d.range(0.28f, 0.46f)
+        val tilt = side * d.range(0.05f, 0.11f)
         val front = crags[0]
         val rear = crags.getOrNull(1) ?: front
         val gapZ = (front.oz + rear.oz) * 0.5f
@@ -1488,45 +1602,45 @@ internal object Mountains {
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
             val between = i % 2 == 1
             val x = if (between) {
-                (front.ox + rear.ox) * 0.5f + f * 0.36f + d.range(-0.08f, 0.08f)
+                (front.ox + rear.ox) * 0.5f + f * 0.34f + d.range(-0.10f, 0.10f)
             } else {
-                val ang = f * 0.65f + d.range(-0.08f, 0.08f)
-                sin(ang) * d.range(0.62f, 0.86f)
+                val ang = f * 0.58f + d.range(-0.10f, 0.10f)
+                sin(ang) * d.range(0.56f, 0.80f)
             }
             val z = if (between) {
                 gapZ + d.range(-0.05f, 0.05f)
             } else {
-                val ang = f * 0.65f
-                cos(ang) * d.range(0.60f, 0.84f)
+                val ang = f * 0.58f
+                cos(ang) * d.range(0.56f, 0.78f)
             }
-            val y = bandY + (if (between) d.range(0.06f, 0.16f) else 0f) + f * tilt + d.range(-0.02f, 0.02f)
-            val w = d.range(0.84f, 1.14f)
-            val h = w * d.range(0.075f, 0.105f)
+            val y = bandY + (if (between) d.range(0.10f, 0.22f) else d.range(-0.04f, 0.06f)) + f * tilt
+            val w = d.range(0.82f, 1.16f)
+            val h = w * d.range(0.085f, 0.115f)
             b.sheet(
                 PaintTexture.MIST,
                 floatArrayOf(x, max(0.005f, y - h * 0.50f), z, x, y + h * 0.50f, z),
-                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.48f else 0.38f,
+                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.34f else 0.26f,
             )
         }
     }
 
     /**
      * Soft mist veiling the lower third of a drawn peak so the rock rises out of air and no hard
-     * line meets the ground. Stays within the rock's footprint radius so staging is unchanged.
+     * line meets the ground or water. Stays within the rock's footprint radius so staging is unchanged.
      */
     private fun addFootMist(b: ItemBuilder, crags: List<CragSpec>, d: Dice, level: Int) {
-        val count = b.pick(6, 4, 3, 2)
+        val count = b.pick(5, 4, 3, 2)
         val maxFoot = 0.92f
         for (i in 0 until count) {
             val host = crags[i % min(3, crags.size)]
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
-            val x = (host.ox + f * host.radiusX * 0.90f + d.range(-0.07f, 0.07f)).coerceIn(-0.62f, 0.62f)
-            val z = (host.oz + host.radiusZ * d.range(0.82f, 1.24f)).coerceIn(-0.35f, 0.68f)
+            val x = (host.ox + f * host.radiusX * 0.92f + d.range(-0.08f, 0.08f)).coerceIn(-0.62f, 0.62f)
+            val z = (host.oz + host.radiusZ * d.range(0.80f, 1.24f)).coerceIn(-0.35f, 0.68f)
             val room = sqrt(max(0f, maxFoot * maxFoot - z * z)) - abs(x)
-            val width = min(d.range(0.60f, 0.94f), 2f * room)
+            val width = min(d.range(0.72f, 1.04f), 2f * room)
             if (width < 0.28f) continue
-            val h = d.range(0.16f, 0.28f)
-            val alpha = if (level < 3) d.range(0.38f, 0.48f) else 0.32f
+            val h = d.range(0.18f, 0.26f)
+            val alpha = if (level < 3) d.range(0.30f, 0.38f) else 0.24f
             b.sheet(PaintTexture.MIST, floatArrayOf(x, 0.005f, z, x, h, z), 1f, 0f, width, MIST_WHITE, MIST_WHITE, alpha)
         }
     }

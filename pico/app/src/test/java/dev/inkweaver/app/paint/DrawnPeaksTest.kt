@@ -150,6 +150,8 @@ class DrawnPeaksTest {
 
             var steepCount = 0
             var shelfCount = 0
+            var malachiteCount = 0
+            var azuriteCount = 0
             var midWarmSum = 0.0; var midN = 0
             var lowLumaSum = 0.0; var lowN = 0
             var highLumaSum = 0.0; var highN = 0
@@ -169,6 +171,10 @@ class DrawnPeaksTest {
                     if (abs(ny) < 0.35f) steepCount++
                     if (ny > 0.50f) shelfCount++
                 }
+                if (y > 0.25f) {
+                    if (g > r + 0.12f && g >= b - 0.02f) malachiteCount++
+                    if (b > r + 0.16f && b > g + 0.04f) azuriteCount++
+                }
                 if (y in 0.28f..0.56f && ny < 0.45f) {
                     midWarmSum += (r - b); midN++
                     val ang = atan2(-z, x)
@@ -186,6 +192,8 @@ class DrawnPeaksTest {
 
             assertTrue("variant $variant seed $seed needs steep cliff walls: $steepCount", steepCount >= 200)
             assertTrue("variant $variant seed $seed needs horizontal ledge/crown shelves: $shelfCount", shelfCount >= 40)
+            assertTrue("variant $variant seed $seed needs distinct malachite green wash: $malachiteCount", malachiteCount >= 18)
+            assertTrue("variant $variant seed $seed needs distinct azurite blue wash: $azuriteCount", azuriteCount >= 18)
             val midWarmMean = if (midN > 0) midWarmSum / midN else 1.0
             assertTrue("variant $variant seed $seed body must be silver-cool, not clay brown (r-b=$midWarmMean)",
                 midN > 0 && midWarmMean <= 0.02)
