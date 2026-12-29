@@ -1,5 +1,7 @@
 package dev.inkweaver.app.sound
 
+import dev.inkweaver.app.content.CocoonMotion
+import dev.inkweaver.app.content.EnterWorldTimeline
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
@@ -69,11 +71,65 @@ class SoundKitTest {
             val f = File(assets, name)
             assertTrue("missing $name", f.exists())
             val w = Wav.read(f)
-            assertEquals("$name channels", 1, w.channels)
+            // The rods and the paper of the way in are the one sound that moves between the two ears.
+            assertEquals("$name channels", if (name == "way_paper.wav") 2 else 1, w.channels)
             assertEquals("$name bits", 16, w.bits)
             assertTrue("$name peak ${w.peak}", w.peak < 0.999f)
             assertTrue("$name is silent", w.rms > 1e-4f)
         }
+    }
+
+    /** The times are read from the picture's own clock, so a change there without a new sound turns this red. */
+    @Test
+    fun thePaperOfTheWayInFollowsThePicture() {
+        val w = Wav.read(File(assets, "way_paper.wav"))
+        val seal = Wav.read(File(assets, "way_seal.wav"))
+        fun ear(side: Int, from: Float, to: Float): Float {
+            val a = (from * w.rate).toInt()
+            val b = minOf((to * w.rate).toInt(), w.s.size / 2)
+            var sum = 0.0
+            for (i in a until b) sum += (w.s[2 * i + side] * w.s[2 * i + side]).toDouble()
+            return sqrt(sum / (b - a)).toFloat()
+        }
+        // The thud, then half a second of nothing.
+        val thudEnds = seal.s.size / seal.rate.toFloat()
+        assertTrue("sound in the silence after the seal", maxOf(ear(0, 0f, thudEnds + 0.4f), ear(1, 0f, thudEnds + 0.4f)) < 1e-4f)
+        assertTrue("the rods are late", ear(0, CocoonMotion.FIRST_FROM, 1.4f) > 0.003f)
+        // The two rods, one in each ear: two sounds, not one in the middle.
+        var both = 0.0; var apart = 0.0
+        for (i in (0.9f * w.rate).toInt() until (1.8f * w.rate).toInt()) {
+            val l = w.s[2 * i]; val r = w.s[2 * i + 1]
+            both += ((l + r) * (l + r)).toDouble(); apart += ((l - r) * (l - r)).toDouble()
+        }
+        assertTrue("the ears hear the same $apart of $both", apart > 0.35 * both)
+        // The first ribbon of the second turn goes from the left ear to the right.
+        val born = CocoonMotion.SECOND_FROM[0]
+        val early = ear(1, born, born + 0.3f) / ear(0, born, born + 0.3f)
+        val late = ear(1, born + 0.7f, born + 1.0f) / ear(0, born + 0.7f, born + 1.0f)
+        assertTrue("right over left goes from $early to $late", late > 1.5f * early)
+        // It thins out as the paper becomes mist, and is gone when the paper is.
+        val turning = ear(0, 2.4f, 3.4f) + ear(1, 2.4f, 3.4f)
+        val misting = ear(0, CocoonMotion.MELTED - 1f, CocoonMotion.MELTED) + ear(1, CocoonMotion.MELTED - 1f, CocoonMotion.MELTED)
+        assertTrue("does not thin $turning $misting", misting < 0.25f * turning)
+        assertTrue("goes on after the paper", w.s.size / 2 / w.rate.toFloat() <= CocoonMotion.MELTED + 0.3f)
+        // The breath covers the longest usual wait by itself, so nothing has to loop.
+        val wait = Wav.read(File(assets, "way_wait.wav"))
+        assertTrue(wait.s.size / wait.rate.toFloat() >= EnterWorldTimeline.LONGEST_WAIT_SECONDS)
+    }
+
+    @Test
+    fun theNewWayInIsNoLouderThanTheOld() {
+        /** Energy at the ear: the file at its player's volume; one channel of the two for a stereo file. */
+        fun energy(name: String, event: SoundEvent): Double {
+            val w = Wav.read(File(assets, name))
+            var sum = 0.0
+            for (v in w.s) sum += (v * v).toDouble()
+            val volume = SoundTuning.eventVolume(event)
+            return sum * volume * volume / w.rate / w.channels
+        }
+        assertTrue(energy("way_seal.wav", SoundEvent.WAY_SEAL) <= energy("seal_strike_1.wav", SoundEvent.SEAL_STRIKE) * 1.2)
+        assertTrue(energy("way_paper.wav", SoundEvent.WAY_PAPER) <= energy("paper_wind.wav", SoundEvent.PAPER_WIND))
+        assertTrue(energy("way_note.wav", SoundEvent.WAY_NOTE) <= energy("bloom.wav", SoundEvent.BLOOM))
     }
 
     @Test
