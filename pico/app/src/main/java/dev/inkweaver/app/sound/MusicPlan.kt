@@ -19,11 +19,17 @@ enum class MusicPlace {
  * One piece of music. [file] is a stereo WAV under `assets/audio/` of [lengthSec] seconds that loops. A piece without a
  * file is the [STAND_IN]: guqin phrases far apart, until the owner's real piece comes in as a file.
  * [sameKeyAsGuqin] is true only when someone has checked that the piece is in the key of the guqin phrases; only then
- * may the phrases that come now and then sound over it.
+ * may the phrases that come now and then sound over it. A piece with a [restSec] is no loop: it is
+ * played to its own end, then nothing for so long, then again from the beginning.
  */
-enum class MusicPiece(val file: String, val lengthSec: Float, val sameKeyAsGuqin: Boolean = false) {
-    /** "Lotus Pond", BiteMe Games, CC0 1.0. Chosen by the owner for the desk. */
+enum class MusicPiece(
+    val file: String, val lengthSec: Float, val sameKeyAsGuqin: Boolean = false, val restSec: Float = 0f,
+) {
+    /** "Lotus Pond", BiteMe Games, CC0 1.0. The desk's piece until 12-29; its file is no longer in the kit. */
     LOTUS_POND("audio/music_lotus_pond.wav", 64f),
+
+    /** "Gold Thread Pathway", whole, made by the owner with Lyria for this app. */
+    GOLD_THREAD("audio/music_gold_thread.wav", 120.2f, restSec = 25f),
 
     /** STAND-IN until the owner chooses a piece for the world. */
     STAND_IN("", 0f);
@@ -37,10 +43,11 @@ enum class MusicPiece(val file: String, val lengthSec: Float, val sameKeyAsGuqin
  */
 object MusicPlan {
     val PIECES: Map<MusicPlace, MusicPiece> = mapOf(
-        MusicPlace.DESK to MusicPiece.LOTUS_POND,
+        MusicPlace.DESK to MusicPiece.GOLD_THREAD,
         // The wait is nearly silent: the desk's piece sinks away (it is paused, and goes on at the desk again).
-        MusicPlace.WAIT to if (SoundTuning.NEW_WAY_IN) MusicPiece.STAND_IN else MusicPiece.LOTUS_POND,
-        MusicPlace.WORLD to MusicPiece.STAND_IN,
+        MusicPlace.WAIT to if (SoundTuning.NEW_WAY_IN) MusicPiece.STAND_IN else MusicPiece.GOLD_THREAD,
+        // It comes with the colour, and after [SoundTuning.MUSIC_WORLD_SEC] leaves the world to its own sounds.
+        MusicPlace.WORLD to MusicPiece.GOLD_THREAD,
     )
 
     /** Pieces of a [table] that have a file and so need players. */
@@ -105,6 +112,8 @@ internal class MusicLayer(
         var lead = 0
         var overlapping = false
         var outLeft = 0f
+        /** Of a piece that is played to its end: what was left of it when last looked at. */
+        var leftMs = Long.MAX_VALUE
         var level = 0f
 
         val playing: Boolean get() = state == State.ON || state == State.FADING_OUT
@@ -127,6 +136,8 @@ internal class MusicLayer(
     private var deskDelayLeft = SoundTuning.MUSIC_DESK_DELAY_SEC
     private var holdLeft = 0f
     private var stepBackLeft = 0f
+    private var worldSec = 0f
+    private var restLeft = 0f
     private var phraseDueSec = 0f
 
     /** The stand-in plays its guqin phrase through this, with a volume 0 to 1. Set by [WorldSound]. */
@@ -156,6 +167,10 @@ internal class MusicLayer(
         // The change to colour holds a short silence before the world's music comes in.
         if (next == MusicPlace.WORLD && table.getValue(old) != table.getValue(next)) holdLeft = SoundTuning.MUSIC_BLOOM_SILENCE_SEC
         if (next == MusicPlace.WORLD) phraseDueSec = SoundTuning.MUSIC_STAND_IN_FIRST_SEC
+        worldSec = 0f
+        restLeft = 0f
+        // The colour has the piece from its first note, wherever the desk had come to.
+        if (next == MusicPlace.WORLD) voices[table.getValue(next)]?.takeIf { it.state == State.PAUSED }?.let(::closeVoice)
         if (next != MusicPlace.WORLD) stepBackLeft = 0f
         applyLevel()
         reconcile()
@@ -205,6 +220,8 @@ internal class MusicLayer(
         if (released || !foreground) return
         if (holdLeft > 0f) holdLeft -= dt
         if (place == MusicPlace.DESK && paperOpen && deskDelayLeft > 0f) deskDelayLeft -= dt
+        if (place == MusicPlace.WORLD) worldSec += dt
+        if (restLeft > 0f) restLeft -= dt
         if (stepBackLeft > 0f) {
             stepBackLeft -= dt
             if (stepBackLeft <= 0f) applyLevel()
@@ -229,7 +246,10 @@ internal class MusicLayer(
         entity = null
     }
 
-    private fun wantsStandIn() = holdLeft <= 0f && table.getValue(place).standIn && voices.values.none { it.playing }
+    /** The world's own sounds have the word: its piece has been there, or it has none. */
+    private fun worldQuiet() = place == MusicPlace.WORLD && worldSec >= SoundTuning.MUSIC_WORLD_SEC
+
+    private fun wantsStandIn() = holdLeft <= 0f && (table.getValue(place).standIn || worldQuiet()) && voices.values.none { it.playing }
 
     private fun standInSounding() = place == MusicPlace.WORLD && wantsStandIn()
 
@@ -240,7 +260,7 @@ internal class MusicLayer(
     private fun wantedPiece(): MusicPiece? = when {
         !paperOpen && place == MusicPlace.DESK -> null
         place == MusicPlace.DESK && deskDelayLeft > 0f -> null
-        holdLeft > 0f -> null
+        holdLeft > 0f || restLeft > 0f || worldQuiet() -> null
         else -> table.getValue(place).takeUnless { it.standIn }
     }
 
@@ -260,8 +280,12 @@ internal class MusicLayer(
 
     private fun fadeOut(v: Voice) {
         v.state = State.FADING_OUT
-        // At the seal the desk's piece is gone with the blow: half a second of nothing follows it.
-        val ms = if (place == MusicPlace.WAIT && SoundTuning.NEW_WAY_IN) SoundTuning.MUSIC_SEAL_FADE_MS else SoundTuning.MUSIC_FADE_OUT_MS
+        // After the seal the desk's piece goes out under the rods and the paper, which take over from it.
+        val ms = when {
+            place == MusicPlace.WAIT && SoundTuning.NEW_WAY_IN -> SoundTuning.MUSIC_SEAL_FADE_MS
+            worldQuiet() -> SoundTuning.MUSIC_WORLD_FADE_MS
+            else -> SoundTuning.MUSIC_FADE_OUT_MS
+        }
         v.outLeft = ms / 1000f
         for (s in v.slots) s.ctrl?.takeIf { it.isPlaying }?.fade(0f, ms)
     }
@@ -341,6 +365,7 @@ internal class MusicLayer(
                 v.lead = 1 - v.lead
                 if (v.state == State.ON) v.leadSlot.ctrl?.setVolume(v.level)
             } else {
+                if (v.state == State.ON && v.piece.restSec > 0f && v.leftMs <= SoundTuning.MUSIC_END_MS) restLeft = v.piece.restSec
                 closeVoice(v)
             }
             v.overlapping = false
@@ -360,7 +385,9 @@ internal class MusicLayer(
                 val lead = v.leadSlot.ctrl ?: return
                 val duration = v.leadSlot.durationMs.takeIf { it > 0 } ?: (v.piece.lengthSec * 1000).toLong()
                 val remaining = duration - lead.playbackPositionMs
-                if (remaining in 1..SoundTuning.MUSIC_CROSSFADE_MS) {
+                if (v.piece.restSec > 0f) {
+                    v.leftMs = remaining
+                } else if (remaining in 1..SoundTuning.MUSIC_CROSSFADE_MS) {
                     crossfade(v, lead, remaining)
                 }
             }
@@ -393,6 +420,7 @@ internal class MusicLayer(
         for (slot in v.slots) slot.close()
         v.state = State.OFF
         v.overlapping = false
+        v.leftMs = Long.MAX_VALUE
     }
 
     private fun applyLevel() {

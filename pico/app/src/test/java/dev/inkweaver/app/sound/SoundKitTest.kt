@@ -62,7 +62,7 @@ class SoundKitTest {
             val step = abs(w.s[0] - w.s[w.s.size - w.channels])
             assertTrue("$name joint step $step", step < 0.08f)
         }
-        assertTrue("music is $bytes bytes", bytes <= 12L * 1024 * 1024)
+        assertTrue("music is $bytes bytes", bytes <= 16L * 1024 * 1024)
     }
 
     @Test
