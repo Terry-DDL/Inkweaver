@@ -78,6 +78,19 @@ class StoneTest {
         }
     }
 
+    @Test fun inAStormItIsDullAndGreyButNotNight() {
+        for (land in StoneLand.entries) {
+            fun colours(hour: StoneHour) = StoneShapes.stone(land, hour).colors.toList().chunked(4)
+            fun light(hour: StoneHour) = colours(hour).map { it[0] * 0.3f + it[1] * 0.59f + it[2] * 0.11f }.average()
+            fun colour(hour: StoneHour) = colours(hour).map { (it.take(3).max() - it.take(3).min()) / it.take(3).max().coerceAtLeast(1e-4f) }.average()
+            val day = light(StoneHour.DAY); val storm = light(StoneHour.STORM)
+            assertTrue("$land: storm $storm day $day", storm < 0.6 * day)
+            assertTrue("$land: storm $storm night ${light(StoneHour.NIGHT)}", storm > light(StoneHour.NIGHT))
+            assertTrue("$land: greyer", colour(StoneHour.STORM) < 0.85 * colour(StoneHour.DAY))
+        }
+        for (palette in MoodPalette.entries) assertEquals("$palette", palette.name.endsWith("STORM"), StoneHour.of(palette) == StoneHour.STORM)
+    }
+
     @Test fun byNightItIsDark() {
         for (land in StoneLand.entries) {
             fun light(hour: StoneHour) = StoneShapes.stone(land, hour).colors.let { c -> (c.indices step 4).map { c[it] * 0.3f + c[it + 1] * 0.59f + c[it + 2] * 0.11f }.average() }
