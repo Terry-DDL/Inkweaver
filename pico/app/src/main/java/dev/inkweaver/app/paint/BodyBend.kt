@@ -222,18 +222,26 @@ internal class BodyBend private constructor(
     private var fallPlanned = false
     private var fallTarget: FloatArray? = null
     private var fallContact = 1f
-    private val fallTwist = FloatArray(if (comesDown) pieces * 2 else 0)
+    private var fallTwist = FloatArray(if (comesDown) pieces * 2 else 0)
     private val fallDuration get() = GROUND_FLOW * fallStretch
-    val descentTime: Float get() = lived
-    val canPlanDescent: Boolean get() = comesDown && !fallPlanned && lived < GROUND_HOLD
+
+    /** Share the rest geometry with the worker, with separate pose, neck and skin scratch space. */
+    fun descentPreview() = BodyBend(
+        frame, head, pivotX, pivotZ, neckWidth, maxHeadYaw, headReach, restChain, stiff, girth, thick,
+        necks.map { Neck(it.head, it.x, it.y, it.z, it.width, it.most, it.reach) }, room, winding, groundProfile,
+    )
+
+    fun installDescent(preview: BodyBend) {
+        fallClock = preview.fallClock
+        fallTarget = preview.fallTarget
+        fallTwist = preview.fallTwist
+        fallContact = preview.fallContact
+        fallStretch = preview.fallStretch
+        fallPlanned = true
+    }
 
     /** Sample the planted descent before playing it. The visitor plan uses the same clock as the live skin. */
-    fun previewDescent(look: Float, sample: (Int) -> Unit): Boolean {
-        if (!canPlanDescent) return false
-        val savedTime = lived
-        val savedYaw = headYaw
-        val savedContact = contactStartsAt
-        val savedHeadHold = held.map { it.copyOf() }
+    fun previewDescent(look: Float, sample: (Int) -> Unit) {
         val radii = groundProfile!!
         val clock = groundClock(0f, radii, true)
         fallClock = clock
@@ -251,19 +259,9 @@ internal class BodyBend private constructor(
             } else restChain.copyInto(chain)
             sample(i)
         }
-        val oldGaze = gaze
         gaze = look.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW)
         turnSkin(layGround(GROUND_FLOW, 0f, 0f, radii, 1f))
         sample(DESCENT_SAMPLES + 1)
-        gaze = oldGaze
-        lived = savedTime
-        headYaw = savedYaw
-        contactStartsAt = savedContact
-        for ((i, turn) in savedHeadHold.withIndex()) turn.copyInto(held[i])
-        winds = false
-        bent = false
-        restChain.copyInto(chain)
-        return true
     }
 
     fun stretchDescent(factor: Float): Float {
@@ -293,10 +291,11 @@ internal class BodyBend private constructor(
         dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float,
         canCreep: Float = 0.5f, canRear: Float = 0.5f, canCoil: Float = 0f, ground: Float = 0f, look: Float = 0f,
         firstSight: Boolean = false,
+        openingTime: Float = -1f,
     ) {
         if (pieces < 3) return
         val step = dt.coerceIn(0f, 0.05f)
-        lived += step
+        lived = if (openingTime >= 0f) openingTime else lived + step
         if (groundProfile != null) {
             settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look, firstSight)
             return
@@ -440,7 +439,8 @@ internal class BodyBend private constructor(
         roll += (wantCoil - roll).coerceIn(-dt, dt)
         beat = (beat + dt * (GROUND_REST_HZ + GOING_HZ * 0.5f * stir) * living) % 1f
         val wantLook = living * look.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW) * (1f - stir)
-        gaze += (wantLook - gaze).coerceIn(-dt, dt)
+        val gazeGap = wantLook - gaze
+        gaze += if (firstSight) gazeGap * minOf(1f, 2f * dt) else gazeGap.coerceIn(-dt, dt)
 
         val clock = fallClock ?: groundClock(ground, radii, firstSight).also { fallClock = it }
         val time = poseTime(clock, (elapsed / fallDuration).coerceAtMost(1f), firstSight)
@@ -903,6 +903,18 @@ internal class BodyBend private constructor(
 
     /** Each head's turn as found last, to start the next search from. */
     private val held = Array(necks.size) { floatArrayOf(1f, 0f, 0f, 0f) }
+    private val headFrom = DoubleArray(3)
+    private val headTo = DoubleArray(3)
+    private val headFit = DoubleArray(9)
+    private val headTurn = DoubleArray(9)
+    private class HeadRelease(val points: FloatArray, val carried: FloatArray = FloatArray(points.size))
+    private var carriedHeadPose = emptyArray<HeadRelease>()
+
+    fun prepareHeadRelease(binds: Collection<PartRig.SkinBinding>) {
+        if (comesDown && necks.isNotEmpty()) {
+            carriedHeadPose = binds.filter { it.bend != null }.map { HeadRelease(it.outPos) }.toTypedArray()
+        }
+    }
 
     /**
      * What sits on a head goes with the head as one, whatever bent, raised or curled the body: clay and details alike,
@@ -912,13 +924,13 @@ internal class BodyBend private constructor(
     fun hold(binds: Collection<PartRig.SkinBinding>, ground: Float) {
         if (comesDown && winds) {
             // Hand the skull to the first link over the same interval as the ground wave.
-            val release = if (fallPlanned) TouchNumbers.ease((lived - GROUND_HOLD) / GROUND_STAGGER) else 1f
-            if (release < 1f && necks.isNotEmpty()) {
-                val posed = binds.map { it.outPos.copyOf() }
+            val release = if (fallPlanned) TouchNumbers.ease((lived - GROUND_HOLD) / (GROUND_STAGGER * fallStretch)) else 1f
+            if (release < 1f && carriedHeadPose.isNotEmpty()) {
+                for (pose in carriedHeadPose) pose.points.copyInto(pose.carried)
                 holdHead(binds, ground)
-                for ((i, bind) in binds.withIndex()) {
-                    val points = bind.outPos
-                    val carried = posed[i]
+                for (pose in carriedHeadPose) {
+                    val points = pose.points
+                    val carried = pose.carried
                     for (o in points.indices) points[o] += release * (carried[o] - points[o])
                 }
             }
@@ -928,7 +940,8 @@ internal class BodyBend private constructor(
 
     private fun holdHead(binds: Collection<PartRig.SkinBinding>, ground: Float) {
         for (k in necks.indices) {
-            val from = DoubleArray(3); val to = DoubleArray(3)
+            val from = headFrom.also { it.fill(0.0) }
+            val to = headTo.also { it.fill(0.0) }
             var total = 0.0
             var lowest = Float.MAX_VALUE
             for (bind in binds) {
@@ -943,7 +956,7 @@ internal class BodyBend private constructor(
             if (total < 4.0) continue
             for (a in 0..2) { from[a] /= total; to[a] /= total }
             // How the posed head lies against the resting one, taken together.
-            val m = DoubleArray(9)
+            val m = headFit.also { it.fill(0.0) }
             for (bind in binds) {
                 val w = bind.bend?.takeIf { bind.skin == null }?.level?.get(k) ?: continue
                 for (v in w.indices) {
@@ -1067,7 +1080,7 @@ internal class BodyBend private constructor(
     /** The turn nearest to [m] (rows first), found by steps from [q] (Müller and others, 2016). */
     private fun turnOf(m: DoubleArray, q: FloatArray): DoubleArray {
         var w = q[0].toDouble(); var x = q[1].toDouble(); var y = q[2].toDouble(); var z = q[3].toDouble()
-        val r = DoubleArray(9)
+        val r = headTurn
         fun matrix() {
             r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - w * z); r[2] = 2 * (x * z + w * y)
             r[3] = 2 * (x * y + w * z); r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - w * x)

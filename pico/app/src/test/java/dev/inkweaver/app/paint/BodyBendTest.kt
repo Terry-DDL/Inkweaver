@@ -2,6 +2,7 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.*
 import java.io.File
+import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -160,45 +161,118 @@ class BodyBendTest {
             }
         }
         val skin = rig.bindSmooth(rings)
-        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to skin)))
+        var previews = 0
+        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to skin)), descentExecutor = Executor {
+            previews++
+            it.run()
+        })
         val life = CreatureLife(d, height, emptyList(), seed.toLong(), legCount = 0)
         life.firstSeen = true
-        val viewYaw = atan2(eye[2], eye[0])
+        life.startAt(-0.2f, 0.35f)
+        life.stands = false
+        repeat(65) { drive.update(0.05f, life, localHead = eye) }
+        assertEquals("$case planned during entry", 0, previews)
+        life.stands = true
+        life.advance(0f, eye)
+        drive.update(1f / 72f, life, localHead = eye)
+        assertEquals("$case planned before placement", 0, previews)
+        life.advance(1f / 72f, eye)
+        assertTrue(life.drawnShown)
+        val viewYaw = atan2(eye[2] - life.offsetZ, eye[0] - life.offsetX)
         var drawnDistance = 0f
         var greatestApproach = 0f
         var outside = 0f
         var fastest = 0f
+        var fastestAt = 0f
         var speedChange = 0f
+        var speedChangeAt = 0f
         val before = FloatArray(rings.size)
+        val world = FloatArray(rings.size)
         val speeds = FloatArray(rings.size / 3)
-        for (frame in 0..576) {
-            drive.update(if (frame == 0) 0f else 1f / 72f, life, localHead = eye)
+        var drawnMiddle = 0f
+        var openingFrames = 0
+        val startX = life.offsetX
+        val startZ = life.offsetZ
+        for (frame in 0..1440) {
+            if (frame > 0) life.advance((frame + 1) / 72f, eye)
+            val yaw = life.yaw
+            val c = cos(yaw)
+            val s = sin(yaw)
+            val eyeX = eye[0] - life.offsetX
+            val eyeZ = eye[2] - life.offsetZ
+            val localEye = floatArrayOf((eyeX * c - eyeZ * s) / life.scale,
+                (eye[1] - life.offsetY) / life.scale, (eyeX * s + eyeZ * c) / life.scale)
+            drive.update(1f / 72f, life, localHead = localEye)
+            if (frame == 0) {
+                assertEquals("$case ran its descent clock during placement", 0f, life.openingDescentTime, 0f)
+                openingFrames = (checkNotNull(life.openingRetreat).end * 72).roundToInt()
+            }
             val points = drive.pose.getValue(0)
+            val squash = life.squashY.coerceIn(0.6f, 1.45f)
+            val wide = life.scaleMul / kotlin.math.sqrt(squash)
+            val tall = life.scaleMul * squash
+            val radians = Math.PI.toFloat() / 180f
+            val cp = cos(life.pitchDeg * radians)
+            val sp = sin(life.pitchDeg * radians)
+            val cr = cos(life.rollDeg * radians)
+            val sr = sin(life.rollDeg * radians)
+            val touchY = life.touchHeight(height * 0.5f)
             var nearest = Float.POSITIVE_INFINITY
+            var middleX = 0f
+            var middleY = 0f
+            var middleZ = 0f
             for (i in points.indices step 3) {
-                val dx = points[i] - eye[0]
-                val dy = points[i + 1] - eye[1]
-                val dz = points[i + 2] - eye[2]
+                val x = points[i] * wide
+                val y = points[i + 1] * tall
+                val z = points[i + 2] * wide
+                val px = x * cr - y * sr
+                val ry = x * sr + y * cr
+                val pz = ry * sp + z * cp
+                world[i] = life.offsetX + px * c + pz * s
+                world[i + 1] = life.offsetY + ry * cp - z * sp
+                world[i + 2] = life.offsetZ + pz * c - px * s
+                middleX += world[i] - life.offsetX
+                middleY += world[i + 1] - touchY
+                middleZ += world[i + 2] - life.offsetZ
+                if (frame > openingFrames) continue
+                val dx = world[i] - eye[0]
+                val dy = world[i + 1] - eye[1]
+                val dz = world[i + 2] - eye[2]
                 val depth = -dx * cos(viewYaw) - dz * sin(viewYaw)
                 val side = dx * sin(viewYaw) - dz * cos(viewYaw)
                 if (frame >= 72) outside = maxOf(outside, maxOf(abs(dy), abs(side)) - depth)
                 nearest = minOf(nearest, hypot(hypot(dx, dz), dy))
                 if (frame > 0) {
                     val vertex = i / 3
-                    val speed = 72f * gap(points, vertex, before, vertex)
-                    fastest = maxOf(fastest, speed)
-                    speedChange = maxOf(speedChange, abs(speed - speeds[vertex]))
+                    val speed = 72f * gap(world, vertex, before, vertex)
+                    if (speed > fastest) {
+                        fastest = speed
+                        fastestAt = frame / 72f
+                    }
+                    val change = abs(speed - speeds[vertex])
+                    if (change > speedChange) {
+                        speedChange = change
+                        speedChangeAt = frame / 72f
+                    }
                     speeds[vertex] = speed
                 }
             }
-            points.copyInto(before)
+            world.copyInto(before)
+            val middle = hypot(hypot(middleX, middleZ), middleY) / speeds.size
+            if (frame == 0) drawnMiddle = middle
+            if (frame == 216 || frame == 432 || frame == 648 || frame == 1440) {
+                assertTrue("$case skin middle is $middle m from life at ${frame / 72}s",
+                    middle <= drawnMiddle + 0.15f)
+            }
             if (frame == 0) drawnDistance = nearest
-            greatestApproach = maxOf(greatestApproach, drawnDistance - nearest)
+            if (frame <= openingFrames) greatestApproach = maxOf(greatestApproach, drawnDistance - nearest)
         }
+        assertEquals("$case planned more than once", 1, previews)
+        assertTrue("$case never moved the life", hypot(life.offsetX - startX, life.offsetZ - startZ) > 0.15f)
         assertTrue("$case crossed the edge of the frame by $outside m", outside <= 0f)
         assertTrue("$case approached by $greatestApproach m", greatestApproach <= .301f)
-        assertTrue("$case reached $fastest m/s", fastest <= 3f)
-        assertTrue("$case changed speed by $speedChange m/s", speedChange <= .25f)
+        assertTrue("$case reached $fastest m/s at ${fastestAt}s", fastest <= 3f)
+        assertTrue("$case changed speed by $speedChange m/s at ${speedChangeAt}s", speedChange <= .25f)
     }
 
     @Test
