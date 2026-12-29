@@ -162,7 +162,7 @@ class WorldSceneController {
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /** The ground of the standing world at a place of the stage: its height and what it is. */
-    class Footing(val y: Float, val underWater: Boolean, val sand: Boolean)
+    class Footing(val y: Float, val underWater: Boolean, val sand: Boolean, val palette: MoodPalette)
 
     /** The world that now stands in its colours, or null: what was measured on one holds only for it. */
     val standingKey: Any? get() = colouredWorld()
@@ -175,7 +175,7 @@ class WorldSceneController {
         val world = colouredWorld() ?: return null
         val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
         val at = world.root.convertPositionTo(Vector3(local.x, world.terrain?.lowest(local.x, local.z, 0f) ?: 0f, local.z), null) ?: return null
-        return Footing(at.y, world.underWater, world.ground == Ground.SAND)
+        return Footing(at.y, world.underWater, world.ground == Ground.SAND, world.palette)
     }
 
     /**

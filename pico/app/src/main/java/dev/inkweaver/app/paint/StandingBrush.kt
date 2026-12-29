@@ -493,10 +493,11 @@ internal object StandingBrush {
 
     /**
      * Upright column with a vertical gradient from [bottomHex] to [topHex], matching [column]'s exact triangle count.
+     * Without [capped] the ends are left open, for a post whose ends nobody can see.
      */
     fun MeshBuffer.shadedColumn(
         x: Float, y0: Float, y1: Float, z: Float, r0: Float, r1: Float, sides: Int,
-        bottomHex: Int, topHex: Int, turn: Float = 0f,
+        bottomHex: Int, topHex: Int, turn: Float = 0f, capped: Boolean = true,
     ) {
         fun ring(y: Float, r: Float, hex: Int): Int {
             color(hex)
@@ -513,7 +514,7 @@ internal object StandingBrush {
             val t = (s + 1) % sides
             triangle(low + s, low + t, high + t)
             triangle(low + s, high + t, high + s)
-            if (s in 1 until sides - 1) {
+            if (capped && s in 1 until sides - 1) {
                 triangle(roof, roof + s, roof + t)
                 triangle(floor, floor + t, floor + s)
             }

@@ -46,8 +46,9 @@ internal class StoneThings : AutoCloseable {
     private val meshes = ArrayList<MeshResource>()
     private val solid = material(BlendingMode.OPAQUE, MaterialCullingMode.BACK, depthWrite = true)
     private val soft = material(BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false)
-    private val rocks = HashMap<StoneLand, ModelEntity>()
-    private var land: StoneLand? = null
+    private val rocks = HashMap<Pair<StoneLand, StoneHour>, ModelEntity>()
+    private val mists = HashMap<StoneHour, ModelEntity>()
+    private var grown: Pair<StoneLand, StoneHour>? = null
     var closed = false
         private set
 
@@ -55,7 +56,6 @@ internal class StoneThings : AutoCloseable {
         root.addChild(pot)
         pot.stand(POT.x, POT.y, POT.z, scale = StoneShapes.THINGS)
         pot.addChild(entity("InkPotGlaze", batch(StoneShapes.pot()), solid))
-        root.addChild(entity("InkStoneMist", batch(StoneShapes.mist()), soft))
         // It leans in the pot, its hair up where the dark tip is seen. The axis runs from the handle's end to the tip.
         val axis = BRUSH_AXIS
         val across = axis.cross(P3(0f, 0f, 1f)).unit()!!
@@ -65,19 +65,22 @@ internal class StoneThings : AutoCloseable {
     }
 
     /**
-     * The grass and the rock of the world it floats in. The rock is shaped beside the main thread, uploaded in
-     * a frame of its own and kept: a land seen again costs nothing and nothing piles up.
+     * The rock of the world it floats in, in that world's light, and the mist under it. The rock is shaped beside the
+     * main thread, uploaded in a frame of its own and kept: one seen again costs nothing and nothing piles up.
      */
-    suspend fun grow(next: StoneLand) {
-        if (next == land) return
-        land = next
+    suspend fun grow(land: StoneLand, hour: StoneHour = StoneHour.DAY) {
+        val next = land to hour
+        if (next == grown) return
+        grown = next
         if (next !in rocks) {
-            val mesh = withContext(Dispatchers.Default) { StoneShapes.stone(next) }
+            val mesh = withContext(Dispatchers.Default) { StoneShapes.stone(land, hour) }
             withFrameNanos { }
             if (closed) return
-            if (next !in rocks) rocks[next] = entity("InkStoneRock$next", batch(mesh), solid).also { it.enabled = false; root.addChild(it) }
+            if (next !in rocks) rocks[next] = entity("InkStoneRock$land$hour", batch(mesh), solid).also { it.enabled = false; root.addChild(it) }
         }
-        rocks.forEach { (of, rock) -> rock.enabled = of == land }
+        if (hour !in mists) mists[hour] = entity("InkStoneMist$hour", batch(StoneShapes.mist(hour)), soft).also(root::addChild)
+        rocks.forEach { (of, rock) -> rock.enabled = of == grown }
+        mists.forEach { (of, mist) -> mist.enabled = of == grown?.second }
     }
 
     fun brushInPot(there: Boolean) { brush.enabled = there }
