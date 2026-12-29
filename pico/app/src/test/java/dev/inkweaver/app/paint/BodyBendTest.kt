@@ -30,7 +30,7 @@ class BodyBendTest {
 
     private fun design(
         body: Limb,
-        extra: List<Limb> = emptyList(),
+        extra: List<Part> = emptyList(),
         details: List<Detail> = emptyList(),
         material: SubjectMaterial = SubjectMaterial.SOFT,
         carry: MotionCarry? = MotionCarry.GROUND,
@@ -185,6 +185,87 @@ class BodyBendTest {
                 assertTrue("seed $seed left a detail behind", gap(details, anchor.detailVertex, posed, anchor.skinVertex) < .1f * limb.nodes[3])
             }
         }
+    }
+
+    @Test
+    fun descendingHairpinsKeepTheirLinkLengthsAndDrawnCeiling() {
+        val seed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 3164
+        val random = Random(seed)
+        repeat(16) {
+            val height = 3f + random.nextFloat()
+            val returnSide = 0.03f + random.nextFloat() * 0.2f
+            val nodes = FloatArray(19 * 4)
+            val corners = listOf(P3(0f, .07f, 0f), P3(0f, height, 0f),
+                P3(returnSide, height * .48f, .05f), P3(height * .67f, height * .38f, .12f))
+            for (j in 0..18) {
+                val segment = (j / 6).coerceAtMost(2)
+                val u = (j - segment * 6) / 6f
+                val a = corners[segment]; val b = corners[segment + 1]
+                nodes[j * 4] = a.x + u * (b.x - a.x)
+                nodes[j * 4 + 1] = a.y + u * (b.y - a.y)
+                nodes[j * 4 + 2] = a.z + u * (b.z - a.z)
+                nodes[j * 4 + 3] = .09f
+            }
+            val eye = Eye(corners.last(), .03f, P3(1f, 0f, 0f), 0, false)
+            val limb = Limb(nodes, .04f, false, PartMove.WAVE)
+            val bend = PartRig.create(design(limb, details = listOf(eye)), 0f)!!.bend!!
+            assertTrue("seed $seed hairpin must descend", bend.comesDown)
+            val top = (0 until bend.joints).maxOf { bend.restChain[it * 3 + 1] }
+            repeat(360) { frame ->
+                bend.weave(1f / 30f, .7f, 1.5f, false, if (frame > 210) .8f else 0f, 1f, 1f)
+                for (j in 1 until bend.joints) {
+                    val drawn = gap(bend.restChain, j - 1, bend.restChain, j)
+                    assertEquals("seed $seed frame $frame link $j", drawn, gap(bend.chain, j - 1, bend.chain, j), 0.001f)
+                }
+                val uppermost = (0 until bend.joints).maxOf { bend.chain[it * 3 + 1] }
+                assertTrue("seed $seed frame $frame reached $uppermost above $top", uppermost <= top + 1e-4f)
+            }
+        }
+    }
+
+    @Test
+    fun drawnHoldKeepsRigWaveAndLetsTheHeadTurn() {
+        val limb = body(437)
+        val end = limb.nodes.size - 4
+        val center = P3(limb.nodes[end], limb.nodes[end + 1], limb.nodes[end + 2])
+        val eye = Eye(center, .06f, P3(1f, 0f, 0f), 0, false)
+        val head = Ball(center, P3(.24f, .21f, .22f), blend = .06f, cut = false, mirror = false)
+        val rig = PartRig.create(design(limb, extra = listOf(head), details = listOf(eye)), 0f)!!
+        val bend = rig.bend!!
+        assertTrue(bend.comesDown)
+        repeat(45) {
+            bend.weave(1f / 30f, .7f, 1.5f, false, 0f, 0f, 0f, look = .4f)
+            assertEquals("The rig still owns the wave during first sight", 0f, bend.taken, 0f)
+        }
+        assertTrue("The head can turn while the body is still drawn", bend.headYaw > .1f)
+        assertTrue(bend.chain.contentEquals(bend.restChain))
+        repeat(25) { bend.weave(1f / 30f, .7f, 1.5f, false, 0f, 0f, 0f, look = .4f) }
+        assertTrue("The spine has taken over the wave", bend.winds && bend.taken > .9f)
+        val skull = rig.bindSmooth(floatArrayOf(
+            center.x + .08f, center.y, center.z, center.x - .08f, center.y, center.z,
+            center.x, center.y + .08f, center.z, center.x, center.y, center.z + .08f,
+        ))
+        skull.copyCanonRestToOut()
+        for (y in 1 until skull.outPos.size step 3) skull.outPos[y] -= center.y + .1f
+        bend.hold(listOf(skull), 0f)
+        assertEquals("The skull clears the ground during descent", 0f,
+            (1 until skull.outPos.size step 3).minOf { skull.outPos[it] }, 0.001f)
+    }
+
+    @Test
+    fun crossSectionKeepsItsSideThroughANearReversal() {
+        val bend = PartRig.create(design(body(437)), 0f)!!.bend!!
+        assertTrue(bend.comesDown)
+        val path = FloatArray(bend.joints * 3)
+        for (j in 1 until bend.joints) {
+            path[j * 3] = 2f - j
+            path[j * 3 + 2] = (j - 1) * .025f
+        }
+        val basis = FloatArray((bend.joints - 1) * 9)
+        bend.frames(path, 0f, basis)
+        val firstSide = basis[5]
+        val secondSide = basis[14]
+        assertTrue("The marked side switched across the hairpin", firstSide > .99f && secondSide > .99f)
     }
 
     private fun bendRadii(rings: FloatArray, stations: Int, radius: Float): FloatArray {
