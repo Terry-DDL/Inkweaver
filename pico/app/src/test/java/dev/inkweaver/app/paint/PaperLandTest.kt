@@ -43,6 +43,14 @@ class PaperLandTest {
     }
 
     @Test
+    fun theWholeWaitingPlaceStaysUnderItsTriangles() {
+        for (one in listOf(seed, PaperPlace.SEED) + List(200) { seed + 1 + it }) {
+            val all = 44 * 22 * 2 + 48 * 8 * 2 + PaperLand(one, centreZ).build().values.sumOf { it.triangles }
+            assertTrue("$all triangles, seed=$one", all <= 25_000)
+        }
+    }
+
+    @Test
     fun nothingComesNearOrBeforeTheSheet() {
         for (part in InkPart.entries) for (v in corners(part)) {
             assertTrue("$part ${hypot(v[0], v[2])} m, seed=$seed", v[6] == 0f || hypot(v[0], v[2]) >= 5.99f)

@@ -3,6 +3,11 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import kotlin.random.Random
 
@@ -55,5 +60,36 @@ class PaperPlaceTonesTest {
             }
             assertTrue("range $n: paper ${want[1]} m, waiting $there m, seed=$seed", there > 0.9f * want[1])
         }
+    }
+
+    @Test
+    fun whileTheLandIsNotSeenNothingWakesAndNoTimePasses() = runBlocking {
+        val dice = Random(TestSeed.value)
+        val seen = MutableStateFlow(true)
+        var clock = 0L; var ticks = 0; var over = false
+        var watched = 0f; var last = 0f; var sleeping = false
+        val loop = launch {
+            whileSeen(seen, { over }, { clock }, { ticks++; yield() }) { last = it }
+        }
+        yield()
+        repeat(200) {
+            if (dice.nextInt(4) == 0) { seen.value = !seen.value; sleeping = !seen.value; repeat(3) { yield() } }
+            // A busy app ticks late: those seconds are seen too.
+            val step = dice.nextInt(1, 600)
+            val before = ticks
+            if (sleeping) {
+                clock += dice.nextLong(1, 100_000) * 1_000_000L
+                repeat(3) { yield() }
+                assertEquals("woke unseen, seed=${TestSeed.value}", before, ticks)
+            } else {
+                clock += step * 1_000_000L
+                watched += step / 1000f
+                repeat(2) { yield() }
+            }
+        }
+        assertEquals("seconds seen, seed=${TestSeed.value}", watched, last, 0.01f + watched * 0.01f)
+        over = true
+        seen.value = true
+        loop.join()
     }
 }

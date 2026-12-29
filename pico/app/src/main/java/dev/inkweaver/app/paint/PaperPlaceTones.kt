@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import com.pico.spatial.core.math.Color4
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.sqrt
@@ -70,3 +72,28 @@ internal object PaperPlaceTones {
         )
     }
 }
+
+/**
+ * Calls [frame] once a [tick] with the seconds for which the land has been [seen], until [over]. While it is not
+ * seen, nothing wakes and no time passes, so that everything goes on from where one left it.
+ */
+internal suspend fun whileSeen(seen: StateFlow<Boolean>, over: () -> Boolean, nanos: () -> Long, tick: suspend () -> Unit, frame: (Float) -> Unit) {
+    var time = 0f
+    var last: Long? = null
+    while (!over()) {
+        if (!seen.value) {
+            seen.first { it }
+            last = null
+            continue
+        }
+        val now = nanos()
+        // A process that slept does not make up for it.
+        last?.let { time += ((now - it) / 1e9f).coerceIn(0f, LONGEST_STEP) }
+        last = now
+        frame(time)
+        tick()
+    }
+}
+
+/** Seconds. A tick that is late in a busy app counts; a process that slept does not. */
+private const val LONGEST_STEP = 1f

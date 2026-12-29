@@ -34,8 +34,24 @@ internal class InkMesh {
     }
 
     fun triangle(a: Int, b: Int, c: Int) {
+        // Nothing of it can be seen, so it is not drawn.
+        if (maxOf(colors[a * 4 + 3], colors[b * 4 + 3], colors[c * 4 + 3]) <= UNSEEN || flat(a, b, c)) return
         if (used + 3 > indices.size) indices = indices.copyOf(indices.size * 2)
         indices[used++] = a; indices[used++] = b; indices[used++] = c
+    }
+
+    /** Its corners lie on one line: it covers nothing. */
+    private fun flat(a: Int, b: Int, c: Int): Boolean {
+        val p = positions
+        val ux = p[b * 3] - p[a * 3]; val uy = p[b * 3 + 1] - p[a * 3 + 1]; val uz = p[b * 3 + 2] - p[a * 3 + 2]
+        val vx = p[c * 3] - p[a * 3]; val vy = p[c * 3 + 1] - p[a * 3 + 1]; val vz = p[c * 3 + 2] - p[a * 3 + 2]
+        val x = uy * vz - uz * vy; val y = uz * vx - ux * vz; val z = ux * vy - uy * vx
+        return x * x + y * y + z * z < 1e-12f
+    }
+
+    private companion object {
+        /** An alpha under one step of the eight bits of the picture. */
+        const val UNSEEN = 1f / 128f
     }
 
     fun quad(a: Int, b: Int, c: Int, d: Int) { triangle(a, b, c); triangle(b, d, c) }
@@ -368,7 +384,7 @@ internal class PaperLand(seed: Long, private val centreZ: Float = -7f) {
 
     /** A soft long patch of mist. */
     private fun InkMesh.mist(bearing: Float, r: Float, y: Float, wide: Float, high: Float, alpha: Float) {
-        val columns = 10
+        val columns = 8
         val rows = List(3) { IntArray(columns + 1) }
         for (i in 0..columns) {
             val u = -1f + 2f * i / columns
@@ -388,7 +404,7 @@ internal class PaperLand(seed: Long, private val centreZ: Float = -7f) {
      */
     private fun InkMesh.water(eye: Float) {
         val radii = floatArrayOf(6f, 7f, 8f, 9f, 10f, 11.5f, 13f, 15f, 17.5f, 20.5f, 24f, 29f, 35f, 43f, 54f, 68f, 90f, 130f, 200f)
-        val columns = 120
+        val columns = 100
         val rows = radii.map { r ->
             IntArray(columns + 1) { i ->
                 val b = TAU * i / columns
@@ -420,7 +436,7 @@ internal class PaperLand(seed: Long, private val centreZ: Float = -7f) {
             val long = r * (0.04f + 0.14f * dice.nextFloat())
             val light = dice.nextFloat() < 0.55f
             val half = r * 0.0035f
-            val columns = 3
+            val columns = 2
             val strip = List(3) { IntArray(columns + 1) }
             for (i in 0..columns) {
                 val u = -1f + 2f * i / columns
@@ -486,14 +502,14 @@ internal class PaperLand(seed: Long, private val centreZ: Float = -7f) {
         part(InkPart.FAR).apply {
             sun()
             // Far: only a wash, edges soft, lost in the mist at the foot.
-            wash(0, 240, 3.2f, 0.19f, 0.20f) { 0.45f + 0.55f * presence(it) }
-            wash(1, 240, 2.2f, 0.27f, 0.24f) { 0.3f + 0.7f * presence(it) }
+            wash(0, 200, 3.2f, 0.19f, 0.20f) { 0.45f + 0.55f * presence(it) }
+            wash(1, 200, 2.2f, 0.27f, 0.24f) { 0.3f + 0.7f * presence(it) }
         }
         part(InkPart.MIDDLE).apply {
             // Middle: a wet upper edge and dry strokes down the slope.
-            wash(2, 360, 0.55f, 0.58f, 0.27f) { presence(it) }
+            wash(2, 320, 0.55f, 0.58f, 0.27f) { presence(it) }
             strokes(2, 110, 0.36f)
-            wash(3, 360, 0.4f, 0.70f, 0.33f) { presence(it) }
+            wash(3, 320, 0.4f, 0.70f, 0.33f) { presence(it) }
             strokes(3, 110, 0.45f)
         }
         part(InkPart.NEAR).apply {
