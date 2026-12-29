@@ -4,10 +4,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import com.pico.spatial.core.math.Color4
 import dev.inkweaver.app.content.CocoonMotion
+import dev.inkweaver.app.content.ContractToWorldTransform
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** The tones of the waiting place: ink on rice paper, all of the paper paler than the sheet. */
@@ -74,12 +77,28 @@ internal object PaperPlaceTones {
     }
 
     /**
-     * How much of the land is seen beside the arrival. On the way in it is gone before the sheet begins to grow,
-     * [waySec] seconds after the seal; on the way back it comes in as the desk does, [desk].
+     * How much of the land is seen beside the arrival, and of the sheet's border and shade. On the way in both are
+     * gone before the sheet begins to grow, [waySec] seconds after the seal; on the way back they come in as the
+     * desk does, [desk].
      */
     fun landShare(desk: Float, waySec: Float, returning: Boolean): Float {
         val share = desk.coerceIn(0f, 1f)
         return if (returning) share else minOf(share, 1f - smoothstep(0.05f, CocoonMotion.FIRST_FROM, waySec))
+    }
+
+    const val MASK_COLUMNS = 16
+    /** Behind the paper of the way in, which is curved about the person on [CocoonMotion.RADIUS]. */
+    private const val MASK_BEHIND = 0.004f
+
+    /**
+     * Where the sheet's outline lies, as the person sees the flat sheet, on a curve just behind all its paper:
+     * [across] from -1 at the left edge to 1 at the right, [side] -1 below and 1 above.
+     */
+    fun mask(across: Float, side: Float): FloatArray {
+        val az = across * CocoonMotion.EDGE
+        val r = CocoonMotion.RADIUS + MASK_BEHIND
+        val high = CocoonMotion.HALF_HIGH * r * cos(az) / CocoonMotion.AHEAD
+        return floatArrayOf(sin(az) * r, ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y + side * high, -cos(az) * r)
     }
 
     /** How much of its ink a range keeps in the world where a drawing waits: more than on paper, still soft. */

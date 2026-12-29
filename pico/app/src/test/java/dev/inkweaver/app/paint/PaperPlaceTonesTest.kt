@@ -2,6 +2,7 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.content.CocoonMotion
+import dev.inkweaver.app.content.ContractToWorldTransform
 import dev.inkweaver.app.content.EnterWorldTimeline
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
@@ -90,6 +91,52 @@ class PaperPlaceTonesTest {
             }
             assertTrue("the land is back before the return ends, seed=${TestSeed.value}", back > 0.9f)
             assertEquals(1f, before, 0f)
+        }
+    }
+
+    /** The person's eye at the height of the sheet's middle: direction and height at one metre. */
+    private fun seenAt(x: Float, y: Float, z: Float) =
+        kotlin.math.atan2(x, -z) to (y - ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y) / kotlin.math.hypot(x, z)
+
+    @Test
+    fun theMaskCoversTheSheetAsSeenAndStandsBehindItsPaper() {
+        val dice = Random(TestSeed.value)
+        repeat(500) {
+            val across = dice.nextFloat() * 2f - 1f
+            val side = if (dice.nextBoolean()) 1f else -1f
+            val mask = PaperPlaceTones.mask(across, side)
+            val (az, high) = seenAt(mask[0], mask[1], mask[2])
+            val (flatAz, flatHigh) = seenAt(
+                CocoonMotion.AHEAD * kotlin.math.tan(az), ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y + side * CocoonMotion.HALF_HIGH, -CocoonMotion.AHEAD,
+            )
+            assertEquals("seed=${TestSeed.value}", flatAz, az, 1e-4f)
+            assertEquals("seed=${TestSeed.value} across=$across", flatHigh, high, 1e-4f)
+            assertTrue(kotlin.math.hypot(mask[0], mask[2]) > CocoonMotion.RADIUS)
+        }
+    }
+
+    @Test
+    fun theFirstPaperGrowsToTheRodAndNotBeyond() {
+        val dice = Random(TestSeed.value)
+        repeat(500) {
+            val way = if (dice.nextBoolean()) 1f else -1f
+            // As long as the pieces the person sees being laid.
+            val long = 0.05f + dice.nextFloat() * 0.07f
+            val from = CocoonMotion.EDGE + dice.nextFloat() * 0.8f
+            val head = from + dice.nextFloat() * long
+            val share = CocoonMotion.laid(head, from, long)
+            val chord = CocoonMotion.chord(way, from, long)
+            fun where(az: Float, grown: Float): Float {
+                val (mx, mz) = chord.inMesh(way * kotlin.math.sin(az) * CocoonMotion.RADIUS, -kotlin.math.cos(az) * CocoonMotion.RADIUS)
+                // Stretched along the mesh's x, turned, and moved, as the entity is.
+                val x = mx * grown * kotlin.math.cos(chord.yaw) + mz * kotlin.math.sin(chord.yaw) + chord.shift(grown).first
+                val z = -mx * grown * kotlin.math.sin(chord.yaw) + mz * kotlin.math.cos(chord.yaw) + chord.shift(grown).second
+                return way * kotlin.math.atan2(x, -z)
+            }
+            val said = "seed=${TestSeed.value} way=$way from=$from long=$long head=$head"
+            assertEquals("near end stays, $said", from, where(from, share), 1e-3f)
+            assertEquals("far end at the rod, $said", head, where(from + long, share), 3e-3f)
+            assertEquals("whole at the end, $said", from + long * 0.5f, where(from + long * 0.5f, 1f), 1e-3f)
         }
     }
 

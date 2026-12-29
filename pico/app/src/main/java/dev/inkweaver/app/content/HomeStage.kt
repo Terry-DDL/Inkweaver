@@ -1244,6 +1244,7 @@ fun HomeStage(
             worldController.paperPlace.setShown(w < 0.999f)
             worldController.paperPlace.setRangesShown(true)
             if (deskFlow.step == DeskStep.OPEN) worldController.paperPlace.open()
+            worldController.paperPlace.setSheetAway(proxyActive)
             worldController.paperPlace.setLandShare(PaperPlaceTones.landShare(frame.paperOpacity, frame.waySec, isReturning))
             if (sharedReady) {
                 worldController.applyState(

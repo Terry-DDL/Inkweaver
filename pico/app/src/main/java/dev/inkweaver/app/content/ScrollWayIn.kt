@@ -74,11 +74,28 @@ internal object CocoonMotion {
 
     fun secondLeft(i: Int, s: Float): Float = 1f - smoothstep(0.99f, 2.2f, s - SECOND_FROM[i] - 0.31f)
 
-    /** How much of a piece that begins at [from] and is [long] stands, once the head of its ribbon is at [head]. */
-    fun laid(head: Float, from: Float, long: Float): Float {
-        val behind = ((head - from) / long).coerceIn(0f, 1f)
-        // Faint while the head is still in the piece: beyond the rod no paper should show.
-        return behind * behind * behind
+    /**
+     * How long a piece that begins at [from] and is [long] has grown, once the head of its ribbon is at [head]. It is
+     * drawn out to that length, never faded: paper half there is another colour than the sheet (IW-434).
+     */
+    fun laid(head: Float, from: Float, long: Float): Float = ((head - from) / long).coerceIn(0f, 1f)
+
+    /**
+     * A straight line from one end of a piece of the first ribbon to the other, which a piece is drawn out along:
+     * [yaw] turns the mesh's x axis onto it, [start] is where its near end lies on that axis.
+     */
+    class Chord(val yaw: Float, val start: Float) {
+        /** The place in the mesh of a point beside the person. */
+        fun inMesh(x: Float, z: Float): Pair<Float, Float> = x * cos(yaw) - z * sin(yaw) to x * sin(yaw) + z * cos(yaw)
+
+        /** How far from the person's axis the mesh stands when [share] of it has grown: all there, not at all. */
+        fun shift(share: Float): Pair<Float, Float> = (1f - share) * start * cos(yaw) to -(1f - share) * start * sin(yaw)
+    }
+
+    fun chord(way: Float, from: Float, long: Float): Chord {
+        val x = way * sin(from) * RADIUS; val z = -cos(from) * RADIUS
+        val yaw = atan2(z + cos(from + long) * RADIUS, way * sin(from + long) * RADIUS - x)
+        return Chord(yaw, x * cos(yaw) - z * sin(yaw))
     }
 
     /** The winding's clock [back] seconds after the jade seal: from no further than melted, down to the bare sheet. */
@@ -190,8 +207,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
 
-    /** A piece of paper: where it lies on its ribbon, and the mesh. */
-    private class Part(val ribbon: Int, val from: Float, val piece: InkPiece)
+    /** A piece of paper: where it lies on its ribbon, the mesh, and the line it is drawn out along. */
+    private class Part(val ribbon: Int, val from: Float, val piece: InkPiece, val chord: CocoonMotion.Chord? = null)
 
     private val middle = ArrayList<Part>()
     private val first = ArrayList<Part>()
@@ -221,7 +238,10 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         repeat(4) { i -> waiting.add { rods += piece("rod_$i", scrollRod(), if (i < 2) MIDDLE_ORDER + 1 else SECOND_ORDER + 2, null) } }
         for (i in 0 until FIRST_PIECES) for (side in 0..1) waiting.add {
             val from = firstFrom(i)
-            first += Part(side, from, piece("first_${side}_$i", firstShape(if (side == 0) 1f else -1f, from, firstFrom(i + 1) - from), FIRST_ORDER, picture))
+            val way = if (side == 0) 1f else -1f
+            val long = firstFrom(i + 1) - from
+            val chord = CocoonMotion.chord(way, from, long)
+            first += Part(side, from, piece("first_${side}_$i", firstShape(way, from, long, chord), FIRST_ORDER, picture), chord)
         }
         for (ribbon in 0..1) waiting.add { second += piece("second_$ribbon", secondShape(ribbon), SECOND_ORDER + ribbon, picture) }
         repeat(CocoonMotion.TURNS) { k ->
@@ -265,7 +285,14 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         for (part in first) {
             val long = firstLong(part.from)
             val laid = CocoonMotion.laid(head, part.from, long)
-            part.piece.show(laid * CocoonMotion.meltLeft(part.from + long * 0.5f, s) * strength, centre)
+            val (x, z) = part.chord!!.shift(laid)
+            part.piece.show(if (laid > 0f) CocoonMotion.meltLeft(part.from + long * 0.5f, s) * strength else 0f)
+            if (part.piece.shown) {
+                PaintedBatchRenderer.setTransform(
+                    part.piece.entity, pos = Vector3(x, centreY, z),
+                    eulerDeg = EulerAngles(0f, part.chord.yaw * DEG, 0f), scale = Vector3(laid, 1f, 1f),
+                )
+            }
         }
         for ((i, piece) in second.withIndex()) {
             val born = s - CocoonMotion.SECOND_FROM[i]
@@ -364,7 +391,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         }
     }
 
-    /** The light falls off a little away from the sheet, without a step at its edges. */
+    /** The light on a slanting ribbon falls off a little away from the sheet. */
     private fun light(az: Float): Float = 1f - 0.07f * smoothstep(CocoonMotion.EDGE, 1.2f, abs(az))
 
     /** A column of the sheet itself, on the same curve as all that grows out of it. */
@@ -376,12 +403,14 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     }
 
     /** A piece of the first ribbon, going [way] from the sheet's edge round the person. */
-    private fun firstShape(way: Float, from: Float, long: Float): InkShape = InkShape().apply {
+    private fun firstShape(way: Float, from: Float, long: Float, chord: CocoonMotion.Chord): InkShape = InkShape().apply {
         val columns = if (long > NEAR_LONG) FIRST_COLUMNS * 3 else FIRST_COLUMNS
         val az = { c: Int -> from + long * c / columns }
         val along = { c: Int -> way * CocoonMotion.RADIUS * az(c) }
-        band(columns, along, { 0f }, { light(az(it)) }) { c, y ->
-            Vector3(way * sin(az(c)) * CocoonMotion.RADIUS, y, -cos(az(c)) * CocoonMotion.RADIUS)
+        // The same paper in the same tone as the sheet: any other light reads as a second sheet (IW-434).
+        band(columns, along, { 0f }, { 1f }) { c, y ->
+            val (x, z) = chord.inMesh(way * sin(az(c)) * CocoonMotion.RADIUS, -cos(az(c)) * CocoonMotion.RADIUS)
+            Vector3(x, y, z)
         }
     }
 
