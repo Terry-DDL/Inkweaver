@@ -33,6 +33,13 @@ class Panel(val index: Int, val box: Box, val cut: Ball, val thin: Int, val side
  * its own, laid just before the painted panel; the wall around the hole hides whatever reaches past it.
  */
 object Openings {
+    /** Candlelight transmitted through paper, from the stained edge to the brighter centre. */
+    internal fun paperGlow(lit: Float): Int {
+        val t = lit.coerceIn(0f, 1f)
+        fun channel(edge: Int, heart: Int) = Painter.mix(edge.toFloat(), heart.toFloat(), t).toInt()
+        return (channel(0xd9, 0xff) shl 16) or (channel(0x8a, 0xc8) shl 8) or channel(0x3a, 0x73)
+    }
+
     fun recessed(design: FormDesign, body: ActBox): List<Panel> {
         val cuts = design.parts.filterIsInstance<Ball>().filter { it.cut }
         return design.parts.withIndex().mapNotNull { (index, part) ->
@@ -151,8 +158,8 @@ object Openings {
             val f = Frame(p)
             val d = f.front
             val shape = f.columns(1.25f)
-            val edge = floatArrayOf(1f, 0.77f, 0.37f, 1f)
-            val heart = floatArrayOf(1f, 0.92f, 0.66f, 1f)
+            val edge = Painter.rgb(paperGlow(0f)) + 1f
+            val heart = Painter.rgb(paperGlow(1f)) + 1f
             for (i in 0 until shape.size - 1) {
                 val a = shape[i]; val b = shape[i + 1]
                 val am = a.clamp(f.v0); val bm = b.clamp(f.v0)

@@ -1,5 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Land
+import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_EAVE
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_FOOT
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_LIT
@@ -25,6 +28,189 @@ import kotlin.math.sqrt
 /** Pavilion, house, pagoda, bridge, boat and lantern: varied lacquer/cedar timber, eave-shaded plaster and curved azurite tiles. */
 internal object Buildings {
     private const val TURN = 2 * PI.toFloat()
+    private const val PAVILION_LAMP_Y = 1.76f
+    private const val PAVILION_LAMP_Z = 0.88f
+    private const val SPILL_REACH = 2f
+    private val SPILL_RGB = Painter.rgb(0xeeb262).map { Painter.linear(it) }
+
+    internal class Window(
+        val x: Float, val y: Float, val z: Float, val halfWidth: Float, val halfHeight: Float, val yaw: Float = 0f,
+        val lit: Boolean = true, val panes: Int = 1,
+    ) {
+        fun paper(mesh: MeshBuffer, detailed: Boolean) = with(mesh) {
+            fun point(u: Float, v: Float): Int {
+                val across = u * halfWidth
+                return vertex(x + cos(yaw) * across, y + v * halfHeight, z - sin(yaw) * across)
+            }
+            val cells = if (detailed && lit) panes else 1
+            val step = 2f / cells
+            for (row in 0 until cells) for (col in 0 until cells) {
+                val u = -1f + col * step
+                val v = -1f + row * step
+                val bias = Noise.value(x * 5f + col * 2f, y * 7f + row * 3f, z * 9f) - 0.5f
+                color(if (lit) Openings.paperGlow(bias * 0.10f) else 0xc9bca0)
+                val a = point(u, v); val b = point(u + step, v)
+                val c = point(u + step, v + step); val d = point(u, v + step)
+                val weight = 0.98f - 0.30f * kotlin.math.abs(v + step * 0.5f + 0.22f) + bias * 0.14f
+                color(if (lit) Openings.paperGlow(weight) else 0xded2b5)
+                val heart = point(u + step * (0.5f + bias * 0.22f), v + step * 0.39f)
+                triangle(a, b, heart); triangle(b, c, heart); triangle(c, d, heart); triangle(d, a, heart)
+            }
+        }
+
+        fun lattice(mesh: MeshBuffer) = with(mesh) {
+            color(WOOD_WALNUT)
+            val depth = 0.012f
+            val beam = minOf(0.014f, halfWidth * 0.09f)
+            val sx = x + sin(yaw) * depth
+            val sz = z + cos(yaw) * depth
+            fun strip(u: Float, v: Float, w: Float, h: Float) {
+                fun p(a: Float, b: Float) = vertex(sx + cos(yaw) * (u + a), y + v + b, sz - sin(yaw) * (u + a))
+                val a = p(-w, -h); val b = p(w, -h); val c = p(w, h); val d = p(-w, h)
+                triangle(a, b, c); triangle(a, c, d)
+            }
+            for (k in 1 until panes) {
+                val u = halfWidth * (2f * k / panes - 1f)
+                val v = halfHeight * (2f * k / panes - 1f)
+                strip(u, 0f, beam, halfHeight)
+                strip(0f, v, halfWidth, beam)
+            }
+        }
+    }
+
+    internal val hutWindow = Window(0.46f, 0.88f, 0.81f, 0.25f, 0.22f, panes = 4)
+    private val houseWindows = listOf(-1f, 1f).flatMap { z ->
+        listOf(-1f, 1f).map { x -> Window(x, 1.2f, z * 1.025f, 0.34f, 0.36f, if (z > 0f) 0f else TURN / 2, x != z, panes = 4) }
+    }
+
+    internal fun radialWindow(face: Int, r: Float, y: Float, wide: Float, high: Float, lit: Boolean = true, turn: Float = 0f, panes: Int = 1): Window {
+        val yaw = face * TURN / 6 + TURN / 4 + turn
+        return Window(sin(yaw) * r, y, cos(yaw) * r, wide, high, yaw, lit, panes)
+    }
+
+    private val pagodaWindows = buildList {
+        var y = 0.2f
+        for (floor in 0 until 5) {
+            val s = 1 - 0.135f * floor
+            val r = 0.95f * s * cos(TURN / 12) + 0.024f
+            add((1..5 step 2).map {
+                val lit = floor == 0 || (floor == 2 && it != 3)
+                radialWindow(it, r, y + 0.45f, 0.15f * s, 0.3f * s, lit, turn = TURN / 12, panes = 2)
+            })
+            y += 1.36f - 0.06f * floor
+        }
+    }
+
+    /** The unshaded pieces of these items are their paper only. */
+    fun ItemBuilder.windows(windows: List<Window>) {
+        val lit = windows.filter { it.lit }
+        val quiet = windows.filterNot { it.lit }
+        if (lit.isNotEmpty()) solid(shade = 0f, line = 0f) { lit.forEach { it.paper(this, level < 2) } }
+        if (quiet.isNotEmpty()) solid(line = 0f) { quiet.forEach { it.paper(this, false) } }
+    }
+
+    private class Lamp(val x: Float, val y: Float, val z: Float, val yaw: Float? = null)
+
+    internal fun lighting(kind: WorldKind, palette: MoodPalette, place: (FloatArray) -> FloatArray): PaperLighting? {
+        fun fromWindows(windows: List<Window>) = windows.filter { it.lit }.map { Lamp(it.x, it.y, it.z, it.yaw) }
+        val lamps = when (kind) {
+            WorldKind.HOUSE -> fromWindows(houseWindows)
+            WorldKind.HUT -> fromWindows(listOf(hutWindow))
+            WorldKind.PAGODA -> fromWindows(pagodaWindows.flatten())
+            WorldKind.PAVILION -> listOf(Lamp(0f, PAVILION_LAMP_Y, PAVILION_LAMP_Z))
+            WorldKind.STONE_LANTERN -> listOf(Lamp(0f, Garden.LANTERN_PAPER_Y, 0f))
+            else -> return null
+        }
+        val strength = when {
+            WorldLight.isNight(palette) -> 1f
+            WorldLight.isDusk(palette) -> 0.7f
+            else -> 0f
+        }
+        val worldLamps = if (strength == 0f) emptyList() else lamps.map { lamp ->
+            val yaw = lamp.yaw
+            val position = place(floatArrayOf(lamp.x, lamp.y, lamp.z))
+            val f = yaw?.let { place(floatArrayOf(lamp.x + sin(it), lamp.y, lamp.z + cos(it))) }
+            val dx = if (f == null) 0f else f[0] - position[0]
+            val dz = if (f == null) 0f else f[2] - position[2]
+            val d = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-6f)
+            PaperLighting.Source(position[0], position[1], position[2], dx / d, dz / d)
+        }
+        return PaperLighting(strength, worldLamps)
+    }
+
+    internal class PaperLighting(private val strength: Float, private val sources: List<Source>) {
+        class Source(val x: Float, val y: Float, val z: Float, val fx: Float, val fz: Float) {
+            fun falloff(px: Float, py: Float, pz: Float): Float {
+                val dx = px - x; val dy = py - y; val dz = pz - z
+                val reach = (1f - (dx * dx + dy * dy + dz * dz) / (SPILL_REACH * SPILL_REACH)).coerceAtLeast(0f)
+                val forward = if (fx == 0f && fz == 0f) 1f else Painter.step(-0.12f, 0.44f, dx * fx + dz * fz)
+                return reach * reach * forward
+            }
+        }
+
+        fun paint(
+            painter: Painter, piece: Piece, pigment: Pigment, positions: FloatArray, normals: FloatArray,
+            viewer: FloatArray, local: FloatArray,
+        ): Paint {
+            if (piece.brush.shade == 0f) {
+                val paper = Painter.rgb(0xdacdb1)
+                val colors = piece.mesh.colors
+                val tint = Pigment.Each(FloatArray(colors.size) { i ->
+                    Painter.mix(paper[i % 3] * (0.88f + 0.12f * colors[i / 3 * 3 + 1]), colors[i], strength)
+                })
+                return painter.paint(positions, normals, tint, viewer, local, Brush(shade = 1f - strength, scenery = 1f))
+            }
+            val paint = painter.paint(positions, normals, pigment, viewer, local, piece.brush)
+            if (sources.isEmpty()) return paint
+            for (i in positions.indices step 3) {
+                val ny = normals[i + 1]
+                if (kotlin.math.abs(ny) < 0.1f) continue
+                val x = positions[i]; val y = positions[i + 1]; val z = positions[i + 2]
+                val light = sources.maxOf { it.falloff(x, y, z) * ((it.y - y) * ny).coerceIn(0f, 1f) } * strength * 0.19f
+                for (k in 0..2) {
+                    val j = i / 3 * 4 + k
+                    paint.color[j] += (1f - paint.color[j]) * SPILL_RGB[k] * light
+                }
+            }
+            return paint
+        }
+
+        /** A feathered ground wash, following terrain like the contact shadow. */
+        fun ground(out: Batches, layer: PaintLayer, land: Land) {
+            for (lamp in sources) {
+                val y = land.height(lamp.x, lamp.z)
+                val dy = lamp.y - y
+                if (dy !in 0f..<SPILL_REACH) continue
+                val radius = sqrt(SPILL_REACH * SPILL_REACH - dy * dy)
+                val cx = lamp.x + lamp.fx * radius * 0.44f
+                val cz = lamp.z + lamp.fz * radius * 0.44f
+                val extent = radius * if (lamp.fx == 0f && lamp.fz == 0f) 1f else 0.56f
+                val sides = 8
+                val positions = FloatArray((1 + sides * 2) * 3)
+                val color = FloatArray((1 + sides * 2) * 4)
+                val ink = FloatArray(color.size)
+                val triangles = IntArray(sides * 9)
+                for (i in 0..sides * 2) {
+                    val a = (i - 1) % sides * TURN / sides
+                    val r = when (i) { 0 -> 0f; in 1..sides -> extent * 0.52f; else -> extent }
+                    val x = cx + r * cos(a); val z = cz + r * sin(a)
+                    val h = land.height(x, z)
+                    positions[i * 3] = x; positions[i * 3 + 1] = h + 0.026f; positions[i * 3 + 2] = z
+                    for (k in 0..2) color[i * 4 + k] = SPILL_RGB[k]
+                    if (i <= sides && land.onTop(x, z)) {
+                        color[i * 4 + 3] = lamp.falloff(x, h, z) * strength * if (i == 0) 0.39f else 0.24f
+                    }
+                }
+                for (i in 1..sides) {
+                    val next = i % sides + 1
+                    intArrayOf(0, i, next, i, i + sides, next + sides, i, next + sides, next)
+                        .copyInto(triangles, (i - 1) * 9)
+                }
+                if (color[3] > 0f) out.of(PaintTexture.GRAIN, layer, clear = true, open = true)
+                    .addPlain(positions, null, triangles, Paint(color, ink))
+            }
+        }
+    }
 
     fun pavilion(b: ItemBuilder) = with(b) {
         solid {
@@ -70,6 +256,23 @@ internal object Buildings {
         solid(dark = 0.05f) { roof(2.42f, 2.26f, 1.32f, 6, pick(6, 4, 2, 2), pick(6, 4, 3, 2), lift = 0.52f) }
         ribs(2.42f, 2.26f, 1.32f, 6, lift = 0.52f)
         finial(3.74f, 0.15f)
+        solid(shade = 0f, line = 0f) {
+            lathe(5, pick(8, 7, 6, 5), { ring, side ->
+                val light = 1f - kotlin.math.abs(ring - 2) * 0.30f
+                color(Openings.paperGlow(light), if (side % 2 == 0) 0.95f else 1f)
+            }) { ring, a ->
+                val h = (2 - ring) * 0.08f
+                val r = when (ring) { 0, 4 -> 0f; 2 -> 0.12f; else -> 0.106f }
+                floatArrayOf(r * cos(a), PAVILION_LAMP_Y + h, PAVILION_LAMP_Z - r * sin(a))
+            }
+        }
+        solid(line = 0f) {
+            color(WOOD_WALNUT)
+            column(0f, PAVILION_LAMP_Y + 0.14f, 2.55f, PAVILION_LAMP_Z, 0.016f, 0.012f, 4)
+            val capSides = pick(6, 6, 5, 4)
+            column(0f, PAVILION_LAMP_Y + 0.109f, PAVILION_LAMP_Y + 0.153f, PAVILION_LAMP_Z, 0.071f, 0.052f, capSides)
+            column(0f, PAVILION_LAMP_Y - 0.161f, PAVILION_LAMP_Y - 0.111f, PAVILION_LAMP_Z, 0.046f, 0.065f, capSides)
+        }
     }
 
     /** Round ridge tiles on the sweeping corners of a roof, graded from deep ink slate to sunlit tip. */
@@ -110,27 +313,20 @@ internal object Buildings {
         solid(line = 0.7f) {
             for (x in floatArrayOf(-1.5f, -0.5f, 0.5f, 1.5f)) for (z in floatArrayOf(-1f, 1f)) {
                 val base = if (kotlin.math.abs(x) > 1f) WOOD_LACQUER else WOOD_CEDAR
-                shadedBox(x, 1.15f, z, 0.06f, 0.98f, 0.06f, base, WOOD_EAVE_SHADE)
+                shadedBox(x, 0.24f, z, 0.066f, 0.07f, 0.066f, STONE_BASE, STONE_TOP)
+                eaveShadedBox(x, 0.31f, 2.13f, z, 0.06f, 0.06f, base, WOOD_EAVE_SHADE, shadowStart = 0.78f)
             }
             for (z in floatArrayOf(-1.02f, 1.02f)) shadedBox(0f, 2f, z, 1.56f, 0.08f, 0.06f, WOOD_WALNUT, WOOD_EAVE_SHADE)
         }
         solid(line = if (level < 2) 0.5f else 0f) {
-            // Door leaves in aged cedar/rosewood and warm lantern-lit lattice windows, on both long sides.
+            // Door leaves and lattice on both long sides.
             for (z in floatArrayOf(-1f, 1f)) {
                 shadedBox(-0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_CEDAR, WOOD_WALNUT)
                 shadedBox(0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_ROSEWOOD, WOOD_WALNUT)
-                for (x in floatArrayOf(-1f, 1f)) {
-                    shadedBox(x, 1.2f, z * 1.005f, 0.34f, 0.36f, 0.02f, 0xf6d388, 0xa87e42)
-                    if (level < 2) {
-                        color(WOOD_WALNUT)
-                        for (k in -1..1) {
-                            box(x + k * 0.17f, 1.2f, z * 1.03f, 0.014f, 0.36f, 0.014f)
-                            box(x, 1.2f + k * 0.18f, z * 1.03f, 0.34f, 0.014f, 0.014f)
-                        }
-                    }
-                }
             }
+            if (level < 2) houseWindows.forEach { it.lattice(this) }
         }
+        windows(houseWindows)
         val stretch = 1.02f; val deep = 0.94f; val ridge = 0.95f; val r = 2.22f
         solid(dark = 0.05f) {
             roof(2.05f, r, 1.22f, 4, pick(8, 6, 4, 2), pick(6, 4, 3, 2), TURN / 8, stretch, deep, ridge, 0.38f)
@@ -164,11 +360,12 @@ internal object Buildings {
                         val f = a + TURN / 12
                         val r = 0.95f * s * cos(TURN / 12)
                         if (k % 2 == 0) shadedBox(cos(f) * r, y + 0.45f, -sin(f) * r, 0.15f * s, 0.3f * s, 0.025f, WOOD_WALNUT, WOOD_EAVE_SHADE, f + TURN / 4)
-                        else shadedBox(cos(f) * r, y + 0.45f, -sin(f) * r, 0.15f * s, 0.3f * s, 0.025f, 0xf2c874, 0x9c7238, f + TURN / 4)
                         shadedBox(cos(f) * r * 1.09f, y + 0.17f, -sin(f) * r * 1.09f, 0.5f * s, 0.022f, 0.022f, WOOD_WALNUT, WOOD_OCHRE, f + TURN / 4)
                     }
                 }
+                if (level < 2) pagodaWindows[i].forEach { it.lattice(this) }
             }
+            windows(if (level < 2) pagodaWindows[i] else pagodaWindows[i].filter { it.lit })
             solid(dark = 0.05f) { roof(y + 0.95f, 1.72f * s, 0.62f * s, 6, pick(4, 2, 2, 1), pick(4, 3, 2, 1), lift = 0.60f) }
             y += 1.36f - 0.06f * i
         }

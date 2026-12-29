@@ -32,13 +32,12 @@ internal object Homestead {
             }
             shadedBox(0f, 1.42f, 0.79f, 1.02f, 0.05f, 0.05f, WOOD_WALNUT, 0x2e1c13)
             shadedBox(-0.3f, 0.68f, 0.79f, 0.27f, 0.54f, 0.025f, WOOD_CEDAR, WOOD_WALNUT)
-            shadedBox(0.46f, 0.88f, 0.79f, 0.25f, 0.22f, 0.02f, 0xf6d388, 0xa87e42)
             if (level < 2) {
-                color(WOOD_WALNUT)
-                for (k in -1..1) { box(0.46f + k * 0.13f, 0.88f, 0.81f, 0.012f, 0.22f, 0.012f); box(0.46f, 0.88f + k * 0.12f, 0.81f, 0.25f, 0.012f, 0.012f) }
+                Buildings.hutWindow.lattice(this)
                 color(WOOD_OCHRE); box(0.46f, 0.65f, 0.81f, 0.27f, 0.016f, 0.022f)
             }
         }
+        with(Buildings) { windows(listOf(hutWindow)) }
         // Two thick concave-curved slopes of straw in brush-varied courses, with dark eave shadow beneath.
         val courses = pick(5, 4, 3, 2); val across = pick(12, 9, 6, 3)
         solid(dark = 0.05f) {
