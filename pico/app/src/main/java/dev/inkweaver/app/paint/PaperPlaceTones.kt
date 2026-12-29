@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import com.pico.spatial.core.math.Color4
 import dev.inkweaver.app.content.CocoonMotion
+import dev.inkweaver.app.content.SealPress
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.PI
 import kotlin.math.abs
@@ -74,13 +75,24 @@ internal object PaperPlaceTones {
     }
 
     /**
-     * How much of the land is seen beside the arrival. On the way in it is gone before the sheet begins to grow,
+     * How much of the sheet's border and shade is seen. On the way in it is gone before the sheet begins to grow,
      * [waySec] seconds after the seal; on the way back it comes in as the desk does, [desk].
      */
     fun landShare(desk: Float, waySec: Float, returning: Boolean): Float {
         val share = desk.coerceIn(0f, 1f)
         return if (returning) share else minOf(share, 1f - smoothstep(0.05f, CocoonMotion.FIRST_FROM, waySec))
     }
+
+    /** How much of the land is seen on the desk and round the way in and back; [arriving]: the sheet is on its way. */
+    fun land(desk: Float, returning: Boolean, arriving: Boolean): Float =
+        if (arriving && !returning) 0f else desk.coerceIn(0f, 1f)
+
+    /**
+     * The land goes while the first seal comes down, [pressSec] seconds after it was touched (below zero: no press),
+     * and is gone before it strikes: the sheet's panel gives way at the strike and nothing may show through (IW-436).
+     */
+    fun landBeforeSeal(pressSec: Float): Float =
+        if (pressSec < 0f) 1f else 1f - smoothstep(0f, SealPress.STRIKE_SEC * 0.9f, pressSec)
 
     /** How much of its ink a range keeps in the world where a drawing waits: more than on paper, still soft. */
     const val SOFT = 0.6f

@@ -30,6 +30,8 @@ internal class SealPress {
         private set
 
     val pressing: Boolean get() = t >= 0f
+    /** Seconds since the seal was touched, below zero while it rests. */
+    val pressSec: Float get() = t
 
     fun press(): Boolean {
         if (pressing) return false

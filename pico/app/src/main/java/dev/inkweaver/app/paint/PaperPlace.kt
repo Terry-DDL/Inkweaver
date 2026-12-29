@@ -49,6 +49,8 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     /** The sheet has stood open once: from then on the land may come. */
     private var opened = false
     private var released = false
+    /** What a seal on its way down leaves of the land, see [PaperPlaceTones.landBeforeSeal]. */
+    private var beforeSeal = 1f
 
     /** Sky and floor, at once: from the first frame there is paper all round. */
     fun build() {
@@ -68,7 +70,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
             for ((part, bands) in land) for ((band, painted) in bands) {
                 val soaked = PaperPlaceTones.arrival(part, band, time)
-                if (soaked != painted.soaked) { painted.soaked = soaked; painted.material.setOpacity(soaked * share) }
+                if (soaked != painted.soaked) { painted.soaked = soaked; painted.material.setOpacity(soaked * share * beforeSeal) }
             }
             turn(InkPart.MIST, time * MIST_DEGREES)
             // The cranes go to the right, the other way round from the angle.
@@ -114,11 +116,21 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         showAll()
     }
 
-    /** How much of the arrived land is seen, see [PaperPlaceTones.landShare]. */
+    /** How much of the arrived land is seen, see [PaperPlaceTones.land]. */
     fun setLandShare(value: Float) {
         if (value == share) return
         share = value
-        for (bands in land.values) for (p in bands.values) p.material.setOpacity(p.soaked * share)
+        shade()
+    }
+
+    fun setBeforeSeal(value: Float) {
+        if (value == beforeSeal) return
+        beforeSeal = value
+        shade()
+    }
+
+    private fun shade() {
+        for (bands in land.values) for (p in bands.values) p.material.setOpacity(p.soaked * share * beforeSeal)
         showAll()
     }
 
@@ -130,7 +142,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
 
     private fun showAll() {
         for (e in sheets) e.components[ModelComponent::class.java]?.isVisible = shown
-        val landShown = shown && rangesShown && share > UNSEEN
+        val landShown = shown && rangesShown && share * beforeSeal > UNSEEN
         for (bands in land.values) for (p in bands.values) p.entity.components[ModelComponent::class.java]?.isVisible = landShown
         seen.value = landShown && opened
     }

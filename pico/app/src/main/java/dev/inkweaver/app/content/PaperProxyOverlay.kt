@@ -32,6 +32,7 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PaperPlaceTones
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
 
@@ -203,8 +204,13 @@ internal class PaperProxyOverlay {
     fun update(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         showWayIn(proxyActive, frame, phase)
-        // The sheet with its border goes as the desk does; the bare paper under it stays.
-        val sheet = frame.paperOpacity.coerceIn(0f, 1f)
+        // The sheet with its border and shade is gone before paper grows beside it, so that the bare paper under it,
+        // which stays, and the new paper are one. On the way back it comes as the desk does.
+        val sheet = if (scroll?.painted == true) {
+            PaperPlaceTones.landShare(frame.paperOpacity, frame.waySec, phase == EnterWorldTimeline.Phase.RETURNING)
+        } else {
+            frame.paperOpacity.coerceIn(0f, 1f)
+        }
         val showProxy = proxyActive && sheet > 0.005f
         proxyEntity?.let { ent ->
             ent.components[ModelComponent::class.java]?.isVisible = showProxy

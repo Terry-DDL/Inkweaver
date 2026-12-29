@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.content.CocoonMotion
 import dev.inkweaver.app.content.EnterWorldTimeline
+import dev.inkweaver.app.content.SealPress
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -55,7 +56,7 @@ class PaperPlaceTonesTest {
     private fun way(silk: Boolean, stay: Float, dice: Random, seen: (returning: Boolean, waySec: Float, desk: Float, share: Float) -> Unit) {
         val timeline = EnterWorldTimeline()
         fun tell(returning: Boolean) =
-            seen(returning, timeline.waySec, timeline.paperOpacity, PaperPlaceTones.landShare(timeline.paperOpacity, timeline.waySec, returning))
+            seen(returning, timeline.waySec, timeline.paperOpacity, PaperPlaceTones.land(timeline.paperOpacity, returning, arriving = timeline.phase != EnterWorldTimeline.Phase.PAPER))
         timeline.onEnter()
         var time = 0f
         while (time < stay) {
@@ -79,7 +80,8 @@ class PaperPlaceTonesTest {
         repeat(40) {
             val silk = dice.nextBoolean()
             val stay = 2f + dice.nextFloat() * 70f
-            var before = 1f
+            // Gone already when the sheet starts: the seal's press took it.
+            var before = 0f
             var back = 0f
             way(silk, stay, dice) { returning, waySec, desk, share ->
                 val said = "seed=${TestSeed.value} silk=$silk stay=$stay way=$waySec returning=$returning"
@@ -90,6 +92,53 @@ class PaperPlaceTonesTest {
             }
             assertTrue("the land is back before the return ends, seed=${TestSeed.value}", back > 0.9f)
             assertEquals(1f, before, 0f)
+        }
+    }
+
+    @Test
+    fun theLandIsGoneWhenTheSealStrikesAtAnyFrameRate() {
+        val dice = Random(TestSeed.value)
+        repeat(200) {
+            val press = SealPress()
+            assertEquals(1f, PaperPlaceTones.landBeforeSeal(press.pressSec), 0f)
+            press.press()
+            var last = 1f
+            var struck = false
+            while (!struck) {
+                struck = press.tick(0.004f + dice.nextFloat() * 0.046f)
+                val land = PaperPlaceTones.landBeforeSeal(press.pressSec)
+                assertTrue("seed=${TestSeed.value}", land <= last)
+                last = land
+            }
+            assertEquals("seed=${TestSeed.value}", 0f, last, 0f)
+        }
+        // And it stays away once the sheet is on its way, whatever is left of the desk.
+        assertEquals(0f, PaperPlaceTones.land(1f, returning = false, arriving = true), 0f)
+        assertEquals(1f, PaperPlaceTones.land(1f, returning = true, arriving = true), 0f)
+    }
+
+    @Test
+    fun theFirstPaperGrowsToTheRodAndNotBeyond() {
+        val dice = Random(TestSeed.value)
+        repeat(500) {
+            val way = if (dice.nextBoolean()) 1f else -1f
+            // As long as the pieces the person sees being laid.
+            val long = 0.05f + dice.nextFloat() * 0.07f
+            val from = CocoonMotion.EDGE + dice.nextFloat() * 0.8f
+            val head = from + dice.nextFloat() * long
+            val share = CocoonMotion.laid(head, from, long)
+            val chord = CocoonMotion.chord(way, from, long)
+            fun where(az: Float, grown: Float): Float {
+                val (mx, mz) = chord.inMesh(way * kotlin.math.sin(az) * CocoonMotion.RADIUS, -kotlin.math.cos(az) * CocoonMotion.RADIUS)
+                // Stretched along the mesh's x, turned, and moved, as the entity is.
+                val x = mx * grown * kotlin.math.cos(chord.yaw) + mz * kotlin.math.sin(chord.yaw) + chord.shift(grown).first
+                val z = -mx * grown * kotlin.math.sin(chord.yaw) + mz * kotlin.math.cos(chord.yaw) + chord.shift(grown).second
+                return way * kotlin.math.atan2(x, -z)
+            }
+            val said = "seed=${TestSeed.value} way=$way from=$from long=$long head=$head"
+            assertEquals("near end stays, $said", from, where(from, share), 1e-3f)
+            assertEquals("far end at the rod, $said", head, where(from + long, share), 3e-3f)
+            assertEquals("whole at the end, $said", from + long * 0.5f, where(from + long * 0.5f, 1f), 1e-3f)
         }
     }
 
