@@ -97,10 +97,11 @@ internal object HouseCraft {
                     triangle(p, r, s); triangle(p, q, r); triangle(s, t, v); triangle(s, r, t)
                 }
             }
+            // Far enough under the tiles that their sag does not let it show through.
             color(SOFFIT)
             for (side in floatArrayOf(1f, -1f)) {
-                val a = vertex(x - wide, ridge - 0.06f, z); val c = vertex(x + wide, ridge - 0.06f, z)
-                val d = vertex(x - wide, low - 0.03f, z + side * deep); val e = vertex(x + wide, low - 0.03f, z + side * deep)
+                val a = vertex(x - wide, ridge - 0.16f, z); val c = vertex(x + wide, ridge - 0.16f, z)
+                val d = vertex(x - wide, low - 0.06f, z + side * deep); val e = vertex(x + wide, low - 0.06f, z + side * deep)
                 if (side > 0) { triangle(a, e, d); triangle(a, c, e) } else { triangle(a, d, e); triangle(a, e, c) }
             }
         }
