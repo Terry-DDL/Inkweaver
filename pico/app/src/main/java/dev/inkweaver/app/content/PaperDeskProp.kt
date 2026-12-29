@@ -1,5 +1,8 @@
 package dev.inkweaver.app.content
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Log
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -7,6 +10,8 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
+import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
@@ -15,26 +20,35 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.R
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.HandModel
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
+import dev.inkweaver.app.paint.WorldTextures
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Lightweight 3D craft framing the floating Xuan sheet as a real object in the room:
- * round rosewood scroll rods with turned finial knobs, a walnut backing tray with a solid
- * front writing sill, a neutral dark inkstone with a round wet ink hollow, a carved brush rest,
- * and a bamboo calligraphy brush resting on the rest — all grounded on the wood with shadows.
+ * The desk before the floating sheet: an old rosewood table and tray, rolls of raw paper, a carved ink stone and its
+ * stick, a porcelain mountain under the brush and a fallen petal, each in its own shadow. Its things are made in
+ * [DeskCraft] with the light in their vertex colours; two painted pictures give the wood and the materials.
  */
 internal class PaperDeskProp {
     val drawOrder = DrawOrderGroup.create()
     private val root = Entity().apply { setName("InkPaperDeskProp") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
+    private val textures = ArrayList<TextureResource>()
+    private lateinit var wood: UnlitMaterial
+    /** Everything that is painted from the atlas of the desk's things; the water bowl too. */
+    lateinit var thingSkin: UnlitMaterial
+        private set
+    /** The shadows that are there only when their thing is. */
+    private val rollShades = ArrayList<Entity>()
+    private var sealShade: Entity? = null
     private val entities = ArrayList<Entity>()
     private var visibleNow = true
     private var backing: Entity? = null
@@ -48,12 +62,14 @@ internal class PaperDeskProp {
     private lateinit var closedSealed: Entity
     private val blanks = ArrayList<Entity>()
     private val lying = LinkedHashMap<Int, Entity>()
+    private var blank: Shared? = null
+    private var loose: Shared? = null
     private var plain: Shared? = null
     private var sealed: Shared? = null
     private var shelf = emptyList<Lying>()
     private val raised = HashMap<Int, Float>()
 
-    private class Shared(val mesh: MeshResource, val material: UnlitMaterial)
+    private class Shared(val mesh: MeshResource)
 
     private fun group(name: String) = Entity().apply { setName(name) }.also { root.addChild(it) }
 
@@ -66,106 +82,140 @@ internal class PaperDeskProp {
         root.getChildren().forEach { if (it.getName().startsWith("RestingBrush") || it.getName() == "BrushShadow") it.enabled = there }
     }
 
-    fun attachTo(addEntity: (Entity) -> Unit) {
+    /** The first seal is at its place, or away on the sheet: its shadow is where it is. */
+    fun sealHome(there: Boolean) {
+        sealShade?.takeIf { it.enabled != there }?.enabled = there
+    }
+
+    fun attachTo(context: Context, addEntity: (Entity) -> Unit) {
         val w = ContractToWorldTransform.PAPER_PANEL_WIDTH_M
         val h = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
 
-        // Subtle dark walnut backing tray behind the sheet for thickness and cast edge.
-        val tray = buildBox(w * 0.514f, h * 0.512f, 0.008f, 0x24170f, 0x3b271a)
-        backing = addPart("ScrollTrayBack", tray, Vector3(0f, 0f, -0.018f), parent = frame)
+        wood = skin(context, R.drawable.ink_desk_wood, "inkweaver_desk_wood")
+        thingSkin = skin(context, R.drawable.ink_desk_things, "inkweaver_desk_things")
+
+        // Dark board behind the sheet for thickness and cast edge.
+        backing = addPart("ScrollTrayBack", DeskCraft.backing(w * 0.514f, h * 0.512f), Vector3(0f, 0f, -0.018f), parent = frame, material = wood, order = SURFACE)
 
         // The two upright rods of the hand scroll at the sheet's left and right edge (IW-240), the same wood that goes
         // round the person.
-        val rodHalfW = DeskLayout.ROD_HALF_M
-        val wood = scrollRod().data()
+        val rodData = scrollRod().data()
         for ((i, rod) in listOf(leftRod, rightRod).withIndex()) {
-            addPart("ScrollRod$i", wood, Vector3.ZERO, parent = rod)
+            addPart("ScrollRod$i", rodData, Vector3.ZERO, parent = rod)
         }
         standRods(1f)
 
-        // Solid walnut writing ledge directly under the bottom rod so inkstone, rest, and brush all sit on wood.
-        val shelfTopY = DeskLayout.LEDGE_TOP
-        val shelfHalfH = 0.011f
-        val shelfCenterY = shelfTopY - shelfHalfH
-        val shelfZ = 0.068f
-        val shelf = buildBox(w * 0.535f, shelfHalfH, 0.088f, 0x261810, 0x4b3220)
-        addPart("ScrollWoodShelf", shelf, Vector3(0f, shelfCenterY, shelfZ))
+        val ledge = DeskLayout.LEDGE_TOP
+        addPart("ScrollWoodShelf", DeskCraft.tray(), Vector3.ZERO, material = wood, order = SURFACE)
+        // Over the tray's own height, so that no two faces share a plane.
+        val on = ledge + 0.0006f
+        addShadow("TrayShadow", DeskCraft.shadow(DeskCraft.TRAY_HALF_X, 0.088f, DeskCraft.TRAY_THICK, square = 12f), Vector3(0f, DeskLayout.TABLE_TOP + 0.0006f, 0.068f))
+        addShadow("RodShelfShadow", DeskCraft.sheetShadow(w * 0.522f), Vector3(0f, on, 0.004f), parent = frame)
 
-        // Soft wood-ledge contact shadow strips directly beneath the bottom scroll rod, inkstone, rest, and brush.
-        val shadowY = shelfTopY + 0.0012f
-        addShadow("RodShelfShadow", w * 0.52f, 0.018f, Vector3(0f, shadowY, 0.008f), alpha = 0.48f)
-
-        // Neutral warm-charcoal inkstone (zero blue tint) with a carved round hollow and glossy wet ink pool.
+        // The ink stone with its stick.
         val stoneX = w * 0.34f
         val stoneZ = 0.074f
-        val stoneHalfH = 0.010f
-        val stoneY = shelfTopY + stoneHalfH
-        addShadow("InkstoneShadow", 0.088f, 0.064f, Vector3(stoneX + 0.005f, shadowY, stoneZ + 0.004f), alpha = 0.66f)
-        addPart("SlateInkstone", buildBox(0.068f, stoneHalfH, 0.048f, 0x1a1816, 0x2c2926), Vector3(stoneX, stoneY, stoneZ))
-        // Raised outer stone rim and round recessed wet ink hollow (`yan chi`).
-        val hollowY = shelfTopY + stoneHalfH * 2f + 0.0015f
-        addPart("InkstoneHollowRim", buildDiscY(0.036f, 0.0032f, 0x100f0e, 0x23201e, segs = 20), Vector3(stoneX - 0.008f, hollowY, stoneZ))
-        addPart("InkstoneWetPool", buildDiscY(0.029f, 0.0018f, 0x050505, 0x0c0b0a, segs = 20), Vector3(stoneX - 0.008f, hollowY + 0.0022f, stoneZ))
-        addPart("InkstoneWetSheen", buildDiscY(0.0068f, 0.0008f, 0x22201e, 0x3b3733, segs = 14), Vector3(stoneX - 0.017f, hollowY + 0.0032f, stoneZ - 0.009f))
+        addShadow("InkstoneShadow", DeskCraft.shadow(DeskCraft.STONE_HALF_X, DeskCraft.STONE_HALF_Z, DeskCraft.STONE_HIGH, square = 4.2f), Vector3(stoneX, on, stoneZ))
+        addPart("SlateInkstone", DeskCraft.inkstone(stoneX), Vector3(stoneX, ledge, stoneZ), material = thingSkin)
+        val stickX = stoneX + 0.099f
+        addShadow("InkStickShadow", DeskCraft.shadow(0.0115f, 0.035f, 0.011f, square = 5f), Vector3(stickX, on, stoneZ + 0.008f), EulerAngles(0f, -14f, 0f))
+        addPart("InkStick", DeskCraft.inkStick(stickX), Vector3(stickX, ledge, stoneZ + 0.008f), EulerAngles(0f, -14f, 0f), material = thingSkin)
 
-        // Carved dark-wood brush rest (`bi ge`) cradling the brush cleanly left of the inkstone.
+        // The porcelain mountain that carries the brush, left of the stone.
         val restX = w * 0.05f
         val restZ = 0.076f
         val restHalfH = 0.007f
-        addShadow("BrushRestShadow", 0.036f, 0.024f, Vector3(restX + 0.003f, shadowY, restZ + 0.003f), alpha = 0.62f)
-        addPart("BrushRestBase", buildBox(0.024f, restHalfH, 0.013f, 0x20150e, 0x382518), Vector3(restX, shelfTopY + restHalfH, restZ))
-        addPart("BrushRestPeakL", buildBox(0.007f, 0.0036f, 0.011f, 0x1f140d, 0x3c2719), Vector3(restX - 0.014f, shelfTopY + restHalfH * 2f + 0.0032f, restZ))
-        addPart("BrushRestPeakR", buildBox(0.007f, 0.0036f, 0.011f, 0x1f140d, 0x3c2719), Vector3(restX + 0.014f, shelfTopY + restHalfH * 2f + 0.0032f, restZ))
+        val turn = -Math.toDegrees(DeskCraft.REST_TURN.toDouble()).toFloat()
+        addShadow("BrushRestShadow", DeskCraft.shadow(DeskCraft.REST_HALF_LONG, 0.009f, 0.018f, square = 2f), Vector3(restX, on, restZ), EulerAngles(0f, turn, 0f))
+        addPart("BrushRestMountain", DeskCraft.brushRest(restX), Vector3(restX, ledge, restZ), material = thingSkin)
 
-        // Bamboo calligraphy brush resting cleanly on top of the brush rest, clear of the inkstone.
-        val brushY = shelfTopY + restHalfH * 2f + 0.0102f
+        // The brush lies in the saddle between two peaks, clear of the inkstone.
+        val brushY = ledge + restHalfH * 2f + 0.0102f
         val brushCenterX = restX + 0.012f
         val brushZ = restZ
-        addShadow("BrushShadow", 0.145f, 0.015f, Vector3(brushCenterX + 0.012f, shadowY, brushZ + 0.005f), alpha = 0.54f)
-        addPart("RestingBrushShaft", buildCylinderX(0.110f, 0.0056f, 0x6c4c26, 0xb68b4e, segs = 16), Vector3(brushCenterX, brushY, brushZ))
+        addShadow("BrushShadow", DeskCraft.shadow(0.145f, 0.0035f, 0.012f, square = 2f, strength = 0.75f), Vector3(brushCenterX + 0.012f, on + 0.0002f, brushZ + 0.006f))
+        addPart("RestingBrushShaft", buildCylinderX(0.110f, 0.0056f, 0x3e2812, 0x9a6f37, segs = 16), Vector3(brushCenterX, brushY, brushZ))
+        // The bamboo's two joints and the dark cap at its end.
+        val joint = buildCylinderX(0.0016f, 0.0059f, 0x2a1a0c, 0x6a4a22, segs = 16)
+        for ((i, at) in listOf(-0.045f, 0.052f).withIndex()) addPart("RestingBrushJoint$i", joint, Vector3(brushCenterX + at, brushY, brushZ))
+        addPart("RestingBrushCap", buildCylinderX(0.007f, 0.0062f, 0x120c08, 0x40291a, segs = 16), Vector3(brushCenterX - 0.106f, brushY, brushZ))
         addPart("RestingBrushFerrule", buildCylinderX(0.012f, 0.0063f, 0x191614, 0x352f2a, segs = 16), Vector3(brushCenterX + 0.112f, brushY, brushZ))
         addPart("RestingBrushTip", buildConeX(0.028f, 0.0064f, 0x0d0b0a, 0x26211d, segs = 14, pointRight = true), Vector3(brushCenterX + 0.124f, brushY, brushZ))
+
+        // The water bowl and the seals stand here too; they are put there by the stage.
+        addShadow("BowlShadow", DeskCraft.shadow(DeskCraft.BOWL_R * 0.82f, DeskCraft.BOWL_R * 0.82f, 0.024f, square = 2f), Vector3(DeskLayout.BOWL_X, on, DeskLayout.SEAL_Z))
+        val seal = DeskCraft.shadow(DeskSeals.HALF_M, DeskSeals.HALF_M, 0.05f, square = 5f)
+        sealShade = addShadow("SealShadow", seal, Vector3(DeskLayout.SEAL_X, on, DeskLayout.SEAL_Z))
+        addShadow("SecondSealShadow", seal, Vector3(DeskLayout.SECOND_SEAL_X, on, DeskLayout.SEAL_Z))
+
+        // One petal that has fallen from somewhere.
+        val petalAt = Vector3(0.175f, DeskLayout.TABLE_TOP, 0.208f)
+        addShadow("PetalShadow", DeskCraft.shadow(0.008f, 0.010f, 0.004f, square = 2f, strength = 0.8f), Vector3(petalAt.x, petalAt.y + 0.0005f, petalAt.z))
+        addPart("FallenPetal", DeskCraft.petal(petalAt.x), Vector3(petalAt.x, petalAt.y + 0.0006f, petalAt.z), material = thingSkin)
 
         // A hand can take it up: the flying brush is held here, its handle to its hairs along x.
         val wide = 0.262f / (HandModel.BRUSH_END + HandModel.BRUSH_TIP)
         brushRest = BrushAt(P3(c.x + brushCenterX - 0.11f + HandModel.BRUSH_END * wide, c.y + brushY, c.z + brushZ), P3(1f, 0f, 0f), wide)
 
-        addTable(w, c.y)
+        addTable(c.y)
         addScrolls()
 
         PaintedBatchRenderer.setTransform(root, pos = Vector3(c.x, c.y, c.z))
         addEntity(root)
     }
 
-    /** The table that carries the ledge, down to the floor [height] below the middle of the sheet. */
-    private fun addTable(w: Float, height: Float) {
+    /** The table that carries the tray, down to the floor [height] below the middle of the sheet. */
+    private fun addTable(height: Float) {
+        addPart("DeskTop", DeskCraft.tableTop(), Vector3.ZERO, material = wood, order = SURFACE)
         val top = DeskLayout.TABLE_TOP
-        addPart("DeskTop", buildBox(DeskLayout.TABLE_HALF_W, 0.012f, 0.21f, 0x2a1b12, 0x56392a), Vector3(0f, top - 0.012f, 0.06f))
-        val leg = (height + top - 0.024f) * 0.5f
-        for ((i, x) in listOf(-1f, 1f).withIndex()) for ((j, z) in listOf(-0.11f, 0.23f).withIndex()) {
-            addPart("DeskLeg$i$j", buildBox(0.022f, leg, 0.022f, 0x1d120b, 0x3b271a), Vector3(x * (DeskLayout.TABLE_HALF_W - 0.06f), leg - height, z))
+        val leg = (height + top - DeskCraft.TABLE_THICK) * 0.5f
+        for ((i, side) in listOf(-1f, 1f).withIndex()) for ((j, z) in listOf(-0.11f, 0.23f).withIndex()) {
+            val x = side * (DeskLayout.TABLE_HALF_W - 0.06f)
+            addPart("DeskLeg$i$j", DeskCraft.leg(0.022f, leg, x), Vector3(x, leg - height, z), material = wood, order = SURFACE)
         }
     }
 
     private fun addScrolls() {
-        plain = shared("ScrollPlain", buildScroll(sealed = false))
-        sealed = shared("ScrollSealed", buildScroll(sealed = true))
-        closedBlank = scroll(plain!!)
+        val left = DeskLayout.blankSlot(0).x
+        val right = DeskLayout.finishedSlot(DeskLayout.ROOM / 2, DeskLayout.ROOM).x
+        blank = shared("ScrollBlank", DeskCraft.roll(sealed = false, atX = left))
+        loose = shared("ScrollLoose", DeskCraft.roll(sealed = false, atX = left, loose = true))
+        plain = shared("ScrollPlain", DeskCraft.roll(sealed = false, atX = right))
+        sealed = shared("ScrollSealed", DeskCraft.roll(sealed = true, atX = right))
+        closedBlank = scroll(blank!!)
         closedSealed = scroll(sealed!!)
-        for (i in 0 until DeskLayout.BLANKS) blanks += scroll(plain!!).also { place(it, DeskLayout.blankSlot(i)) }
+        // One shadow for the whole pile, and one for each place on the shelf.
+        val pile = (0 until DeskLayout.BLANKS).map { DeskLayout.blankSlot(it).x }
+        val long = DeskLayout.ROD_HALF_M * DeskLayout.SMALL
+        val at = DeskLayout.blankSlot(0)
+        addShadow(
+            "PileShadow", DeskCraft.shadow((pile.max() - pile.min()) * 0.5f + DeskLayout.ROLL_R * 0.8f, long, 0.035f, square = 6f),
+            Vector3((pile.max() + pile.min()) * 0.5f, DeskLayout.TABLE_TOP + 0.0006f, at.z),
+        )
+        val one = DeskCraft.shadow(DeskLayout.ROLL_R * 0.7f, long * 0.97f, DeskLayout.ROLL_R, square = 6f)
+        for (i in 0 until DeskLayout.ROOM) {
+            // Each a hair higher than the one before: two shadows never share a plane.
+            val y = DeskLayout.TABLE_TOP + 0.0007f + i * 0.00002f
+            rollShades += addShadow("ShelfShadow$i", one, Vector3(at.x, y, at.z)).also { it.enabled = false }
+        }
+        for (i in 0 until DeskLayout.BLANKS) {
+            blanks += scroll(if (i == DeskLayout.BLANKS - 1) loose!! else blank!!).also { placeBlank(it, i, 0f) }
+        }
     }
 
-    private fun shared(name: String, data: PreparedMeshData): Shared {
-        val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_desk_$name").also { meshes += it }
-        return Shared(mesh, solid().also { materials += it })
-    }
+    /** No two rolls of the pile are quite alike: a little shorter, thinner, askew. */
+    private fun placeBlank(entity: Entity, i: Int, up: Float) =
+        place(entity, DeskLayout.blankSlot(i), up, BLANK_LONG[i % BLANK_LONG.size], BLANK_THICK[i % BLANK_THICK.size], BLANK_ASKEW[i % BLANK_ASKEW.size])
+
+    private fun shared(name: String, data: PreparedMeshData): Shared =
+        Shared(PaintedBatchRenderer.uploadMesh(data, "inkweaver_desk_$name").also { meshes += it })
 
     private fun scroll(of: Shared): Entity {
         val one = group("InkDeskScroll")
-        val entity = ModelEntity(of.mesh, of.material).apply {
+        val entity = ModelEntity(of.mesh, thingSkin).apply {
             setName("InkDeskScrollPart")
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 95)
+            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, THING)
             components[ModelComponent::class.java]?.isVisible = visibleNow
         }
         one.addChild(entity)
@@ -178,10 +228,12 @@ internal class PaperDeskProp {
         one.destroy(true)
     }
 
-    private fun place(entity: Entity, at: RollPose, up: Float = 0f) = PaintedBatchRenderer.setTransform(
-        entity, pos = Vector3(at.x, at.y + up, at.z), eulerDeg = EulerAngles(0f, 90f * at.along, 0f),
-        scale = Vector3(at.length, 1f, 1f),
-    )
+    private fun place(entity: Entity, at: RollPose, up: Float = 0f, long: Float = 1f, thick: Float = 1f, askew: Float = 0f) =
+        PaintedBatchRenderer.setTransform(
+            // A thinner one still lies on the wood or on those under it.
+            entity, pos = Vector3(at.x, at.y + up - (1f - thick) * DeskLayout.ROLL_R, at.z), eulerDeg = EulerAngles(0f, 90f * at.along + askew, 0f),
+            scale = Vector3(at.length * long, thick, thick),
+        )
 
     /** The desk as it is at this moment, with the scroll in flight at [pose]. */
     fun show(desk: ScrollDesk, pose: RollPose?) {
@@ -205,6 +257,13 @@ internal class PaperDeskProp {
             val there = shelf.map { it.id }.toSet()
             lying.keys.filter { it !in there }.forEach { discard(lying.remove(it)!!) }
             for (one in shelf) lying.getOrPut(one.id) { scroll(if (one.kept.sealed) sealed!! else plain!!) }
+            rollShades.forEachIndexed { i, shade ->
+                shade.enabled = i < shelf.size
+                if (i < shelf.size) {
+                    val at = DeskLayout.finishedSlot(i, shelf.size)
+                    PaintedBatchRenderer.setTransform(shade, pos = Vector3(at.x, DeskLayout.TABLE_TOP + 0.0007f + i * 0.00002f, at.z))
+                }
+            }
             standShelf()
         }
     }
@@ -243,7 +302,7 @@ internal class PaperDeskProp {
             raised[id] = if (id == pointed) (now + step).coerceAtMost(LIFT_M) else now - step
         }
         standShelf()
-        blanks.lastOrNull()?.let { place(it, DeskLayout.blankSlot(DeskLayout.BLANKS - 1), raised[DeskFlow.BLANK]?.coerceAtLeast(0f) ?: 0f) }
+        blanks.lastOrNull()?.let { placeBlank(it, DeskLayout.BLANKS - 1, raised[DeskFlow.BLANK]?.coerceAtLeast(0f) ?: 0f) }
         raised.values.removeAll { it <= 0f }
     }
 
@@ -268,6 +327,7 @@ internal class PaperDeskProp {
         entities.forEach { it.destroy(true) }; entities.clear()
         materials.forEach { it.close() }; materials.clear()
         meshes.forEach { it.close() }; meshes.clear()
+        textures.forEach { it.close() }; textures.clear()
     }
 
     private fun solid() = PaintedBatchRenderer.makeMaterial(
@@ -275,12 +335,30 @@ internal class PaperDeskProp {
         culling = MaterialCullingMode.BACK, depthWrite = true, opacity = 1f,
     )
 
-    private fun addPart(name: String, data: PreparedMeshData, pos: Vector3, euler: EulerAngles = EulerAngles(0f, 0f, 0f), parent: Entity = root): Entity {
+    private val sampler by lazy { WorldTextures.makeClampSampler() }
+
+    /** A material with one of the desk's painted pictures; without it the desk is still there, only plain. */
+    private fun skin(context: Context, picture: Int, name: String): UnlitMaterial {
+        val material = solid().also { materials += it }
+        try {
+            val bitmap = BitmapFactory.decodeResource(context.resources, picture, BitmapFactory.Options().apply { inScaled = false })
+            val texture = WorldTextures.uploadBitmap(bitmap, name).also { textures += it }
+            material.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler))
+        } catch (failure: Exception) {
+            Log.w("PaperDeskProp", "Could not paint $name", failure)
+        }
+        return material
+    }
+
+    private fun addPart(
+        name: String, data: PreparedMeshData, pos: Vector3, euler: EulerAngles = EulerAngles(0f, 0f, 0f), parent: Entity = root,
+        material: UnlitMaterial? = null, order: Int = THING,
+    ): Entity {
         val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_desk_$name").also { meshes += it }
-        val mat = solid().also { materials += it }
+        val mat = material ?: solid().also { materials += it }
         val ent = ModelEntity(mesh, mat).apply {
             setName(name)
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 95)
+            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, order)
         }
         PaintedBatchRenderer.setTransform(ent, pos = pos, eulerDeg = euler)
         parent.addChild(ent)
@@ -288,23 +366,24 @@ internal class PaperDeskProp {
         return ent
     }
 
-    private fun addShadow(name: String, hx: Float, hz: Float, pos: Vector3, alpha: Float) {
-        val data = buildShadowQuadY(hx, hz, alpha)
-        val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_desk_$name").also { meshes += it }
-        val mat = PaintedBatchRenderer.makeMaterial(
+    private val shadeInk by lazy {
+        PaintedBatchRenderer.makeMaterial(
             tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
             culling = MaterialCullingMode.NONE, depthWrite = false, opacity = 1f,
         ).also { materials += it }
-        val ent = ModelEntity(mesh, mat).apply {
-            setName(name)
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 94)
-        }
-        PaintedBatchRenderer.setTransform(ent, pos = pos)
-        root.addChild(ent)
-        entities += ent
     }
 
+    private fun addShadow(name: String, data: PreparedMeshData, pos: Vector3, euler: EulerAngles = EulerAngles(0f, 0f, 0f), parent: Entity = root) =
+        addPart(name, data, pos, euler, parent, shadeInk, SHADE)
+
     companion object {
+        /** The wood is painted first, the shadows on it next, the things over both. */
+        private const val SURFACE = 93
+        private const val SHADE = 94
+        private const val THING = 95
+        private val BLANK_LONG = floatArrayOf(1f, 0.94f, 0.985f, 0.92f, 0.965f)
+        private val BLANK_THICK = floatArrayOf(1f, 0.95f, 0.98f, 0.92f, 0.96f)
+        private val BLANK_ASKEW = floatArrayOf(-1.5f, 1.2f, 0.4f, 2.2f, -2.4f)
         private const val LIFT_M = 0.015f
         private const val LIFT_SEC = 0.2f
 
@@ -321,53 +400,8 @@ internal class PaperDeskProp {
             return Color4(l[0], l[1], l[2], alpha)
         }
 
-        /**
-         * A closed scroll as long as the sheet is wide: two dark rods with round ends, the cream paper rolled round each and
-         * to be seen between them, a thin cord; a finished one has a red cord and a seal. One mesh of few triangles, lying
-         * along x and as wide as [DeskLayout.ROLL_R] on either side.
-         */
-        internal fun buildScroll(sealed: Boolean): PreparedMeshData {
-            val pos = ArrayList<Vector3>()
-            val col = ArrayList<Color4>()
-            val idx = ArrayList<Int>()
-            fun add(part: PreparedMeshData, x: Float, y: Float, z: Float) {
-                val base = pos.size
-                for (p in part.model.positions) pos += Vector3(p.x + x, p.y + y, p.z + z)
-                col += part.model.colors!!
-                for (i in part.model.triangleIndices) idx += base + i
-            }
-            val half = DeskLayout.ROD_HALF_M
-            val side = DeskLayout.ROLL_R * 0.52f
-            val paper = DeskLayout.ROLL_R - side
-            // Lengths along x shrink with the scroll on the desk, so the ends are drawn long.
-            val end = half * 0.045f
-            for (z in listOf(-side, side)) {
-                add(buildCylinderX(half * 0.91f, paper, 0xb9ac92, 0xf0e6d2, segs = 10), 0f, 0f, z)
-                add(buildCylinderX(half, paper * 0.5f, 0x2e1b11, 0x6b452d, segs = 8), 0f, 0f, z)
-                for (x in listOf(-half, half)) add(buildCylinderX(end, paper * 0.78f, 0x29180f, 0x603e28, segs = 8), x, 0f, z)
-            }
-            add(buildBox(half * 0.91f, 0.0008f, side, 0xd9cdb2, 0xf3ead8), 0f, -paper * 0.45f, 0f)
-            val dark = if (sealed) 0x8c2a1e else 0x3f4a3c
-            val light = if (sealed) 0xc23d2b else 0x6a775f
-            val wide = half * 0.05f
-            add(buildBox(wide, 0.0009f, DeskLayout.ROLL_R, dark, light), 0f, paper + 0.0004f, 0f)
-            for (z in listOf(-DeskLayout.ROLL_R, DeskLayout.ROLL_R)) add(buildBox(wide, paper, 0.0007f, dark, light), 0f, 0f, z)
-            if (sealed) add(buildBox(half * 0.1f, 0.0016f, 0.009f, 0xa02c1e, 0xd2452f), 0f, paper + 0.0022f, 0f)
-            return PreparedMeshData(
-                MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = List(pos.size) { Vector2(0.5f, 0.5f) }, colors = col),
-                BoundingBox(Vector3.ZERO, Vector3(half + end, DeskLayout.ROLL_R, DeskLayout.ROLL_R)),
-            )
-        }
-
-        internal fun buildShadowQuadY(hx: Float, hz: Float, alpha: Float): PreparedMeshData {
-            val c = rgbColor(0x0b0704, alpha)
-            val p = listOf(Vector3(-hx, 0f, -hz), Vector3(hx, 0f, -hz), Vector3(hx, 0f, hz), Vector3(-hx, 0f, hz))
-            val idx = listOf(0, 2, 1, 0, 3, 2)
-            return PreparedMeshData(
-                MeshModel(positions = p, triangleIndices = idx, normals = null, uv0 = List(4) { Vector2(0.5f, 0.5f) }, colors = List(4) { c }),
-                BoundingBox(Vector3.ZERO, Vector3(hx, 0.001f, hz)),
-            )
-        }
+        /** The shape of a blank roll, for the light that shows it can be taken. */
+        internal fun buildScroll(sealed: Boolean): PreparedMeshData = DeskCraft.roll(sealed, atX = 0f)
 
         internal fun buildBox(hx: Float, hy: Float, hz: Float, darkHex: Int, lightHex: Int): PreparedMeshData {
             val cDark = rgbColor(darkHex)
