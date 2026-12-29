@@ -248,7 +248,7 @@ internal class HandStage(context: Context) : AutoCloseable {
             val inHand = BrushAt(holder.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
             flight.at(homeSeen ?: inHand, inHand)
         }
-        entity.frame(live, led, inAir)
+        entity.frame(live, led, inAir, scene.eyes)
     }
 
     /**
