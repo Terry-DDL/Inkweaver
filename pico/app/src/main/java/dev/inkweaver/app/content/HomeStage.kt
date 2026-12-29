@@ -46,6 +46,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -259,6 +260,7 @@ fun HomeStage(
     val storyJob = remember { arrayOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val hands = remember { HandStage(context) }
+    val density = LocalDensity.current.density
     // The signs of what a thing under the resting hand can do; made with the stage.
     val choosing = remember { arrayOfNulls<RestChoose>(1) }
     // What the system's pointer and the hand hold of the jade seal; either one holds it.
@@ -864,8 +866,9 @@ fun HomeStage(
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
             fun measured(at: Vector3): P3 {
+                // What hangs under byHead is seen at its own numbers: the offset of the stage is not taken off a second time.
                 val drawn = homeRoot.convertPositionTo(at, null) ?: at
-                return P3(drawn.x - off.x, drawn.y, drawn.z - off.z)
+                return P3(drawn.x, drawn.y, drawn.z)
             }
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
@@ -876,7 +879,7 @@ fun HomeStage(
             handsMs = nowMs
             val active = inkState.activeStroke?.points?.lastOrNull()
             val pen = if (!atDesk) null else active?.let {
-                val spot = PaperSpot(it.x / FreeInkState.PAPER_WIDTH + 0.5f, 0.5f - it.y / FreeInkState.PAPER_HEIGHT)
+                val spot = inkSpot(it.x, it.y, canvasBounds.width * density, canvasBounds.height * density)
                 measured(onSheet(spot, canvasBounds))
             }
             val being = if (isEntered && !frame.waitingInk) being()?.let(BeingSpace::of) else null
@@ -916,6 +919,8 @@ fun HomeStage(
                     jadeSeal = jadeAt[0],
                     being = being,
                     pen = pen,
+                    // On the way in, from the seal until the world stands in colour.
+                    away = !isReturning && if (isEntered) frame.bloomProgress < 1f else deskFlow.step == DeskStep.STAMPED,
                     far = { ray -> if (!isEntered) onPlane(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
                     open = !isEntered || aim?.let(::near) != null,
                     takes = if (isEntered) padHeld[0] else firstPress.pressing || pressWaits[0],
@@ -978,7 +983,7 @@ fun HomeStage(
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&
                     kotlin.math.abs(it.z - c.z) <= SEAL_OFF_SHEET_M
             } == true
-            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x + off.x, it.y, it.z + off.z), null) }
+            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x, it.y, it.z), null) }
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
                 if (!press.stroke(hands.pettedBy ?: return@let)) return@let
