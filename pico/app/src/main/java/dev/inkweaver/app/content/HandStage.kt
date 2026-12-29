@@ -7,10 +7,14 @@ import dev.inkweaver.app.form.SignLayout
 import dev.inkweaver.app.form.SignV
 import dev.inkweaver.app.form.signQuat
 import dev.inkweaver.app.touch.signUnder
+import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.SignFollow
 import dev.inkweaver.app.form.ChoiceWordFont
 import dev.inkweaver.app.form.signArea
 import dev.inkweaver.app.form.toVector
@@ -427,21 +431,34 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 }
 
+/** The same ray where the signs were made, for they have been carried from there (IW-474). */
+internal fun HandRay.built(follow: SignFollow): HandRay {
+    val from = follow.toBuilt(SignV(origin.x, origin.y, origin.z))
+    val to = follow.turnedBack(SignV(direction.x, direction.y, direction.z))
+    return HandRay(P3(from.x, from.y, from.z), P3(to.x, to.y, to.z))
+}
+
 /**
  * The signs of what the thing under a resting hand can do (IW-344), and the unseen pane over it that hears the click.
- * All places are the hands' own metres; [parent] is where those are drawn. [frame] once per frame.
+ * They go along with the thing (IW-474). All places are the hands' own metres; [parent] is where those are drawn, and
+ * [order] the world's, so that the signs are painted after all of it. [frame] once per frame.
  */
-internal class RestChoose(parent: Entity) : AutoCloseable {
-    private val signs = ChoiceSigns(parent)
-    /** One unseen pane to each sign, so that the thing itself is still clicked as before. */
-    private val panes = TouchColliders.mount(parent, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
+internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable {
+    private val signs = ChoiceSigns(parent, order)
+    /** One unseen pane to each sign, so that the thing itself is still clicked as before. They hang with the signs. */
+    private val panes = TouchColliders.mount(signs.holder, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
     private val rest = HandRest()
     private var out: Out? = null
+    /** The last signs that came: still carried while they fade. */
+    private var placed: Out? = null
+    private var stillAt = 0L
 
-    /** What is shown, as it stood when its signs came. */
-    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom)
+    /** What is shown; [layout] and [room] stay as they were made, [follow] says where that is now. */
+    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom, val follow: SignFollow)
 
     val showing: Boolean get() = out != null
+    /** Signs are out or still fading: nothing else should stand where they are. */
+    val onScreen: Boolean get() = out != null || signs.visible
 
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
@@ -449,26 +466,38 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
         val under = if (ray == null) null else things
             .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
             .minByOrNull { it.first }?.second
-        val among = ray != null && out?.room?.holds(ray) == true
+        placed?.let { p ->
+            val thing = things.firstOrNull { it.key == p.thing.key } ?: return@let
+            p.thing = thing
+            p.follow.step(anchor(thing, eye).top.sign(), eye.sign(), dt)
+            signs.carry(p.follow)
+        }
+        val among = ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
         val key = rest.step(nowMs, under?.key, among, blocked)
         val shown = things.firstOrNull { it.key == key }
         val had = out
         if (shown == null) {
             if (had != null) away()
         } else if (had == null || had.thing.key != shown.key) {
-            val seen = Seen.of(shown.corners, eye).within(eye, SIGNS_FAR_M)
+            val seen = anchor(shown, eye)
             // The same numbers the signs are placed by.
             val words = signOrder(shown.choices).map { it.word }
             val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
-            out = Out(shown, layout, SignRoom(eye, seen, layout))
+            val follow = SignFollow(eye.sign(), seen.top.sign())
+            out = Out(shown, layout, SignRoom(eye, seen, layout), follow).also { placed = it }
             signs.show(layout)
+            signs.carry(follow)
             layPanes(layout)
+            stillAt = nowMs
             Log.i(TAG, "signs ${words.joinToString()}")
-        } else {
-            had.thing = shown
         }
         val now = out
-        val on = if (ray == null || now == null) -1 else ray.signUnder(now.layout)
+        // So that one can choose, it does not set out for somewhere else while its signs are out.
+        if (now != null && nowMs >= stillAt) {
+            now.thing.play(STILL)
+            stillAt = nowMs + STILL_EVERY_MS
+        }
+        val on = if (ray == null || now == null) -1 else ray.built(now.follow).signUnder(now.layout)
         signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
         signs.advance(dt)
     }
@@ -493,6 +522,8 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
         signs.hide()
         panes.setEnabled(false)
     }
+
+    private fun anchor(thing: HandThing, eye: P3) = Seen.of(thing.corners, eye).within(eye, SIGNS_FAR_M)
 
     private fun layPanes(layout: SignLayout) {
         for ((i, entity) in panes.entities.withIndex()) {
@@ -521,5 +552,8 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
         const val PANE_THICK_M = 0.02f
         /** A little farther than the being usually stands. */
         const val SIGNS_FAR_M = 6f
+        /** Said again before it has run out, for as long as the signs are out. */
+        const val STILL_EVERY_MS = 1_000L
+        val STILL = Choice("Wait", step = LifeStep(LifeAction.WAIT, secs = 1.5f))
     }
 }

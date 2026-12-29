@@ -9,7 +9,10 @@ import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.content.built
+import dev.inkweaver.app.form.SignFollow
 import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.signRotate
 import dev.inkweaver.app.form.signArea
 import dev.inkweaver.app.form.choicesOfRules
 import kotlin.random.Random
@@ -190,5 +193,63 @@ class HandRestTest {
         player.choose(listOf(LifeStep(LifeAction.GLOW)), 0f, 7f)
         player.advance(0.05f, 0f, 7f)
         assertEquals(LifeAction.GLOW, player.worldFx)
+    }
+
+    private fun P3.s() = SignV(x, y, z)
+    private fun SignV.p() = P3(x, y, z)
+
+    private val anyWords = listOf("Come closer", "Move away", "Change color", "Shed petals", "Blow bubbles", "Turn away", "Make mist")
+
+    @Test
+    fun theSignsStayWithAMovingThingTurnedToTheEyeAndAreStillTaken() {
+        val random = Random(seed.value)
+        repeat(200) {
+            val eye = P3(0f, 1.6f, 0f)
+            val from = P3(random.nextFloat() * 4f - 2f, 0.3f + random.nextFloat() * 1.8f, -2f - random.nextFloat() * 3f)
+            val layout = ChoiceSignLayout.places(anyWords.shuffled(random).take(1 + random.nextInt(3)), from.s(), 0.2f + random.nextFloat(), eye.s(), { it.length * 0.5f })
+            val follow = SignFollow(eye.s(), from.s())
+            // Any way at up to a brisk walk, and up and down, at 30 to 90 frames a second.
+            val go = P3(random.nextFloat() - 0.5f, (random.nextFloat() - 0.5f) * 0.4f, random.nextFloat() - 0.5f).unit()!! * (0.3f + random.nextFloat() * 1.5f)
+            val dt = 1f / (30 + random.nextInt(61))
+            var top = from
+            repeat((1.5f / dt).toInt()) {
+                top += go * dt
+                val before = follow.toStage(from.s())
+                follow.step(top.s(), eye.s(), dt)
+                assertTrue("fell behind", (follow.toStage(from.s()).p() - top).length() <= 0.05f)
+                assertTrue("jumped", (follow.toStage(from.s()).p() - before.p()).length() <= go.length() * dt + 0.011f)
+            }
+            for ((i, sign) in layout.places.withIndex()) {
+                val at = follow.toStage(sign.center).p()
+                val look = (at - eye).unit()!!
+                assertEquals("turned away", 1f, -signRotate(follow.turn, sign.normal).p().dot(look), 1e-3f)
+                // The same size to the eye as when it was made.
+                assertEquals((sign.center.p() - eye).length(), (at - eye).length() / follow.scale, 1e-3f)
+                assertEquals(sign.word, i, HandRay(eye, look).built(follow).signUnder(layout))
+            }
+        }
+    }
+
+    @Test
+    fun aHandThatStaysWhereTheThingWasLosesItsSigns() {
+        val random = Random(seed.value)
+        repeat(100) {
+            val eye = P3(0f, 1.6f, 0f)
+            val top = P3(random.nextFloat() - 0.5f, 0.8f + random.nextFloat(), -3f - random.nextFloat() * 2f)
+            val seen = Seen(top, 0f, 0.2f + random.nextFloat() * 0.3f)
+            val layout = ChoiceSignLayout.places(anyWords.shuffled(random).take(1 + random.nextInt(3)), top.s(), seen.halfWidth, eye.s(), { it.length * 0.5f })
+            val room = SignRoom(eye, seen, layout)
+            val follow = SignFollow(eye.s(), top.s())
+            val hand = HandRay(eye, (top - eye).unit()!!)
+            val rest = HandRest()
+            rest.hold(0, 600, "a")
+            assertTrue(room.holds(hand.built(follow)))
+            // It goes a quarter round the person; the hand does not move.
+            follow.step(P3(-top.z, top.y, top.x).s(), eye.s(), 1f)
+            assertTrue("the room stayed behind", !room.holds(hand.built(follow)))
+            var shown: Any? = "a"
+            for (ms in 610L..2610L step 10) shown = rest.step(ms, null, room.holds(hand.built(follow)), false)
+            assertNull(shown)
+        }
     }
 }

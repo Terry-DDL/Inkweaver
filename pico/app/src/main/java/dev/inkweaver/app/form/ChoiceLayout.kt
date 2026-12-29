@@ -3,7 +3,9 @@ package dev.inkweaver.app.form
 import java.util.Collections
 import kotlin.math.PI
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
@@ -310,3 +312,62 @@ internal fun signRotate(q: FloatArray, v: SignV): SignV {
     )
 }
 
+
+/**
+ * Keeps a layout with the thing it was made for. The layout is never made again: it is carried, about the eye, from
+ * where the thing's top was ([anchor0] seen from [eye0]) to where it is. So every sign keeps its size to the eye and
+ * stays turned to it. "Built" is where the layout was made, "stage" where it is seen now.
+ */
+internal class SignFollow(private val eye0: SignV, private val anchor0: SignV) {
+    private var at = anchor0
+    private var eye = eye0
+    private val back0 = heading(anchor0 - eye0).let { floatArrayOf(-it[0], -it[1], -it[2], it[3]) }
+
+    /** How the built picture is turned (x, y, z, w) and how large it is made. */
+    var turn = floatArrayOf(0f, 0f, 0f, 1f)
+        private set
+    var scale = 1f
+        private set
+    /** Where the built picture's origin stands. */
+    var origin = SignV(0f, 0f, 0f)
+        private set
+
+    /** [anchor] is the thing's top now. Soft, and never more than [MOST_BEHIND_M] behind it. */
+    fun step(anchor: SignV, eyeNow: SignV, dt: Float) {
+        at += (anchor - at) * (1f - exp(-dt.coerceAtLeast(0f) / SOFT_SEC))
+        val behind = anchor - at
+        val far = signLen(behind)
+        if (far > MOST_BEHIND_M) at = anchor - behind * (MOST_BEHIND_M / far)
+        eye = eyeNow
+        turn = times(heading(at - eye), back0)
+        scale = (signLen(at - eye) / signLen(anchor0 - eye0).coerceAtLeast(1e-3f)).coerceAtLeast(1e-3f)
+        origin = toStage(SignV(0f, 0f, 0f))
+    }
+
+    fun toStage(built: SignV): SignV = eye + signRotate(turn, built - eye0) * scale
+
+    fun toBuilt(stage: SignV): SignV = eye0 + turnedBack(stage - eye) * (1f / scale)
+
+    /** A direction of the stage as the built picture has it. */
+    fun turnedBack(direction: SignV): SignV = signRotate(floatArrayOf(-turn[0], -turn[1], -turn[2], turn[3]), direction)
+
+    private fun heading(to: SignV): FloatArray {
+        val ahead = signNorm(to)
+        var right = signCross(SignV(0f, 1f, 0f), ahead)
+        right = if (signLen(right) < 1e-4f) SignV(1f, 0f, 0f) else signNorm(right)
+        return signQuat(right, signNorm(signCross(ahead, right)), ahead)
+    }
+
+    /** [b] first, then [a]. */
+    private fun times(a: FloatArray, b: FloatArray) = floatArrayOf(
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    )
+
+    companion object {
+        const val MOST_BEHIND_M = 0.04f
+        const val SOFT_SEC = 0.04f
+    }
+}
