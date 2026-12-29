@@ -217,6 +217,11 @@ internal class BodyBend private constructor(
     fun canWind(legs: Int, flying: Boolean): Boolean = winding > 0f && pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
 
     val comesDown: Boolean get() = groundProfile != null
+    /** Ease the space for the fall in at first sight and out as the body reaches its living size. */
+    val descentClearance: Float get() {
+        val arrival = GROUND_HOLD + GROUND_FLOW + CreatureLife.WALK_SEC
+        return smooth(lived / GROUND_STAGGER) * (1f - smooth((lived - arrival) / 0.5f))
+    }
     private val skinFloor = FloatArray(if (comesDown) pieces * CONTACT_SAMPLES + 1 else 0)
     private val skinShift = FloatArray(skinFloor.size)
     private var contactStartsAt = 1f
@@ -238,12 +243,13 @@ internal class BodyBend private constructor(
     fun weave(
         dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float,
         canCreep: Float = 0.5f, canRear: Float = 0.5f, canCoil: Float = 0f, ground: Float = 0f, look: Float = 0f,
+        firstSight: Boolean = false,
     ) {
         if (pieces < 3) return
         val step = dt.coerceIn(0f, 0.05f)
         lived += step
         if (groundProfile != null) {
-            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look)
+            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look, firstSight)
             return
         }
         winds = true; bent = true; active = true
@@ -359,7 +365,7 @@ internal class BodyBend private constructor(
     /** Lay the spine from its free end, preserving each link as its heading and elevation change. */
     private fun settle(
         dt: Float, speed: Float, rear: Float, coil: Float, canCreep: Float, canRear: Float, canCoil: Float,
-        ground: Float, radii: FloatArray, look: Float,
+        ground: Float, radii: FloatArray, look: Float, firstSight: Boolean,
     ) {
         val elapsed = lived - GROUND_HOLD
         taken = smooth(elapsed / GROUND_STAGGER)
@@ -387,22 +393,38 @@ internal class BodyBend private constructor(
         val wantLook = living * look.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW) * (1f - stir)
         gaze += (wantLook - gaze).coerceIn(-dt, dt)
 
-        val clock = fallClock ?: groundClock(ground, radii).also { fallClock = it }
+        val clock = fallClock ?: groundClock(ground, radii, firstSight).also { fallClock = it }
         val time = (elapsed / GROUND_FLOW).coerceAtMost(1f)
         val at = time * clock.last()
         val right = clock.binarySearch(at).let { if (it >= 0) it else -it - 1 }.coerceIn(1, clock.lastIndex)
-        val part = (at - clock[right - 1]) / (clock[right] - clock[right - 1])
-        val poseTime = GROUND_FLOW * (right - 1 + part) / clock.lastIndex
-        turnSkin(layGround(poseTime, canCreep, ground, radii, living))
+        val left = right - 1
+        val span = clock[right] - clock[left]
+        val part = (at - clock[left]) / span
+        // Match the speed on the two sides of each clock sample, using the adjacent intervals.
+        val before = if (left == 0) span else clock[left] - clock[left - 1]
+        val after = if (right == clock.lastIndex) span else clock[right + 1] - clock[right]
+        val startRate = 2f * span / (before + span)
+        val endRate = 2f * span / (span + after)
+        val share = if (firstSight) {
+            val rest = 1f - part
+            part * part * (3f - 2f * part) + part * rest * (rest * startRate - part * endRate)
+        } else part
+        val poseTime = GROUND_FLOW * (left + share) / clock.lastIndex
+        val compact = if (firstSight) descentCompact(poseTime) else living
+        turnSkin(layGround(poseTime, canCreep, ground, radii, compact))
     }
 
+    // Feed length into the final curves while the spine is still coming down.
+    private fun descentCompact(time: Float): Float = smooth((time - GROUND_STAGGER) / (GROUND_FLOW - GROUND_STAGGER))
+
     /** Redistribute the descent time by its fastest joint's travel, preserving the same path and finish time. */
-    private fun groundClock(ground: Float, radii: FloatArray): FloatArray {
+    private fun groundClock(ground: Float, radii: FloatArray, firstSight: Boolean): FloatArray {
         val steps = 90
         val clock = FloatArray(steps + 1)
         val last = restChain.copyOf()
         for (i in 1..steps) {
-            layGround(i * GROUND_FLOW / steps, 0f, ground, radii)
+            val time = i * GROUND_FLOW / steps
+            layGround(time, 0f, ground, radii, if (firstSight) descentCompact(time) else 0f)
             var far = 0f
             for (o in chain.indices step 3) {
                 val dx = chain[o] - last[o]; val dy = chain[o + 1] - last[o + 1]; val dz = chain[o + 2] - last[o + 2]
