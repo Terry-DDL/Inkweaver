@@ -59,7 +59,7 @@ class EnterWorldTimelineTest {
     @Test
     fun aDrawnOwnWorldIsNotGivenUp() {
         val tl = EnterWorldTimeline()
-        tl.onEnter(waitForAi = true)
+        tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.6f)
         assertTrue(tl.worldOpacity > EnterWorldTimeline.SEEN_OPACITY)

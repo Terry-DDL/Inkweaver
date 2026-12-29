@@ -93,7 +93,7 @@ class WayInTest {
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, EnterWorldTimeline.OPEN_SECONDS + 60.0f) {
             assertEquals(0f, tl.bloomProgress, 0f)
-            assertTrue("the own world stays in ink behind the paper", tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
+            assertEquals("no world behind the paper", 0f, tl.worldOpacity, 0f)
         }
         assertEquals(Phase.WAITING_INK, tl.phase)
         advance(tl, 2.0f + EnterWorldTimeline.INK_HOLD_SECONDS + 0.5f)
@@ -154,59 +154,26 @@ class WayInTest {
         }
     }
 
-    /** One picture every two seconds: however long the wait, each shows more of the person's own world than the last. */
+    /** However long the wait, no world is seen before it is there, and the desk is gone within a second or so. */
     @Test
-    fun whileTheAnswerIsAwaitedEveryPictureShowsMoreOfTheOwnWorld() {
+    fun whileTheAnswerIsAwaitedNothingOfAWorldIsSeenAndTheDeskIsGone() {
         val random = Random(TestSeed.value)
         repeat(20) { run ->
             val tl = EnterWorldTimeline()
             tl.onEnter(waitForAi = true)
-            advance(tl, random.nextFloat() * 6f)
-            assertTrue(tl.onWorldUploaded(tl.generation))
-            // From the first sight on: before it, both worlds stay unseen.
-            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - tl.waySec) + 0.05f)
-            var before = tl.worldOpacity
-            repeat(22) { picture ->
-                advance(tl, 2f)
-                val said = "seed ${TestSeed.value} run $run picture $picture: ${tl.worldOpacity} after $before"
-                assertTrue(said, tl.worldOpacity > before + 0.003f && tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
-                assertTrue(said, tl.paperOpacity <= 1f - tl.worldOpacity + 1e-6f)
-                before = tl.worldOpacity
+            val load = random.nextFloat() * 25f
+            var t = 0f
+            var paper = 1f
+            while (t < 55f) {
+                if (tl.phase == Phase.ENTERING_BUILD && t >= load) tl.onWorldUploaded(tl.generation)
+                tl.tick(0.02f); t += 0.02f
+                val said = "seed ${TestSeed.value} run $run load $load at $t"
+                assertEquals("$said: a world is seen", 0f, tl.worldOpacity, 0f)
+                assertTrue("$said: the desk cuts or returns", tl.paperOpacity <= paper && paper - tl.paperOpacity < 0.05f)
+                if (tl.waySec >= EnterWorldTimeline.DESK_GONE_SECONDS) assertEquals("$said: the desk stands", 0f, tl.paperOpacity, 0f)
+                paper = tl.paperOpacity
             }
-            assertTrue("half clear in the end: $before", before >= 0.5f)
         }
-    }
-
-    /** The upload takes 20 seconds: from the third turn on, every picture still shows the desk fainter and the hills clearer. */
-    @Test
-    fun whileTheWorldIsStillBuiltTheDeskFadesAndTheHillsGrow() {
-        val tl = EnterWorldTimeline()
-        tl.onEnter(waitForAi = true)
-        advance(tl, EnterWorldTimeline.OPEN_SECONDS)
-        var paper = tl.paperOpacity
-        var hills = CocoonMotion.hills(tl.waySec)
-        repeat(8) { picture ->
-            advance(tl, 2.5f)
-            val said = "picture $picture at ${tl.waySec}"
-            assertEquals(said, EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
-            assertTrue("$said: the desk stands at ${tl.paperOpacity}", tl.paperOpacity < paper - 0.05f)
-            assertTrue("$said: the hills stand at ${CocoonMotion.hills(tl.waySec)}", CocoonMotion.hills(tl.waySec) > hills + 0.01f)
-            paper = tl.paperOpacity
-            hills = CocoonMotion.hills(tl.waySec)
-        }
-        // The upload ends: nothing jumps back.
-        assertTrue(tl.onWorldUploaded(tl.generation))
-        advance(tl, 0.1f)
-        assertTrue("the desk comes back: ${tl.paperOpacity} after $paper", tl.paperOpacity <= paper)
-        // Back from here brings the desk back softly.
-        var before = tl.paperOpacity
-        tl.onReturn()
-        while (tl.phase == EnterWorldTimeline.Phase.RETURNING) {
-            tl.tick(1f / 60f)
-            assertTrue("the desk cuts", abs(tl.paperOpacity - before) < 0.08f)
-            before = tl.paperOpacity
-        }
-        assertEquals(1f, tl.paperOpacity, 0f)
     }
 
     @Test
@@ -241,10 +208,10 @@ class WayInTest {
             assertTrue("seen, so it stays", !tl.takeBack())
         }
         val own = EnterWorldTimeline()
-        own.onEnter(waitForAi = true)
+        own.onEnter()
         assertTrue(own.onWorldUploaded(own.generation))
         advance(own, EnterWorldTimeline.OPEN_SECONDS + 1f)
-        assertTrue("the own world is seen: it gives way softly, not by being taken back", !own.takeBack())
+        assertTrue("the own world is seen: it is not taken back", !own.takeBack())
     }
 
     /** An answer at any moment before the first turns are over takes the first place, cached own world or not. */
@@ -265,29 +232,6 @@ class WayInTest {
                 assertEquals("$said: the own world is seen at $t", 0f, tl.worldOpacity, 0f)
             }
             assertTrue("$said: it cannot be taken back", tl.takeBack())
-        }
-    }
-
-    /** What the hills lose the true outlines have gained: no picture of the wait shows less than the one before. */
-    @Test
-    fun theHillsGoOnlyAsFastAsTheTrueOutlinesCome() {
-        val random = Random(TestSeed.value)
-        repeat(30) { run ->
-            val tl = EnterWorldTimeline()
-            tl.onEnter(waitForAi = true)
-            val load = random.nextFloat() * 25f
-            var t = 0f
-            var shown = 0f
-            while (t < 50f) {
-                if (tl.phase == Phase.ENTERING_BUILD && t >= load) tl.onWorldUploaded(tl.generation)
-                tl.tick(0.05f); t += 0.05f
-                val now = CocoonMotion.hillsLeft(tl.waySec, tl.worldOpacity) + tl.worldOpacity
-                val said = "seed ${TestSeed.value} run $run load $load at $t"
-                assertTrue("$said: $now after $shown", now >= shown - 1e-4f)
-                assertTrue("$said: less than the hills were", now >= CocoonMotion.hills(tl.waySec) - 1e-4f)
-                shown = now
-            }
-            assertEquals("hills left under clear outlines", 0f, CocoonMotion.hillsLeft(t, EnterWorldTimeline.INK_WAIT_MOST), 1e-6f)
         }
     }
 
@@ -356,39 +300,72 @@ class WayInTest {
         }
     }
 
-    /** A picture every three seconds, from any moment on: every ring has moved. */
+    /** The paper is laid from the sheet outwards, gently at first, and never goes back. */
     @Test
-    fun theRingsTurnEvenlyForEverAndNeverStandInTheSamePlaceThreeSecondsOn() {
-        val random = Random(TestSeed.value)
-        val tau = 2f * Math.PI.toFloat()
-        for ((turn, seconds) in CocoonMotion.TURN_SECONDS.withIndex()) {
-            assertTrue("one turn in $seconds s", seconds in 1.2f..1.8f)
-            repeat(100) {
-                val s = random.nextFloat() * 60f
-                val moved = (CocoonMotion.turned(turn, s + 3f) - CocoonMotion.turned(turn, s)).mod(tau)
-                assertTrue("ring $turn stands at $s", minOf(moved, tau - moved) > 0.4f)
-                assertEquals(tau * 0.02f / seconds, CocoonMotion.turned(turn, s + 0.02f) - CocoonMotion.turned(turn, s), 1e-3f)
-            }
+    fun theSheetGrowsOutOfItsEdgesGentlyAndGoesAllRound() {
+        assertEquals(CocoonMotion.EDGE, CocoonMotion.firstHead(0f), 0f)
+        assertEquals("the ends start at the sheet's own edges", CocoonMotion.EDGE, CocoonMotion.firstHead(CocoonMotion.FIRST_FROM), 0f)
+        var head = CocoonMotion.EDGE
+        var s = 0f
+        var early = 0f
+        while (s < 8f) {
+            val now = CocoonMotion.firstHead(s)
+            assertTrue("goes back at $s", now >= head)
+            assertTrue("jumps at $s", now - head < 0.06f)
+            if (s < CocoonMotion.FIRST_FROM + 0.3f) early = now - CocoonMotion.EDGE
+            head = now; s += 0.01f
         }
+        assertEquals("all round", Math.PI.toFloat(), head, 1e-5f)
+        assertTrue("starts at once: $early", early < 0.08f)
+        assertTrue("the second turn is quicker", (CocoonMotion.secondHead(0, CocoonMotion.SECOND_FROM[0] + 0.3f) - CocoonMotion.secondHead(0, CocoonMotion.SECOND_FROM[0])) >
+            2f * (CocoonMotion.firstHead(CocoonMotion.FIRST_FROM + 0.6f) - CocoonMotion.firstHead(CocoonMotion.FIRST_FROM + 0.3f)))
+    }
+
+    /** The seam: the sheet is the middle of the first ribbon, on one curve through its edges. */
+    @Test
+    fun theSheetsEdgesLieOnTheRibbonsCurve() {
+        val x = CocoonMotion.RADIUS * kotlin.math.sin(CocoonMotion.EDGE)
+        val z = CocoonMotion.RADIUS * kotlin.math.cos(CocoonMotion.EDGE)
+        assertEquals(ContractToWorldTransform.PAPER_PANEL_WIDTH_M / 2f, x, 1e-5f)
+        assertEquals(CocoonMotion.AHEAD, z, 1e-5f)
     }
 
     @Test
-    fun thePaperStartsAlmostClearOnlyGrowsAndNeverClosesAndTheHillsAreNeverFinished() {
-        var s = 0f
-        while (s < 120f) {
-            assertTrue("less white at $s", CocoonMotion.veil(s + 0.5f) >= CocoonMotion.veil(s))
-            assertTrue("hills go back at $s", CocoonMotion.hills(s + 0.5f) >= CocoonMotion.hills(s))
-            assertTrue("hills finished at $s", CocoonMotion.hills(s) < CocoonMotion.HILLS_MOST)
-            // The sum, the hills and two rings over one another.
-            var through = (1f - CocoonMotion.veil(s)) * (1f - CocoonMotion.hills(s))
-            through *= (1f - CocoonMotion.ring(0, s)) * (1f - CocoonMotion.ring(1, s))
-            assertTrue("an opaque sheet at $s", through > 0.1f)
-            s += 0.5f
+    fun sheetAndRibbonMeltFromFarAwayTowardTheMiddle() {
+        val random = Random(TestSeed.value)
+        repeat(300) {
+            val s = random.nextFloat() * 8f
+            val a = random.nextFloat() * Math.PI.toFloat()
+            val b = random.nextFloat() * a
+            val said = "seed ${TestSeed.value} at $s: $b nearer than $a"
+            assertTrue(said, CocoonMotion.meltLeft(b, s) >= CocoonMotion.meltLeft(a, s))
+            assertTrue(said, CocoonMotion.meltLeft(a, s) >= CocoonMotion.meltLeft(a, s + 0.1f))
         }
-        assertTrue("first turn", CocoonMotion.veil(CocoonMotion.TURN_SECONDS[0]) < 0.15f)
-        for (i in 0..99) assertTrue("a hard edge in a ring", abs(CocoonMotion.along(i / 100f) - CocoonMotion.along((i + 1) / 100f)) < 0.4f)
-        assertEquals(0f, CocoonMotion.along(0f), 0f)
-        assertEquals(0f, CocoonMotion.along(1f), 0f)
+        assertEquals(1f, CocoonMotion.meltLeft(0f, 3f), 0f)
+        assertEquals(0f, CocoonMotion.meltLeft(0f, CocoonMotion.MELTED), 0f)
+    }
+
+    /** However long the wait: the same few meshes, something always glides by, pale, and none appears or goes with a cut. */
+    @Test
+    fun softRibbonsGoOnForEverOnTheSameFewMeshesWithoutACut() {
+        val before = FloatArray(CocoonMotion.SOFT)
+        var s = 0f
+        while (s < 90f) {
+            var sum = 0f
+            for (slot in 0 until CocoonMotion.SOFT) {
+                val k = CocoonMotion.ribbonIn(slot, s)
+                val alpha = CocoonMotion.softAlpha(k, s)
+                assertTrue("slot $slot cuts at $s: ${before[slot]} to $alpha", abs(alpha - before[slot]) < 0.1f)
+                if (k >= 0 && k >= CocoonMotion.SOFT) assertTrue("pale at $s", alpha <= 0.4f)
+                before[slot] = alpha
+                sum += alpha
+            }
+            // A ribbon is over before its mesh is taken for the next one.
+            val newest = (0..400).last { CocoonMotion.born(it) <= s || it == 0 }
+            for (k in 0..newest - CocoonMotion.SOFT) assertEquals("ribbon $k is cut off at $s", 0f, CocoonMotion.softAlpha(k, s), 0f)
+            if (s > 4f) assertTrue("nothing glides at $s", sum > 0.1f)
+            s += 0.01f
+        }
     }
 
     @Test

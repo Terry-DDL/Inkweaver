@@ -5,9 +5,9 @@ package dev.inkweaver.app.content
  * Deterministic pure-Kotlin state machine for Enter, Return and the change into a second world.
  *
  * Guarantees:
- * - Thin paper winds ([windOpacity]) as long as the world is not there; the sheet and the desk stay in view.
- * - While the answer is awaited the person's own world is seen through the paper in faint ink, clearer all the time and
- *   never clear ([inkWaiting]). The true one, the AI's or the own one when no answer comes, goes on from there: in ink
+ * - The desk goes within a second; the sheet grows into paper round the person ([windOpacity]) until the world is there.
+ * - While the answer is awaited no world is seen. The true one, the AI's or the own one when no answer comes, then
+ *   comes: in ink
  *   over [INK_HOLD_SECONDS], then in colour over [BLOOM_SECONDS], while the paper goes.
  * - A world that stands in colour changes in colour ([inColour]): it never goes back to ink.
  * - [onReturn] works cleanly from any active phase (during building, fading, holding, blooming,
@@ -44,19 +44,16 @@ class EnterWorldTimeline {
         const val HANDOVER_SECONDS = 2.5f
         /** A world that was never seen in ink, for the answer came first, takes longer to come through the paper. */
         const val UNSEEN_INK_SECONDS = 3f
-        /** How clear the own world gets while the answer is awaited. */
+        /** How clear the answer's world is at the end of its change from the unseen own one. */
         const val INK_WAIT_MOST = 0.75f
         /** The longest usual wait for the answer. */
         const val LONGEST_WAIT_SECONDS = 45f
-        /** Seconds after the seal when desk, frame and sheet are half gone, also with no world behind them yet. */
-        const val DESK_HALF_SECONDS = 20f
+        /** Within this many seconds of the seal desk, tools and sheet are gone. */
+        const val DESK_GONE_SECONDS = 1.05f
 
-        /** How much of desk, frame and sheet the winding alone leaves [s] seconds after the seal. */
-        fun deskLeft(s: Float): Float = 1f - ((s - OPEN_SECONDS) / (2f * (DESK_HALF_SECONDS - OPEN_SECONDS))).coerceIn(0f, 1f)
+        /** How much of the desk is left [s] seconds after the seal. */
+        fun deskLeft(s: Float): Float = 1f - smoothstep(0.1f, DESK_GONE_SECONDS, s)
 
-        /** The own world [s] seconds after it stood: a first showing, then evenly clearer to the end of the longest wait. */
-        fun inkWaiting(s: Float): Float = INK_WAIT_MOST * smoothstep(0f, 1f, s) *
-            (0.5f * (1f - kotlin.math.exp(-s.coerceAtLeast(0f) / 3f)) + 0.5f * (s / LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
         /** The calm sweeping pigment wave of one coloured world turning into another (IW-82). */
         const val COLOUR_HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.COLOUR_HANDOVER_SECONDS
         const val RETURN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_SECONDS
@@ -163,8 +160,7 @@ class EnterWorldTimeline {
         get() = phase != Phase.PAPER
 
     private var changeElapsedSec = 0f
-    /** How long the own world has been in view, and how clear it was when it began to give way to what is true. */
-    private var inkSec = 0f
+    /** How clear the world was when it began to give way to what is true. */
     private var revealFrom = 0f
     private var handoverFrom = 0f
     /** How long the world that comes up now stays in ink. */
@@ -183,7 +179,6 @@ class EnterWorldTimeline {
         mountedElapsedSec = 0f
         makingElapsedSec = 0f
         released = false
-        inkSec = 0f
         revealFrom = 0f
         inkHold = INK_HOLD_SECONDS
         waySec = 0f
@@ -208,7 +203,6 @@ class EnterWorldTimeline {
         worldOpacity = 0f
         swellScaleZ = 0.04f
         bloomProgress = 0f
-        inkSec = 0f
         revealFrom = 0f
         return true
     }
@@ -341,12 +335,8 @@ class EnterWorldTimeline {
                 // A world that is in view already does not lie down and swell a second time.
                 swellScaleZ = if (revealFrom > 0f) 1f else 0.04f + 0.96f * swellK
                 revealSec = if (waitForAi) 0f else mountedElapsedSec
-                worldOpacity = if (waitForAi) {
-                    inkSec += dt
-                    maxOf(worldOpacity, inkWaiting(inkSec))
-                } else {
-                    revealFrom + (1f - revealFrom) * smoothstep(0f, inkHold, mountedElapsedSec)
-                }
+                // While the answer is awaited nothing of a world is seen.
+                if (!waitForAi) worldOpacity = revealFrom + (1f - revealFrom) * smoothstep(0f, inkHold, mountedElapsedSec)
                 paperOpacity = minOf(1f - worldOpacity, deskLeft(waySec))
 
                 if (mountedElapsedSec < inkHold) {
