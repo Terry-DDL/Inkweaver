@@ -97,22 +97,97 @@ class ChoiceSignsTest {
     }
 
     @Test
-    fun aSignIsDarkInkInAWiderPaleHalo() {
-        val layout = signs(listOf("Come closer", "Shine", "Spin"), SignV(0f, 1.2f, -3f), 0.3f, SignV(0f, 1.4f, 0f))
-        for (place in layout.places) {
-            val shape = signGlyph(place)
-            val points = shape.positions.indices.map {
-                val c = shape.colors[it]
-                val rel = SignV(shape.positions[it].x, shape.positions[it].y, shape.positions[it].z) - place.center
-                Triple(0.21f * c.red + 0.72f * c.green + 0.07f * c.blue, signDot(rel, place.right), c.alpha)
+    fun aSignIsCreamInAThinSoftInkShadow() {
+        val random = Random(seed.value + 451)
+        val allWords = ChoiceStrokes.words.toList()
+        repeat(12) {
+            val pick = List(3) { allWords[random.nextInt(allWords.size)] }
+            val top = SignV(random.nextFloat() * 2f - 1f, 0.8f + random.nextFloat(), -2.5f - random.nextFloat() * 4f)
+            val layout = signs(pick, top, 0.25f + random.nextFloat() * 0.5f, SignV(0f, 1.4f, 0f))
+            for (place in layout.places) {
+                val shape = signGlyph(place)
+                val points = shape.positions.indices.map { i ->
+                    val c = shape.colors[i]
+                    val lum = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue
+                    val rel = SignV(shape.positions[i].x, shape.positions[i].y, shape.positions[i].z) - place.center
+                    val x = signDot(rel, place.right)
+                    Triple(lum, x, c)
+                }
+                val cream = points.filter { it.first > 0.8f && it.third.alpha == 1f }
+                val shadow = points.filter { it.first < 0.05f }
+                val paleHalo = points.filter { it.first > 0.2f && it.third.alpha < 1f }
+                val redInk = points.filter { it.third.red > it.third.green * 1.4f }
+                assertTrue("${place.word}: no solid cream stroke", cream.isNotEmpty())
+                assertTrue("${place.word}: no dark ink shadow", shadow.isNotEmpty())
+                assertTrue("${place.word}: no pale halo allowed", paleHalo.isEmpty())
+                assertTrue("${place.word}: no red ink allowed", redInk.isEmpty())
+                assertTrue("${place.word}: shadow must reach close around cream", shadow.minOf { it.second } < cream.minOf { it.second } && shadow.maxOf { it.second } > cream.maxOf { it.second })
+                assertTrue("${place.word}: shadow must taper softly to zero", shadow.any { it.third.alpha == 0f } && shadow.any { it.third.alpha >= 0.85f })
+                // Shadow margin stays thin (no cloud or plate): well under a quarter of glyphH on each side.
+                val padLeft = cream.minOf { it.second } - shadow.minOf { it.second }
+                val padRight = shadow.maxOf { it.second } - cream.maxOf { it.second }
+                assertTrue("${place.word}: shadow too wide ($padLeft, $padRight)", padLeft < place.glyphH * 0.15f && padRight < place.glyphH * 0.15f)
+                // Drawn in order: shadow under cream.
+                assertTrue(points.indexOfLast { it.first < 0.05f } < points.indexOfFirst { it.first > 0.8f })
             }
-            val ink = points.filter { it.first < 0.15f }
-            val halo = points.filter { it.first > 0.7f }
-            assertTrue("${place.word}: no solid ink", ink.any { it.third == 1f })
-            assertTrue("${place.word}: the halo does not reach round the ink", halo.minOf { it.second } < ink.minOf { it.second } && halo.maxOf { it.second } > ink.maxOf { it.second })
-            // Drawn in this order: the halo lies under the ink.
-            assertTrue(points.indexOfLast { it.first > 0.7f } < points.indexOfFirst { it.first < 0.15f })
         }
+    }
+
+    @Test
+    fun theArcIsCreamWithTheSameInkShadow() {
+        val random = Random(seed.value + 452)
+        repeat(8) {
+            val n = if (random.nextBoolean()) 2 else 3
+            val layout = signs(listOf("Come closer", "Shine", "Spin").take(n), SignV(0f, 1.2f, -3f), 0.35f, SignV(0f, 1.4f, 0f))
+            val shape = signArc(layout)
+            val lums = shape.colors.map { 0.2126f * it.red + 0.7152f * it.green + 0.0722f * it.blue }
+            val shadowIdx = lums.indices.filter { lums[it] < 0.05f }
+            val creamIdx = lums.indices.filter { lums[it] > 0.7f }
+            assertTrue("arc needs dark ink shadow", shadowIdx.isNotEmpty())
+            assertTrue("arc needs cream line", creamIdx.isNotEmpty())
+            assertTrue("arc shadow tapers to zero", shadowIdx.any { shape.colors[it].alpha == 0f })
+            assertTrue("arc shadow drawn before cream", shadowIdx.last() < creamIdx.first())
+            assertTrue("no red in arc", shape.colors.none { it.red > it.green * 1.4f })
+        }
+    }
+
+    @Test
+    fun wordPassesAreCreamOverDarkInkShadowWithContrastAcrossAllBackgrounds() {
+        assertTrue("canvas bitmap must stay premultiplied", ChoiceSigns.WORD_UPLOAD_PREMULTIPLIED)
+        val passes = ChoiceWordFont.PASSES
+        assertTrue("needs shadow passes before cream fill", passes.size >= 2)
+        val top = passes.last()
+        assertTrue("top word pass is fill-only", top.fillOnly && top.alpha == 255)
+        val wordLum = srgbLum(top.rgb)
+        assertTrue("word colour must be warm cream ($wordLum)", wordLum > 0.8f)
+        val shadows = passes.dropLast(1)
+        for (p in shadows) {
+            assertTrue("shadow pass must be dark ink, not pale halo", srgbLum(p.rgb) < 0.05f)
+            assertTrue("shadow must have blur or tight edge", p.width > 0f && p.width <= 24f)
+        }
+        // Directly round the letter: the hair-of-dark-edge pass under REST_DIM must keep >= 4.5:1 over pure white (cloud/snow)
+        // down to pure black (night), and stay lost in the dark at night (no neon glow).
+        val edge = shadows.last()
+        val edgeLum = srgbLum(edge.rgb)
+        val edgeAlpha = (edge.alpha / 255f) * ChoiceSigns.REST_DIM
+        val wordAlpha = ChoiceSigns.REST_DIM
+        for (bg in floatArrayOf(1.0f, 0.85f, 0.6f, 0.35f, 0.15f, 0.04f, 0.005f)) {
+            val lWord = wordLum * wordAlpha + bg * (1f - wordAlpha)
+            val lEdge = edgeLum * edgeAlpha + bg * (1f - edgeAlpha)
+            val ratio = (maxOf(lWord, lEdge) + 0.05f) / (minOf(lWord, lEdge) + 0.05f)
+            assertTrue("contrast $ratio < 4.5 on bg=$bg", ratio >= 4.5f)
+        }
+        val nightBg = 0.008f
+        val nightShadow = edgeLum * edgeAlpha + nightBg * (1f - edgeAlpha)
+        assertTrue("shadow glows at night ($nightShadow)", nightShadow < 0.02f)
+    }
+
+    private fun srgbLum(rgb: Int): Float {
+        fun lin(c: Int): Float {
+            val s = (c and 0xFF) / 255f
+            return if (s <= 0.04045f) s / 12.92f else Math.pow(((s + 0.055) / 1.055), 2.4).toFloat()
+        }
+        return 0.2126f * lin(rgb shr 16) + 0.7152f * lin(rgb shr 8) + 0.0722f * lin(rgb)
     }
 
     @Test

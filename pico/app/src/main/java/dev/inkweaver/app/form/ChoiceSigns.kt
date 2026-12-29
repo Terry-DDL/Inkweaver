@@ -3,7 +3,6 @@ package dev.inkweaver.app.form
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import com.pico.spatial.core.ecs.DrawOrderGroup
@@ -102,7 +101,7 @@ class ChoiceSigns(parent: Entity) {
         val width = bitmap.width
         val height = bitmap.height
         val texture = try {
-            WorldTextures.uploadBitmap(bitmap, "inkweaver_choice_word_${serial++}", premultiplied = false)
+            WorldTextures.uploadBitmap(bitmap, "inkweaver_choice_word_${serial++}", premultiplied = WORD_UPLOAD_PREMULTIPLIED)
         } catch (_: Throwable) {
             null
         } ?: return null
@@ -144,39 +143,48 @@ class ChoiceSigns(parent: Entity) {
         textures.clear()
     }
 
-    private companion object {
+    internal companion object {
         const val REST_DIM = 0.94f
-        const val ARC_DIM = 0.9f
+        const val ARC_DIM = 0.85f
+        /** A Canvas bitmap is already premultiplied; uploading it straight corrupts the soft shadow edge (IW-409). */
+        const val WORD_UPLOAD_PREMULTIPLIED = true
     }
 }
 
 /**
- * The words: ink with a soft pale halo of its own shape, so that they read before a bright sky, a cloud, grass and the
- * night alike. The font's own measure says how wide a word is.
+ * The words: warm cream serif letters with a thin soft ink shadow close to the stroke, so they read at a glance
+ * before cloud, bright sky, snow, dawn, dusk, grass and night alike, with the shadow lost in the dark at night.
  */
 internal object ChoiceWordFont {
     private const val EM_PX = 96f
-    /** Room on every side for the halo to thin out to nothing. */
-    private const val PAD_PX = 44
-    private val paint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SERIF, 500, false)
-            textSize = EM_PX
-            style = Paint.Style.FILL_AND_STROKE
-            strokeJoin = Paint.Join.ROUND
-        }
+    /** Room on every side for the thin soft shadow to fade cleanly to nothing. */
+    private const val PAD_PX = 32
+    internal const val CREAM_RGB = 0xF5F1E4
+    internal const val INK_RGB = 0x161311
+
+    internal data class Pass(val width: Float, val blur: Float, val alpha: Int, val rgb: Int, val fillOnly: Boolean = false) {
+        val argb: Int get() = ((alpha and 0xFF) shl 24) or (rgb and 0xFFFFFF)
     }
 
-    /** The halo from wide and faint to close and nearly solid, then the ink: stroke width, blur and colour. */
-    private val PASSES = listOf(
-        Pass(34f, 16f, Color.argb(190, 246, 240, 226)),
-        Pass(22f, 9f, Color.argb(225, 246, 240, 226)),
-        Pass(11f, 4f, Color.argb(235, 248, 243, 230)),
-        Pass(2.5f, 0f, Color.rgb(28, 24, 22)),
+    /** Thin soft ink fall-off, a crisp hair of dark edge, then the cream letters on top. */
+    internal val PASSES = listOf(
+        Pass(width = 18f, blur = 11f, alpha = 110, rgb = INK_RGB),
+        Pass(width = 13f, blur = 5f, alpha = 195, rgb = INK_RGB),
+        Pass(width = 9f, blur = 1.2f, alpha = 248, rgb = INK_RGB),
+        Pass(width = 0f, blur = 0f, alpha = 255, rgb = CREAM_RGB, fillOnly = true),
     )
 
-    private class Pass(val width: Float, val blur: Float, val colour: Int)
+    private val paint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = (0xFF shl 24) or CREAM_RGB
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, 450, false)
+            textSize = EM_PX
+            style = Paint.Style.FILL
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+    }
 
     fun widthPerEm(word: String): Float = paint.measureText(word) / EM_PX
 
@@ -188,7 +196,8 @@ internal object ChoiceWordFont {
         val y = height * 0.5f - (paint.ascent() + paint.descent()) * 0.5f
         for (pass in PASSES) {
             val brush = Paint(paint).apply {
-                color = pass.colour
+                color = pass.argb
+                style = if (pass.fillOnly) Paint.Style.FILL else Paint.Style.FILL_AND_STROKE
                 strokeWidth = pass.width
                 maskFilter = if (pass.blur > 0f) BlurMaskFilter(pass.blur, BlurMaskFilter.Blur.NORMAL) else null
             }
@@ -197,7 +206,7 @@ internal object ChoiceWordFont {
         return bitmap
     }
 
-    const val HEIGHT_PER_EM = 2f
+    const val HEIGHT_PER_EM = 1.75f
 }
 
 /*
@@ -226,7 +235,8 @@ internal fun signWord(place: SignPlace, width: Int, height: Int): InkShape {
 
 internal fun signArc(layout: SignLayout): InkShape {
     val shape = InkShape()
-    for (run in layout.arc) SignInk.line(shape, run, layout.arcHalf, layout.normal)
+    for (run in layout.arc) SignInk.shadowLine(shape, run, layout.arcHalf, layout.normal)
+    for (run in layout.arc) SignInk.creamLine(shape, run, layout.arcHalf, layout.normal)
     return shape
 }
 
@@ -240,15 +250,24 @@ private fun InkShape.standing(place: SignPlace): InkShape {
 
 private object SignInk {
         val WHITE = floatArrayOf(1f, 1f, 1f)
-        /* Cinnabar and ink on the pale of rice paper; vertex colours are linear. */
-        private val CORE = linear(0xa32a1c)
-        private val INK = linear(0x2a2420)
-        private val PALE = linear(0xf6f0e2)
+        /* Original cream strokes and arc, backed by a thin soft ink shadow (vertex colours are linear). */
+        private val CORE = floatArrayOf(1f, 244f / 255f, 214f / 255f)
+        private val ARC = floatArrayOf(230f / 255f, 220f / 255f, 190f / 255f)
+        private val SHADOW = linear(ChoiceWordFont.INK_RGB)
         private const val BRUSH = 0.62f
-        private const val CORE_WIDTH = 1.25f
-        /** The halo's layers, wide and faint first: how much wider than the stroke, and how solid. */
-        private val HALO = listOf(4.6f to 0.22f, 3.4f to 0.38f, 2.4f to 0.75f)
-        private const val ARC_HALO = 2.2f
+        /* Hair of dark edge close to the stroke, then a small soft fall-off to zero, as fractions of glyph height. */
+        private const val EDGE_PAD = 0.022f
+        private const val MID_PAD = 0.046f
+        private const val OUT_PAD = 0.082f
+        private const val SHADOW_EDGE_ALPHA = 0.90f
+        private const val SHADOW_MID_ALPHA = 0.36f
+        private const val ARC_ALPHA = 0.85f
+        private const val ARC_EDGE = 1.9f
+        private const val ARC_MID = 3.0f
+        private const val ARC_OUT = 4.6f
+        private const val ARC_EDGE_ALPHA = 0.82f
+        private const val ARC_MID_ALPHA = 0.32f
+        private const val CAP_STEPS = 6
 
         private fun linear(rgb: Int) = Painter.rgb(rgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
 
@@ -256,13 +275,103 @@ private object SignInk {
             val shape = InkShape()
             val half = glyphH * 0.5f
             val strokes = ChoiceStrokes.of(word).orEmpty()
-            for ((wide, solid) in HALO) for (stroke in strokes) ribbon(shape, stroke, half, PALE, solid, 0f, wide)
-            for (stroke in strokes) ribbon(shape, stroke, half, CORE, 1f, glyphH * 0.004f, CORE_WIDTH)
+            for (stroke in strokes) shadowRibbon(shape, stroke, half, glyphH)
+            for (stroke in strokes) ribbon(shape, stroke, half, CORE, 1f, glyphH * 0.004f)
             if (shape.positions.isEmpty()) shape.point(0f, 0f, 0f, CORE, 0f)
             return shape
         }
 
-        fun ribbon(shape: InkShape, stroke: ChoiceStroke, half: Float, rgb: FloatArray, alpha: Float, z: Float, widthScale: Float) {
+        private fun shadowRibbon(shape: InkShape, stroke: ChoiceStroke, half: Float, glyphH: Float) {
+            val samples = ChoiceStrokes.curve(stroke)
+            val count = samples.size / 2
+            if (count < 2) return
+            val closed = nearly(samples[0], samples[1], samples[count * 2 - 2], samples[count * 2 - 1])
+            val edgePad = EDGE_PAD * glyphH
+            val midPad = MID_PAD * glyphH
+            val outPad = OUT_PAD * glyphH
+            val rows = Array(count) { IntArray(6) }
+            for (i in 0 until count) {
+                val prev = if (i == 0) if (closed) count - 2 else 0 else i - 1
+                val next = if (i == count - 1) if (closed) 1 else count - 1 else i + 1
+                var tx = samples[next * 2] - samples[prev * 2]
+                var ty = samples[next * 2 + 1] - samples[prev * 2 + 1]
+                val tl = sqrt(tx * tx + ty * ty)
+                if (tl < 1e-6f) {
+                    tx = 1f; ty = 0f
+                } else {
+                    tx /= tl; ty /= tl
+                }
+                val k = if (count == 1) 0f else i / (count - 1f)
+                val core = BRUSH * ChoiceStrokes.width(stroke, k) * half
+                val rEdge = core + edgePad
+                val rMid = core + midPad
+                val rOut = core + outPad
+                val nx = -ty
+                val ny = tx
+                val x = samples[i * 2] * half
+                val y = samples[i * 2 + 1] * half
+                val row = rows[i]
+                row[0] = shape.point(x + nx * rOut, y + ny * rOut, 0f, SHADOW, 0f)
+                row[1] = shape.point(x + nx * rMid, y + ny * rMid, 0f, SHADOW, SHADOW_MID_ALPHA)
+                row[2] = shape.point(x + nx * rEdge, y + ny * rEdge, 0f, SHADOW, SHADOW_EDGE_ALPHA)
+                row[3] = shape.point(x - nx * rEdge, y - ny * rEdge, 0f, SHADOW, SHADOW_EDGE_ALPHA)
+                row[4] = shape.point(x - nx * rMid, y - ny * rMid, 0f, SHADOW, SHADOW_MID_ALPHA)
+                row[5] = shape.point(x - nx * rOut, y - ny * rOut, 0f, SHADOW, 0f)
+            }
+            for (i in 0 until count - 1) {
+                val a = rows[i]
+                val b = rows[i + 1]
+                for (c in 0 until 5) shape.quad(a[c], a[c + 1], b[c + 1], b[c])
+            }
+            if (!closed) {
+                shadowFan(shape, samples, 0, 1, half, BRUSH * ChoiceStrokes.width(stroke, 0f) * half, edgePad, midPad, outPad)
+                shadowFan(shape, samples, count - 1, count - 2, half, BRUSH * ChoiceStrokes.width(stroke, 1f) * half, edgePad, midPad, outPad)
+            }
+        }
+
+        private fun shadowFan(
+            shape: InkShape,
+            samples: FloatArray,
+            at: Int,
+            toward: Int,
+            half: Float,
+            core: Float,
+            edgePad: Float,
+            midPad: Float,
+            outPad: Float,
+        ) {
+            val x = samples[at * 2] * half
+            val y = samples[at * 2 + 1] * half
+            var tx = samples[at * 2] - samples[toward * 2]
+            var ty = samples[at * 2 + 1] - samples[toward * 2 + 1]
+            val tl = sqrt(tx * tx + ty * ty)
+            if (tl < 1e-6f) return
+            tx /= tl; ty /= tl
+            val rEdge = core + edgePad
+            val rMid = core + midPad
+            val rOut = core + outPad
+            val centre = shape.point(x, y, 0f, SHADOW, SHADOW_EDGE_ALPHA)
+            val edgeIds = IntArray(CAP_STEPS + 1)
+            val midIds = IntArray(CAP_STEPS + 1)
+            val outIds = IntArray(CAP_STEPS + 1)
+            for (s in 0..CAP_STEPS) {
+                val a = (-PI * 0.5 + PI * s / CAP_STEPS).toFloat()
+                val cs = cos(a)
+                val sn = sin(a)
+                val dx = tx * cs - ty * sn
+                val dy = tx * sn + ty * cs
+                edgeIds[s] = shape.point(x + dx * rEdge, y + dy * rEdge, 0f, SHADOW, SHADOW_EDGE_ALPHA)
+                midIds[s] = shape.point(x + dx * rMid, y + dy * rMid, 0f, SHADOW, SHADOW_MID_ALPHA)
+                outIds[s] = shape.point(x + dx * rOut, y + dy * rOut, 0f, SHADOW, 0f)
+            }
+            for (s in 0 until CAP_STEPS) {
+                shape.tri(centre, edgeIds[s], edgeIds[s + 1])
+                shape.quad(edgeIds[s], midIds[s], midIds[s + 1], edgeIds[s + 1])
+                shape.quad(midIds[s], outIds[s], outIds[s + 1], midIds[s + 1])
+            }
+        }
+
+        fun ribbon(shape: InkShape, stroke: ChoiceStroke, half: Float, rgb: FloatArray, alpha: Float, z: Float) {
             val samples = ChoiceStrokes.curve(stroke)
             val count = samples.size / 2
             if (count < 2) return
@@ -281,7 +390,7 @@ private object SignInk {
                     tx /= tl; ty /= tl
                 }
                 val k = if (count == 1) 0f else i / (count - 1f)
-                val reach = BRUSH * ChoiceStrokes.width(stroke, k) * widthScale * half
+                val reach = BRUSH * ChoiceStrokes.width(stroke, k) * half
                 val nx = -ty * reach
                 val ny = tx * reach
                 val x = samples[i * 2] * half
@@ -292,7 +401,7 @@ private object SignInk {
             for (i in 0 until count - 1) {
                 shape.quad(left[i], right[i], right[i + 1], left[i + 1])
             }
-            if (!closed) cap(shape, samples, count, z, rgb, alpha, half, stroke, widthScale)
+            if (!closed) cap(shape, samples, count, z, rgb, alpha, half, stroke)
         }
 
         fun cap(
@@ -304,10 +413,9 @@ private object SignInk {
             alpha: Float,
             half: Float,
             stroke: ChoiceStroke,
-            widthScale: Float,
         ) {
-            fan(shape, samples, 0, 1, z, rgb, alpha, half, ChoiceStrokes.width(stroke, 0f) * widthScale)
-            fan(shape, samples, count - 1, count - 2, z, rgb, alpha, half, ChoiceStrokes.width(stroke, 1f) * widthScale)
+            fan(shape, samples, 0, 1, z, rgb, alpha, half, ChoiceStrokes.width(stroke, 0f))
+            fan(shape, samples, count - 1, count - 2, z, rgb, alpha, half, ChoiceStrokes.width(stroke, 1f))
         }
 
         fun fan(
@@ -330,12 +438,11 @@ private object SignInk {
             tx /= tl; ty /= tl
             val reach = BRUSH * width * half
             val centre = shape.point(x, y, z, rgb, alpha)
-            val steps = 4
             var prev = -1
-            for (s in 0..steps) {
-                val a = PI.toFloat() * s / steps
-                val cs = kotlin.math.cos(a)
-                val sn = kotlin.math.sin(a)
+            for (s in 0..CAP_STEPS) {
+                val a = (-PI * 0.5 + PI * s / CAP_STEPS).toFloat()
+                val cs = cos(a)
+                val sn = sin(a)
                 val px = x + (tx * cs - ty * sn) * reach
                 val py = y + (tx * sn + ty * cs) * reach
                 val id = shape.point(px, py, z, rgb, alpha)
@@ -344,20 +451,54 @@ private object SignInk {
             }
         }
 
-        fun line(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
-            band(shape, samples, half * ARC_HALO, normal, PALE, 0.3f)
-            band(shape, samples, half, normal, INK, 0.75f)
+        fun shadowLine(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
+            shadowBand(shape, samples, half, normal)
         }
 
-        private fun band(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV, rgb: FloatArray, alpha: Float) {
+        fun creamLine(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
+            band(shape, samples, half, normal, ARC, ARC_ALPHA, lift = half * 0.25f)
+        }
+
+        private fun shadowBand(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
+            if (samples.size < 2) return
             val n = signNorm(normal)
+            val rows = Array(samples.size) { IntArray(6) }
+            val rEdge = half * ARC_EDGE
+            val rMid = half * ARC_MID
+            val rOut = half * ARC_OUT
+            for (i in samples.indices) {
+                val prev = samples[(i - 1).coerceAtLeast(0)]
+                val next = samples[(i + 1).coerceAtMost(samples.lastIndex)]
+                val tangent = signNorm(next - prev)
+                val side = signNorm(signCross(n, tangent))
+                val a = samples[i]
+                val row = rows[i]
+                fun at(s: Float, alpha: Float) =
+                    shape.point(a.x + side.x * s, a.y + side.y * s, a.z + side.z * s, SHADOW, alpha)
+                row[0] = at(rOut, 0f)
+                row[1] = at(rMid, ARC_MID_ALPHA)
+                row[2] = at(rEdge, ARC_EDGE_ALPHA)
+                row[3] = at(-rEdge, ARC_EDGE_ALPHA)
+                row[4] = at(-rMid, ARC_MID_ALPHA)
+                row[5] = at(-rOut, 0f)
+            }
+            for (i in 0 until samples.size - 1) {
+                val a = rows[i]
+                val b = rows[i + 1]
+                for (c in 0 until 5) shape.quad(a[c], a[c + 1], b[c + 1], b[c])
+            }
+        }
+
+        private fun band(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV, rgb: FloatArray, alpha: Float, lift: Float = 0f) {
+            val n = signNorm(normal)
+            val off = n * lift
             val ids = ArrayList<Int>(samples.size * 2)
             for (i in samples.indices) {
                 val prev = samples[(i - 1).coerceAtLeast(0)]
                 val next = samples[(i + 1).coerceAtMost(samples.lastIndex)]
                 val tangent = signNorm(next - prev)
                 val side = signNorm(signCross(n, tangent)) * half
-                val a = samples[i]
+                val a = samples[i] + off
                 ids += shape.point(a.x + side.x, a.y + side.y, a.z + side.z, rgb, alpha)
                 ids += shape.point(a.x - side.x, a.y - side.y, a.z - side.z, rgb, alpha)
             }
