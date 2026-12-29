@@ -93,3 +93,23 @@ class PaperPlaceTonesTest {
         loop.join()
     }
 }
+
+/** The numbers within the one group of land, world and sheet. They say nothing about the picture (IW-424). */
+class PaperOrderTest {
+    @Test
+    fun theLandIsBeforeTheWorldAndTheSheetAfterIt() {
+        val land = InkPart.entries.map { PaperOrder.LAND + it.ordinal }
+        assertTrue(PaperOrder.SKY < PaperOrder.FLOOR && PaperOrder.FLOOR < land.min())
+        assertTrue("land before the world", land.max() < EnvironmentOrder.SKY_INK)
+        assertTrue("sheet after the world", PaperOrder.SHEET > EnvironmentOrder.MAKING)
+    }
+
+    /** The numbers above mean something only within one group. */
+    @Test
+    fun theSheetHasNoGroupOfItsOwn() {
+        for (name in listOf("PaperProxyOverlay", "ScrollWayIn")) {
+            val source = java.io.File("src/main/java/dev/inkweaver/app/content/$name.kt").readText()
+            assertTrue(name, "DrawOrderGroup.create" !in source)
+        }
+    }
+}

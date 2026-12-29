@@ -209,7 +209,7 @@ fun HomeStage(
     // Kept so the tap gesture can turn a view-space hit into stage metres (IW-16A).
     val viewContent = remember { mutableStateOf<SpatialViewContent?>(null) }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
-    val paperProxy = remember { PaperProxyOverlay() }
+    val paperProxy = remember { PaperProxyOverlay(worldController.paperPlace.drawOrderGroup) }
     val paperDeskProp = remember { PaperDeskProp() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
     val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }

@@ -8,6 +8,7 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.math.EulerAngles
+import dev.inkweaver.app.paint.PaperOrder
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
@@ -184,9 +185,8 @@ internal fun scrollRod(): InkShape = InkShape().apply {
  * The paper itself, built about the person. A fixed number of meshes however long the wait: the columns of the sheet, the
  * pieces of the ribbon that grows out of it, one for each slanting ribbon, the turning and waiting ones and the four rods.
  */
-internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
+internal class ScrollWayIn(private val sampler: MaterialTextureSampler, val order: DrawOrderGroup) {
     private val centreY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
-    val order: DrawOrderGroup = DrawOrderGroup.create()
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
 
@@ -467,10 +467,10 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val LINE = 0.0032f
         const val SHADE = 0.03f
         // Whatever crosses goes behind the sheet and all that grows out of it: else a step would show at its edges.
-        const val SOFT_ORDER = 100
-        const val SECOND_ORDER = 101
-        const val FIRST_ORDER = 106
-        const val MIDDLE_ORDER = 111
+        const val SOFT_ORDER = PaperOrder.SHEET
+        const val SECOND_ORDER = PaperOrder.SHEET + 1
+        const val FIRST_ORDER = PaperOrder.SHEET + 6
+        const val MIDDLE_ORDER = PaperOrder.SHEET + 11
         const val DEG = (180.0 / PI).toFloat()
     }
 }
@@ -503,7 +503,7 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         centre = Vector3(middle.x, middle.y, 0f)
         return guarded(::dropLines) {
             val picture = loadPicture().also { textures += it }
-            repeat(2) { lines += InkPiece("heart_line_$it", sheet(middle), order, 121 - it, holder, picture, sampler) }
+            repeat(2) { lines += InkPiece("heart_line_$it", sheet(middle), order, PaperOrder.SHEET + 21 - it, holder, picture, sampler) }
         }
     }
 
@@ -512,7 +512,7 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         dropStamp()
         guarded(::dropStamp) {
             val picture = loadPicture().also { stampTexture = it }
-            stamp = InkPiece("heart_stamp", sheet(Vector2(0f, 0f)), order, 119, holder, picture, sampler)
+            stamp = InkPiece("heart_stamp", sheet(Vector2(0f, 0f)), order, PaperOrder.SHEET + 19, holder, picture, sampler)
         }
     }
 

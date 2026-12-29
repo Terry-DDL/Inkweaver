@@ -6,6 +6,20 @@ import com.pico.spatial.core.math.Color4
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.sqrt
 
+/**
+ * The order of the waiting place and of the sheet in the one draw order group they share with the world.
+ * Open (IW-424): this alone does not yet keep the land behind the sheet, it is still drawn over it on the emulator.
+ */
+internal object PaperOrder {
+    /** Sky, floor and then the parts of the land, in the order of [InkPart]: all before the world. */
+    const val SKY = -20
+    const val FLOOR = -19
+    const val LAND = -18
+
+    /** The sheet counts from here, past everything of a world, [EnvironmentOrder.MAKING] too. */
+    const val SHEET = 300
+}
+
 /** The tones of the waiting place: ink on rice paper, all of the paper paler than the sheet. */
 internal object PaperPlaceTones {
     /** The sheet is 0xF0E6D2: all the paper round it is darker than that. */

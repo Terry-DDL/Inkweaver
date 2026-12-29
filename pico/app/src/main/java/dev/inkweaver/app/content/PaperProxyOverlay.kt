@@ -32,6 +32,7 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PaperOrder
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
 
@@ -42,14 +43,16 @@ import dev.inkweaver.app.paint.WorldTextures
  * Uses Compose [CanvasDrawScope] calling the exact same `drawMargin`, `drawInkStroke`,
  * and `buildSmoothStrokePath` functions as the live Xuan paper panel (single implementation).
  */
-internal class PaperProxyOverlay {
+internal class PaperProxyOverlay(
+    /** The group of the land, see [PaperOrder]. */
+    private val drawOrder: DrawOrderGroup,
+) {
     private companion object {
         /** Each band is thinner than the scroll that hides its edge. */
         const val STRIPS = 24
     }
 
     private val sampler = WorldTextures.makeClampSampler()
-    private val drawOrder = DrawOrderGroup.create()
 
     private var quadMesh: MeshResource? = null
     private var proxyMat: UnlitMaterial? = null
@@ -84,11 +87,11 @@ internal class PaperProxyOverlay {
         }
 
         attachStrips(addEntity)
-        val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
+        val way = ScrollWayIn(sampler, drawOrder).also { addEntity(it.holder) }
         // Over the paper of the way in, which it gives way to softly, and under the drawing.
-        pEnt.components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(way.order, 115)
+        pEnt.components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, PaperOrder.SHEET + 15)
         scroll = way
-        heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
+        heart = HeartLines(sampler, drawOrder).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
         proxyEntity = pEnt
@@ -131,7 +134,7 @@ internal class PaperProxyOverlay {
             stripMeshes += mesh
             val strip = ModelEntity(mesh, material).apply {
                 setName("InkSheetStrip$i")
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 103)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, PaperOrder.SHEET + 3)
                 components[ModelComponent::class.java]?.isVisible = false
             }
             PaintedBatchRenderer.setTransform(strip, pos = Vector3(c.x, c.y, c.z))

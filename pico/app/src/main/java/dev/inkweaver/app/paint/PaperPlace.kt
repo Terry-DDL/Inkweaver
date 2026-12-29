@@ -30,7 +30,7 @@ import kotlin.math.sin
  * ink painting of [PaperLand]. It owns no texture, so that no world's sky can change it. It never writes depth
  * and is drawn before everything of a world, which therefore fades in and out over it.
  */
-internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private val rangeOrigin: Vector3 = Vector3.ZERO) {
+internal class PaperPlace(val drawOrderGroup: DrawOrderGroup, private val rangeOrigin: Vector3 = Vector3.ZERO) {
     val root = Entity().apply { setName("InkPaperPlace") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
@@ -46,9 +46,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     /** Sky and floor, at once: from the first frame there is paper all round. */
     fun build() {
         val sky = WorldSkyGround.buildSkyDome(segU = 44, segV = 22)
-        sheets += add("PaperSky", recolour(sky) { PaperPlaceTones.sky(it.x, it.y, it.z) }, BlendingMode.OPAQUE, SKY_ORDER).entity
+        sheets += add("PaperSky", recolour(sky) { PaperPlaceTones.sky(it.x, it.y, it.z) }, BlendingMode.OPAQUE, PaperOrder.SKY).entity
         val floor = WorldSkyGround.buildGroundDisc(segU = 48, segR = 8, y = FLOOR_Y)
-        sheets += add("PaperFloor", recolour(floor) { PaperPlaceTones.floor(it.x, it.z) }, BlendingMode.OPAQUE, FLOOR_ORDER).entity
+        sheets += add("PaperFloor", recolour(floor) { PaperPlaceTones.floor(it.x, it.z) }, BlendingMode.OPAQUE, PaperOrder.FLOOR).entity
     }
 
     /**
@@ -79,7 +79,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         for ((part, data) in meshes) {
             if (released) return
             val at = if (part == InkPart.WATER) Vector3(0f, WATER_Y, 0f) else rangeOrigin
-            land[part] = add("Paper_$part", data, BlendingMode.TRANSPARENT, RANGE_ORDER + part.ordinal, at, opacity = 0f)
+            land[part] = add("Paper_$part", data, BlendingMode.TRANSPARENT, PaperOrder.LAND + part.ordinal, at, opacity = 0f)
             yield()
         }
     }
@@ -161,11 +161,6 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         /** The ranges of the waiting world of a drawing are built from the same seed, so that they are these. */
         const val SEED = 201L
 
-        /** All before [EnvironmentOrder.SKY_INK]. */
-        private const val SKY_ORDER = -20
-        private const val FLOOR_ORDER = -19
-        /** The painted parts follow, in the order of [InkPart]. */
-        private const val RANGE_ORDER = -18
         /** Under the ground of a world, so that the two never share a plane. */
         private const val FLOOR_Y = -0.05f
         /** Just over the floor, still under the ground of a world. */
