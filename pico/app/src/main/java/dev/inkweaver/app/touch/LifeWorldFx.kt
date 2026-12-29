@@ -286,15 +286,18 @@ internal class GlowFront {
 
 /** Keep the quad outside the footprint, with room in front of a viewer facing the glow. */
 internal fun ActBox.placeGlowFront(eyeX: Float, eyeZ: Float, out: GlowFront, x: Float = cx, z: Float = cz) {
-    val dx = eyeX - x
-    val dz = eyeZ - z
+    // A rule or a rounded mesh centroid can put its anchor beyond the footprint.
+    val anchorX = x.coerceIn(minX, maxX)
+    val anchorZ = z.coerceIn(minZ, maxZ)
+    val dx = eyeX - anchorX
+    val dz = eyeZ - anchorZ
     val distance = hypot(dx, dz)
     val viewX = if (distance > 0f) dx / distance else 0f
     val viewZ = if (distance > 0f) dz / distance else 1f
     val halfX = size(0) * 0.5f
     val halfZ = size(2) * 0.5f
-    val centreX = cx - x
-    val centreZ = cz - z
+    val centreX = cx - anchorX
+    val centreZ = cz - anchorZ
     val farSurface = halfX * abs(viewX) + halfZ * abs(viewZ) + centreX * viewX + centreZ * viewZ
     val clearance = (radius * 0.02f).coerceIn(0.002f, 0.03f)
     // Reserve 6 cm along the sightline for near clipping and small head movements.
@@ -305,17 +308,26 @@ internal fun ActBox.placeGlowFront(eyeX: Float, eyeZ: Float, out: GlowFront, x: 
     var push = farSurface + clearance
     if (farRoom < 2f * nearRoom) {
         // The normal at the nearest point of the box gives a plane that still fits beside a wide face.
-        val sideX = eyeX - eyeX.coerceIn(minX, maxX)
-        val sideZ = eyeZ - eyeZ.coerceIn(minZ, maxZ)
+        val closestX = eyeX.coerceIn(minX, maxX)
+        val closestZ = eyeZ.coerceIn(minZ, maxZ)
+        val sideX = eyeX - closestX
+        val sideZ = eyeZ - closestZ
         val sideDistance = hypot(sideX, sideZ)
         if (sideDistance > 0f) {
             val blend = smoothstep(nearRoom, 2f * nearRoom, farRoom)
             nx = sideX / sideDistance * (1f - blend) + viewX * blend
             nz = sideZ / sideDistance * (1f - blend) + viewZ * blend
             val length = hypot(nx, nz)
+            val alignment = if (length > 1e-6f) (nx * viewX + nz * viewZ) / length else 0f
+            if (alignment <= 1e-4f) {
+                // A grazing sightline is ill-conditioned. Use the closest point on the surface.
+                out.x = closestX
+                out.z = closestZ
+                out.yawDeg = atan2(sideX, sideZ) * 180f / PI.toFloat()
+                return
+            }
             nx /= length
             nz /= length
-            val alignment = nx * viewX + nz * viewZ
             val support = halfX * abs(nx) + halfZ * abs(nz) + centreX * nx + centreZ * nz
             val surface = support / alignment
             // Stay on the same sightline. Use the support plane itself once the gap runs out.
@@ -335,7 +347,7 @@ internal fun ActBox.placeGlowFront(eyeX: Float, eyeZ: Float, out: GlowFront, x: 
             return
         }
     }
-    out.x = x + viewX * push
-    out.z = z + viewZ * push
+    out.x = anchorX + viewX * push
+    out.z = anchorZ + viewZ * push
     out.yawDeg = atan2(nx, nz) * 180f / PI.toFloat()
 }

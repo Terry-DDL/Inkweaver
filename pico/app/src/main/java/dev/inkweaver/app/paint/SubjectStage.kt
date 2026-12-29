@@ -161,7 +161,7 @@ internal class SubjectStage(
             }
             acts.updateSubjectProximity(dt, localHead, prepared.reach, life.scale)
         }
-        acts.advance(if (standing) dt else 0f, rigChanged)
+        acts.advance(if (standing) dt else 0f, rigChanged, glowHead = if (standing) head else null)
         rigChanged = false
     }
 

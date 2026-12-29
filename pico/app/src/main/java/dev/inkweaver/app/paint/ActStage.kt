@@ -147,6 +147,9 @@ internal class ActStage(
 
     private val plan = prepared.subject
     private val player = plan?.let { p -> ActPlayer(p.rules) { rule -> fireSubject(rule) } }
+    private val subjectGlowBounds = if (plan?.rules?.any { it.kind == ActKind.LIGHT } == true) {
+        ActBox.around(prepared.subjectBatches.asIterable().mapNotNull { ActBox.of(batches[it].batch.positions) })
+    } else null
 
     /** True while the subject or the scenery differs from rest. */
     val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy || it.wake.visible } || retiring.values.any { it.player.busy || it.wake.visible }
@@ -292,8 +295,15 @@ internal class ActStage(
     /**
      * [rigChanged] is true when the walking pose of the sculpture was rewritten in this frame.
      * When [head] (world-local metres) is given, the nearest [MAX_ACTORS] scenery items and plants react continuously.
+     * [glowHead] also uses world-local metres and lets further subjects face the viewer with their halos.
      */
-    fun advance(dt: Float, rigChanged: Boolean, head: FloatArray? = null, hands: List<FloatArray> = emptyList()) {
+    fun advance(
+        dt: Float,
+        rigChanged: Boolean,
+        head: FloatArray? = null,
+        hands: List<FloatArray> = emptyList(),
+        glowHead: FloatArray? = head,
+    ) {
         if (head != null && dt > 0f) {
             scanTimer -= dt
             if (scanTimer <= 0f) {
@@ -303,7 +313,7 @@ internal class ActStage(
         }
         player?.advance(dt)
         heed(dt, head)
-        drawSubject(rigChanged, head)
+        drawSubject(rigChanged, glowHead)
         val toDrop = ArrayList<Any>()
         for ((key, actor) in actors) {
             if (actor.wake.advance(dt, head, hands)) actor.triggerShed()
@@ -418,8 +428,9 @@ internal class ActStage(
             }
         }
         drawExtras()
-        val bounds = lifeFx.glowBounds
+        val bounds = subjectGlowBounds
         var eye: Vector3? = null
+        var eyeResolved = false
         for (g in subjectGlows) {
             val rule = plan!!.rules[g.rule]
             val strength = (player!!.value(g.rule) * rule.amount).coerceIn(0f, 1f)
@@ -432,14 +443,17 @@ internal class ActStage(
             g.entity.components[ModelComponent::class.java]?.isVisible = on
             g.material.setOpacity(opacity)
             if (!on) continue
-            if (eye == null && head != null) eye = lifeFx.subjectViewer(head)
-            val c = plan.centre(g.rule)
+            if (!eyeResolved && head != null) {
+                eye = swellRoot.convertPositionFrom(Vector3(head[0], head[1], head[2]), group.rootEntity)
+                eyeResolved = true
+            }
+            val anchor = plan.motions[g.rule].box
             val front = glowFront
-            bounds.placeGlowFront(eye?.x ?: c[0], eye?.z ?: c[2] + 1f, front, x = c[0], z = c[2])
+            bounds.placeGlowFront(eye?.x ?: anchor.cx, eye?.z ?: anchor.cz + 1f, front, x = anchor.cx, z = anchor.cz)
             val sc = (plan.size(g.rule) * 2.8f).coerceIn(0.55f, 1.55f) * (0.85f + 0.22f * maxOf(strength, pulse))
             PaintedBatchRenderer.setTransform(
                 g.entity,
-                pos = Vector3(front.x, c[1], front.z),
+                pos = Vector3(front.x, anchor.cy, front.z),
                 eulerDeg = EulerAngles(0f, front.yawDeg, 0f),
                 scale = Vector3(sc, sc, 1f),
             )

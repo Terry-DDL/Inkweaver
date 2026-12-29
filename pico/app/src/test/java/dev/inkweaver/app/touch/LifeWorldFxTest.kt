@@ -1,17 +1,106 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.paint.ActBox
 import dev.inkweaver.app.sound.SoundEvent
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 class LifeWorldFxTest {
+    @get:Rule val seed = TestSeed
+
+    @Test
+    fun shineWithAnAnchorPastTheOppositeFaceStaysInFrontOfTheEye() {
+        val box = ActBox(-0.3f, 0f, -0.3f, 0.3f, 0.6f, 0.3f)
+        val front = GlowFront()
+        box.placeGlowFront(0f, -0.4f, front, x = 0f, z = -1.4f)
+        assertEquals(0f, front.x, 1e-5f)
+        assertEquals(-0.306f, front.z, 1e-5f)
+        assertEquals(180f, front.yawDeg, 1e-5f)
+    }
+
+    @Test
+    fun shineClearsTwoRandomSubjectFootprintsFromBothSidesAndAtContact() {
+        val random = Random(TestSeed.value)
+        val front = GlowFront()
+        repeat(10_000) { sample ->
+            val subjects = List(2) { subject ->
+                val x = random.nextFloat() * 4f - 2f
+                val z = subject * 10f + random.nextFloat() * 4f - 2f
+                val width = if (sample % 17 == 0) 0f else random.nextFloat() * 5f
+                val depth = if (sample % 19 == 0) 0f else random.nextFloat() * 5f
+                ActBox(x, 0f, z, x + width, random.nextFloat() * 3f, z + depth)
+            }
+            for ((subject, box) in subjects.withIndex()) {
+                val other = subjects[1 - subject]
+                val interiorX = box.minX + random.nextFloat() * box.size(0)
+                val interiorZ = box.minZ + random.nextFloat() * box.size(2)
+                val sign = if (random.nextBoolean()) 1f else -1f
+                val faceZ = if (sign > 0f) box.maxZ else box.minZ
+                val case = sample % 9
+                val gap = when (case) {
+                    0 -> 0.3f + random.nextFloat() * 7.7f
+                    1, 7 -> 0.06f + random.nextFloat() * 0.24f
+                    2 -> 0.001f + random.nextFloat() * 0.04f
+                    else -> 0f
+                }
+                val eyeX = when (case) {
+                    6 -> box.maxX + 0.02f
+                    8 -> box.maxX + 1e-5f
+                    else -> interiorX
+                }
+                val eyeZ = when (case) {
+                    in 4..6 -> interiorZ
+                    8 -> box.maxZ
+                    else -> faceZ + sign * gap
+                }
+                val anchorX = when (case) {
+                    5, 6 -> eyeX
+                    8 -> box.maxX
+                    else -> interiorX
+                }
+                val anchorZ = when (case) {
+                    5, 6 -> eyeZ
+                    7 -> other.cz
+                    8 -> box.minZ
+                    else -> interiorZ
+                }
+                box.placeGlowFront(eyeX, eyeZ, front, anchorX, anchorZ)
+
+                val label = "sample $sample, subject $subject"
+                assertTrue(label, front.x.isFinite() && front.z.isFinite() && front.yawDeg.isFinite())
+                val yaw = Math.toRadians(front.yawDeg.toDouble())
+                val nx = sin(yaw).toFloat()
+                val nz = cos(yaw).toFloat()
+                val cornerX = if (nx > 0f) box.maxX else box.minX
+                val cornerZ = if (nz > 0f) box.maxZ else box.minZ
+                val clearance = (front.x - cornerX) * nx + (front.z - cornerZ) * nz
+                val facingEye = (eyeX - front.x) * nx + (eyeZ - front.z) * nz
+                assertTrue("$label crosses its subject: $clearance", clearance >= -1e-4f)
+                if (case in 3..6 || case == 8 && box.size(2) > 0.1f) {
+                    assertEquals("$label should touch the surface", 0f, clearance, 1e-4f)
+                }
+                if (case !in 3..5) assertTrue("$label faces away from the eye: $facingEye", facingEye > 0f)
+                if (case <= 2) {
+                    val dx = eyeX - anchorX
+                    val dz = eyeZ - anchorZ
+                    val sightDepth = ((eyeX - front.x) * dx + (eyeZ - front.z) * dz) / hypot(dx, dz)
+                    if (gap >= 0.06f) assertTrue("$label clips in front of the eye", sightDepth >= 0.06f - 1e-4f)
+                    if (sightDepth < 0.06f - 1e-4f) assertEquals(label, 0f, clearance, 1e-4f)
+                }
+            }
+        }
+    }
 
     @Test
     fun offCentreEyeCanSeeShineBesideWideHouse() {

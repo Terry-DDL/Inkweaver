@@ -49,8 +49,7 @@ internal class LifeFxLayer(
     private var glowHaloMat: UnlitMaterial? = null
     private var glowCenter = Vector3(0f, 0.9f, 0f)
     private var glowRadius = 0.8f
-    internal var glowBounds: ActBox? = null
-        private set
+    private var glowBounds: ActBox? = null
 
     // 2. PETALS: short fluttering blossom burst reusing FoliageBuilder.petal (capped at 2 bursts per world).
     private val petals = ArrayList<Entity>(PETAL_COUNT)
@@ -371,7 +370,7 @@ internal class LifeFxLayer(
     }
 
     /** The world-local viewer, measured in the same metres as the subject's mesh. */
-    internal fun subjectViewer(head: FloatArray?): Vector3? =
+    private fun subjectViewer(head: FloatArray?): Vector3? =
         head?.let { swellRoot.convertPositionFrom(Vector3(it[0], it[1], it[2]), group.rootEntity) }
 
     private fun animateRings(
