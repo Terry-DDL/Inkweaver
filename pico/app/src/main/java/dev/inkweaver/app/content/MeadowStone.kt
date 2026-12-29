@@ -1,8 +1,12 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.paint.MoodPalette
 import dev.inkweaver.app.paint.Noise
 import dev.inkweaver.app.paint.Painter
+import dev.inkweaver.app.paint.SkyCelestial
+import dev.inkweaver.app.paint.WorldLight
 import dev.inkweaver.app.touch.Press
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.dot
@@ -30,6 +34,58 @@ internal class StoneMesh(val positions: FloatArray, val colors: FloatArray, val 
 /** What lies round the stone, and so what grows on it. */
 internal enum class StoneLand { MEADOW, SAND, SEABED }
 
+/**
+ * The light of the world the stone is standing in, baked into its colours. A change of mood is a new [key], so noon and
+ * night are not the same rock.
+ */
+internal class StoneSky(
+    internal val gain: FloatArray,
+    private val rim: FloatArray,
+    val dir: FloatArray,
+    val night: Boolean,
+    val dusk: Boolean,
+    val sea: Boolean,
+    private val stamp: Int,
+) {
+    fun key() = stamp
+
+    /** Per-channel sRGB multiplier for a face that looks along [n]. Night stays blue; dusk warms only the lit side. */
+    fun shade(n: P3): FloatArray {
+        val light = if (sea) Painter.refractSeaLight(dir) else dir
+        val lit = (n.x * light[0] + n.y * light[1] + n.z * light[2]).coerceAtLeast(0f)
+        val fill = if (night) 0.22f else if (dusk) 0.38f else 0.48f
+        val body = fill + (1f - fill) * lit
+        val out = FloatArray(3) { body * gain[it] }
+        if (night) {
+            val graze = lit * (1f - lit) * 4f
+            for (i in 0..2) out[i] += 0.2f * graze * rim[i]
+        } else if (dusk) {
+            val warm = lit * 0.28f
+            for (i in 0..2) out[i] = out[i] * (1f - warm) + rim[i] * warm
+        }
+        for (i in 0..2) out[i] = out[i].coerceIn(0f, 1f)
+        return out
+    }
+
+    companion object {
+        val NOON: StoneSky = of(MoodPalette.of(Mood.NOON), SkyCelestial.sunDirFor(Mood.NOON))
+        val DUSK: StoneSky = of(MoodPalette.of(Mood.DUSK), SkyCelestial.sunDirFor(Mood.DUSK))
+        val NIGHT: StoneSky = of(MoodPalette.of(Mood.NIGHT), SkyCelestial.sunDirFor(Mood.NIGHT))
+
+        fun of(palette: MoodPalette, sunDir: FloatArray): StoneSky {
+            val len = hypot(sunDir[0], hypot(sunDir[1], sunDir[2])).coerceAtLeast(1e-6f)
+            val dir = floatArrayOf(sunDir[0] / len, sunDir[1] / len, sunDir[2] / len)
+            val kind = if (palette.water != null) 2 else if (palette.sand) 1 else 0
+            fun q(c: Float) = ((c + 1f) * 3.5f).toInt().coerceIn(0, 6)
+            val stamp = (palette.mood.ordinal * 3 + kind) * 512 + q(dir[0]) * 64 + q(dir[1]) * 8 + q(dir[2])
+            return StoneSky(
+                WorldLight.moodScale(palette).copyOf(), WorldLight.rimTint(palette).copyOf(), dir,
+                WorldLight.isNight(palette), WorldLight.isDusk(palette), palette.water != null, stamp,
+            )
+        }
+    }
+}
+
 internal object StoneShapes {
     /** The flat top's half width and half depth, and how deep the rock goes under it, in the stone's own metres. */
     const val HALF_WIDE_M = 0.27f
@@ -41,20 +97,22 @@ internal object StoneShapes {
     const val THINGS = 1.35f
     const val POT_HIGH_M = 0.11f
     private const val TAU = (2 * PI).toFloat()
-    /** Height and width, as a share of the top's, from the rim down to the point. */
-    private val UNDER = listOf(0f to 1f, -0.035f to 1.03f, -0.09f to 0.8f, -0.17f to 0.56f, -0.25f to 0.3f, -DEPTH_M to 0.02f)
-    private const val SIDES = 28
-    private const val BLADES = 110
-    private val MIST = listOf(floatArrayOf(-0.16f, -0.2f, 0.14f, 0.24f), floatArrayOf(0.14f, -0.28f, 0.1f, 0.27f), floatArrayOf(0.02f, -0.36f, 0.05f, 0.2f))
+    /** Eight big faces. Each layer is turned so the wide face is not the one above it, and the widths are not a cone. */
+    private const val SHELVES = 8
+    private val JAG = floatArrayOf(1.05f, 0.78f, 1.12f, 0.70f, 0.98f, 0.82f, 1.16f, 0.74f)
+    private val SHELF_Y = floatArrayOf(0f, -0.05f, -0.11f, -0.175f, -0.245f)
+    private val SHELF_R = floatArrayOf(1f, 1.07f, 0.74f, 0.90f, 0.50f)
+    private val SHELF_T = floatArrayOf(0f, 0.55f, 1.15f, 0.35f, 1.70f)
+    private val ONE = floatArrayOf(1f, 1f, 1f)
 
     private class Build {
         val points = ArrayList<Float>()
         val colors = ArrayList<Float>()
         val faces = ArrayList<Int>()
         val count get() = points.size / 3
-        fun point(x: Float, y: Float, z: Float, c: FloatArray, shade: Float = 1f, alpha: Float = 1f): Int {
+        fun point(x: Float, y: Float, z: Float, c: FloatArray, shade: FloatArray = ONE, alpha: Float = 1f): Int {
             points.add(x); points.add(y); points.add(z)
-            for (i in 0..2) colors.add(Painter.linear((c[i] * shade).coerceIn(0f, 1f)))
+            for (i in 0..2) colors.add(Painter.linear((c[i] * shade[i]).coerceIn(0f, 1f)))
             colors.add(alpha)
             return count - 1
         }
@@ -62,15 +120,10 @@ internal object StoneShapes {
         fun mesh() = StoneMesh(points.toFloatArray(), colors.toFloatArray(), faces.toIntArray())
     }
 
-    private operator fun FloatArray.component4() = this[3]
-
     private fun mix(a: FloatArray, b: FloatArray, k: Float) = FloatArray(3) { Painter.mix(a[it], b[it], k.coerceIn(0f, 1f)) }
 
-    /** How bright a face that looks along [n] is under [light]. */
-    private fun lit(n: P3, light: FloatArray) = 0.7f + 0.42f * (n.x * light[0] + n.y * light[1] + n.z * light[2]).coerceAtLeast(0f) + 0.1f * n.y
-
     /** A ring of [sides] points, [rows] of them from the foot up; the last row closes at the middle. */
-    private fun Build.turned(sides: Int, rows: List<Pair<Float, Float>>, at: (Float, Float, Float) -> P3, colour: (P3, P3, Int) -> Pair<FloatArray, Float>) {
+    private fun Build.turned(sides: Int, rows: List<Pair<Float, Float>>, at: (Float, Float, Float) -> P3, colour: (P3, P3, Int) -> Pair<FloatArray, FloatArray>) {
         val places = rows.map { (y, r) -> List(sides) { at(TAU * it / sides, y, r) } }
         val base = count
         for ((row, ring) in places.withIndex()) for ((i, p) in ring.withIndex()) {
@@ -87,86 +140,237 @@ internal object StoneShapes {
     }
 
     /**
-     * The small floating rock: grass on its flat top, which lies at height 0, rock that narrows to a point under it,
-     * and tufts that stand and hang round the rim.
+     * A small piece of cliff: a few shelves, three broken points under them, and a low moss cushion. [sky] is the world
+     * it floats in. Nothing on it stands higher than the pot.
      */
-    fun stone(land: StoneLand, light: FloatArray = Painter.LIGHT): StoneMesh {
+    fun stone(land: StoneLand, sky: StoneSky = StoneSky.NOON): StoneMesh {
         val b = Build()
-        val rock = Painter.rgb(if (land == StoneLand.SAND) 0x8d7457 else if (land == StoneLand.SEABED) 0x3f6670 else 0x55697a)
-        val deep = Painter.rgb(if (land == StoneLand.SAND) 0x4d3d2c else 0x24303f)
-        val low = Painter.rgb(if (land == StoneLand.SAND) 0xb39a5c else if (land == StoneLand.SEABED) 0x2c6a58 else 0x4d8a2c)
-        val tip = Painter.rgb(if (land == StoneLand.SAND) 0xe2cd8a else if (land == StoneLand.SEABED) 0x74b08a else 0xa9d34f)
+        val meadow = land == StoneLand.MEADOW
+        val sand = land == StoneLand.SAND
+        val rock = Painter.rgb(if (sand) 0xc4a882 else if (meadow) 0x5c6b78 else 0x3e555c)
+        val deep = Painter.rgb(if (sand) 0x6e5840 else if (meadow) 0x2a333c else 0x1c2c32)
+        val edge = Painter.rgb(if (sand) 0xe4d2b4 else if (meadow) 0x8d9aa6 else 0x6d858c)
+        val lichen = Painter.rgb(if (sand) 0x8a7a48 else if (meadow) 0x7d8450 else 0x4a6048)
+        val mossDeep = Painter.rgb(if (sand) 0x6a5c38 else if (meadow) 0x3f5a35 else 0x2a4038)
+        val mossMid = Painter.rgb(if (sand) 0x7a6840 else if (meadow) 0x527040 else 0x3a5040)
+        val leaf = Painter.rgb(if (sand) 0x6e5c38 else if (meadow) 0x3e5c34 else 0x345448)
+        val hair = Painter.rgb(if (sand) 0x5a4a30 else if (meadow) 0x2a3a28 else 0x243830)
+        val wood = Painter.rgb(0x3c2e24)
+        val needle = Painter.rgb(0x314832)
+        val petal = Painter.rgb(0xd4c4ae)
+        val heart = Painter.rgb(0xc4a090)
 
-        fun rim(a: Float) = 0.93f + 0.16f * Noise.value(cos(a) * 3f + 7f, 0.3f, sin(a) * 3f)
-        val rings = UNDER.mapIndexed { row, (y, r) ->
-            List(SIDES) {
-                val a = TAU * it / SIDES
-                val rough = if (row == 0) 1f else 0.68f + 0.64f * Noise.value(cos(a) * 3.5f, row * 2.3f, sin(a) * 3.5f)
-                val wide = r * rim(a) * rough
-                val high = if (row == 0) y else y * (0.85f + 0.3f * Noise.value(sin(a) * 5f, row * 1.7f, cos(a) * 5f))
-                P3(cos(a) * wide * HALF_WIDE_M, high, -sin(a) * wide * HALF_DEEP_M)
+        fun rockColour(m: P3, n: P3): FloatArray {
+            val grain = Noise.value(m.x * 19f, m.y * 23f, m.z * 19f)
+            var colour = mix(rock, deep, (-m.y / DEPTH_M).coerceIn(0f, 1f) * 0.82f + (grain - 0.5f) * 0.22f)
+            if (m.y > -0.09f && grain > 0.64f) colour = mix(colour, lichen, 0.42f)
+            if (m.y > -0.06f) colour = mix(colour, edge, 0.22f + 0.5f * n.y.coerceIn(0f, 1f))
+            return colour
+        }
+
+        fun contact(p: P3, shade: FloatArray): FloatArray {
+            val near = listOf(StoneThings.POT, StoneThings.SEAL, StoneThings.SCROLL).any {
+                hypot(p.x - it.x, p.z - it.z) < 0.07f && p.y > -0.04f
+            }
+            val under = p.y > -0.02f && hypot(p.x / HALF_WIDE_M, p.z / HALF_DEEP_M) < 0.55f
+            if (!near && !under) return shade
+            return FloatArray(3) {
+                val cool = if (it == 0) 0.90f else if (it == 2) 1.06f else 0.96f
+                (shade[it] * 0.68f * cool).coerceIn(0f, 1f)
             }
         }
-        // Every face of the rock has its own colour, so that its edges are sharp.
-        fun facet(p: P3, q: P3, r: P3) {
-            val n = (q - p).cross(r - p).unit() ?: P3(0f, -1f, 0f)
-            val m = (p + q + r) * (1f / 3f)
-            val colour = mix(rock, deep, -m.y / DEPTH_M + 0.7f * (Noise.value(m.x * 19f, m.y * 23f, m.z * 19f) - 0.5f))
-            val shade = lit(n, light)
-            b.face(b.point(p.x, p.y, p.z, colour, shade), b.point(q.x, q.y, q.z, colour, shade), b.point(r.x, r.y, r.z, colour, shade))
-        }
-        for (row in 0 until rings.lastIndex) for (i in 0 until SIDES) {
-            val j = (i + 1) % SIDES
-            facet(rings[row][i], rings[row + 1][i], rings[row + 1][j])
-            facet(rings[row][i], rings[row + 1][j], rings[row][j])
-        }
-        // The top, brighter in its middle.
-        val middle = b.point(0f, 0f, 0f, mix(low, tip, 0.55f))
-        val edge = rings[0].mapIndexed { i, p -> b.point(p.x, p.y, p.z, mix(low, tip, 0.4f * Noise.value(i * 0.9f, 0f, 2f))) }
-        for (i in 0 until SIDES) b.face(middle, edge[i], edge[(i + 1) % SIDES])
 
-        for (i in 0 until BLADES) {
-            fun dice(k: Int) = Noise.value(i * 7.31f + k * 3.17f, k * 1.93f, i * 0.57f)
-            val a = TAU * (i + dice(1)) / BLADES
+        fun corner(p: P3, colour: FloatArray, shade: FloatArray) = b.point(p.x, p.y, p.z, colour, shade)
+
+        fun tri(p: P3, q: P3, r: P3, colour: FloatArray, shade: FloatArray) {
+            b.face(corner(p, colour, shade), corner(q, colour, shade), corner(r, colour, shade))
+        }
+
+        fun both(p: P3, q: P3, r: P3, colour: FloatArray, shade: FloatArray) {
+            tri(p, q, r, colour, shade); tri(p, r, q, colour, shade)
+        }
+
+        val rings = List(SHELF_Y.size) { row ->
+            List(SHELVES) { i ->
+                val a = TAU * i / SHELVES + SHELF_T[row]
+                val rough = 0.94f + 0.10f * Noise.value(cos(a) * 2.2f + SHELF_T[row], row * 1.7f, sin(a) * 2.2f)
+                val wide = SHELF_R[row] * JAG[i] * rough
+                val lip = if (row == 0) 0.006f * (Noise.value(cos(a) * 6f, 0.2f, sin(a) * 6f) - 0.35f) else 0f
+                P3(cos(a) * wide * HALF_WIDE_M, SHELF_Y[row] + lip, -sin(a) * wide * HALF_DEEP_M)
+            }
+        }
+        for (row in 0 until rings.lastIndex) for (i in 0 until SHELVES) {
+            val j = (i + 1) % SHELVES
+            val a = rings[row][i]; val down = rings[row + 1][i]; val c = rings[row + 1][j]; val d = rings[row][j]
+            val n = (down - a).cross(d - a).unit() ?: P3(0f, -1f, 0f)
+            val m = (a + down + c + d) * 0.25f
+            val colour = rockColour(m, n)
+            val shade = contact(m, sky.shade(n))
+            val long = hypot(a.x - down.x, hypot(a.y - down.y, a.z - down.z))
+            if (long > 0.05f && Noise.value(m.x * 11f, m.y * 17f, m.z * 11f) > 0.72f) {
+                val mid = (a + down) * 0.5f
+                val dark = mix(colour, deep, 0.72f)
+                val dim = FloatArray(3) { (shade[it] * 0.58f).coerceIn(0f, 1f) }
+                val ia = corner(a, colour, shade); val ib = corner(down, colour, shade)
+                val ic = corner(c, colour, shade); val id = corner(d, colour, shade)
+                val im = corner(mid, dark, dim)
+                b.face(ia, im, ic); b.face(im, ib, ic); b.face(ia, ic, id)
+            } else {
+                tri(a, down, c, colour, shade); tri(a, c, d, colour, shade)
+            }
+        }
+        val tips = listOf(P3(-0.09f, -DEPTH_M, 0.02f), P3(0.015f, -DEPTH_M * 0.98f, -0.035f), P3(0.10f, -DEPTH_M, 0f))
+        val tipOf = intArrayOf(0, 0, 0, 1, 1, 1, 2, 2)
+        val last = rings.last()
+        for (i in 0 until SHELVES) {
+            val j = (i + 1) % SHELVES
+            val tip = tips[tipOf[i]]
+            val n = (tip - last[i]).cross(last[j] - last[i]).unit() ?: P3(0f, -1f, 0f)
+            val colour = mix(deep, rock, 0.25f)
+            tri(last[i], tip, last[j], colour, sky.shade(n))
+            if (tipOf[i] != tipOf[j]) {
+                val other = tips[tipOf[j]]
+                tri(tip, last[j], other, colour, sky.shade(n))
+            }
+        }
+
+        class Pad(val p: P3, val pigment: FloatArray)
+        val centre = Pad(
+            P3(0.01f * Noise.value(1f, 2f, 3f), 0.016f + 0.008f * Noise.value(2f, 3f, 4f), -0.008f),
+            mossMid,
+        )
+        val pads = List(2) { row ->
+            List(SHELVES) { i ->
+                val a = TAU * i / SHELVES + 0.17f * row
+                val nse = Noise.value(cos(a) * 4f + row, 1.7f, sin(a) * 4f)
+                val rad = if (row == 0) 0.42f + 0.16f * nse else 0.78f + 0.2f * nse
+                val bare = nse < 0.38f && row == 1
+                val high = if (bare) 0f else (0.004f + 0.018f * nse) * (if (row == 0) 1f else 0.55f)
+                val p = P3(cos(a) * rad * JAG[i] * 0.86f * HALF_WIDE_M, high.coerceIn(0f, 0.026f), -sin(a) * rad * JAG[i] * 0.86f * HALF_DEEP_M)
+                Pad(p, if (bare) mix(rock, edge, 0.3f) else mix(mossDeep, mossMid, nse))
+            }
+        }
+        fun cap(u: Pad, v: Pad, w: Pad) {
+            val n = (v.p - u.p).cross(w.p - u.p).unit() ?: P3(0f, 1f, 0f)
+            val shade = contact((u.p + v.p + w.p) * (1f / 3f), sky.shade(n))
+            b.face(corner(u.p, u.pigment, shade), corner(v.p, v.pigment, shade), corner(w.p, w.pigment, shade))
+        }
+        for (i in 0 until SHELVES) cap(centre, pads[0][i], pads[0][(i + 1) % SHELVES])
+        for (i in 0 until SHELVES) {
+            val j = (i + 1) % SHELVES
+            cap(pads[0][i], pads[1][i], pads[1][j]); cap(pads[0][i], pads[1][j], pads[0][j])
+        }
+
+        fun frond(foot: P3, mid: P3, tip: P3, wide: Float) {
+            val shade = sky.shade(P3(0.15f, 0.85f, 0.25f))
+            fun side(from: P3, to: P3, w: Float): P3 {
+                val d = to - from
+                val s = P3(-d.z, 0f, d.x)
+                val l = hypot(s.x, s.z).coerceAtLeast(1e-4f)
+                return P3(s.x / l * w, 0f, s.z / l * w)
+            }
+            val s0 = side(foot, mid, wide)
+            both(foot - s0, foot + s0, mid, leaf, shade)
+            both(mid - side(mid, tip, wide * 0.35f), mid + side(mid, tip, wide * 0.35f), tip, mix(leaf, mossDeep, 0.35f), shade)
+        }
+        if (meadow) {
+            frond(P3(0.07f, 0.01f, 0.03f), P3(0.11f, 0.04f, 0.06f), P3(0.14f, 0.072f, 0.08f), 0.012f)
+            frond(P3(0.09f, 0.008f, -0.02f), P3(0.13f, 0.028f, 0.0f), P3(0.15f, 0.046f, 0.02f), 0.008f)
+            frond(P3(0.05f, 0.01f, 0.07f), P3(0.08f, 0.05f, 0.10f), P3(0.10f, 0.088f, 0.12f), 0.014f)
+            val up = sky.shade(P3(0f, 1f, 0.1f))
+            for (i in 0 until 5) {
+                val ang = TAU * Noise.value(i * 1.9f + 2f, 0.4f, 6f)
+                val rad = 0.2f + 0.48f * Noise.value(4f, i * 2.3f, 1f)
+                val at = P3(cos(ang) * rad * HALF_WIDE_M * 0.62f, 0.02f + 0.008f * Noise.value(i.toFloat(), 5f, 2f), -sin(ang) * rad * HALF_DEEP_M * 0.62f)
+                val stem = at + P3(0f, 0.01f, 0f)
+                for (k in 0 until 3) {
+                    val a = ang + TAU * k / 3f
+                    val tip = at + P3(cos(a) * 0.011f, 0.006f, -sin(a) * 0.011f)
+                    both(at, stem, tip, if (k == 1) heart else petal, up)
+                }
+            }
+            val trunk = sky.shade(P3(-0.3f, 0.4f, -0.4f))
+            val root = P3(-0.07f, 0.01f, -0.04f)
+            val bend = P3(-0.10f, 0.046f, -0.065f)
+            val top = P3(-0.125f, 0.08f, -0.09f)
+            both(root, root + P3(0.006f, 0f, 0.004f), bend, wood, trunk)
+            both(bend, bend + P3(0.005f, 0f, -0.004f), top, wood, trunk)
+            both(top, top + P3(-0.02f, 0.008f, -0.01f), top + P3(-0.01f, 0.012f, 0.012f), needle, sky.shade(P3(-0.2f, 0.7f, -0.4f)))
+            both(top, top + P3(0.012f, 0.006f, -0.016f), top + P3(-0.008f, 0.01f, -0.008f), needle, sky.shade(P3(-0.4f, 0.6f, -0.2f)))
+        } else {
+            val foot = if (sand) P3(0.06f, 0.008f, 0.02f) else P3(-0.04f, 0.008f, 0.03f)
+            frond(foot, foot + P3(0.03f, 0.025f, 0.02f), foot + P3(0.045f, 0.05f, 0.03f), 0.008f)
+            frond(foot + P3(0.02f, 0f, -0.03f), foot + P3(0.04f, 0.02f, -0.02f), foot + P3(0.05f, 0.036f, -0.01f), 0.006f)
+        }
+
+        fun hang(index: Int, shift: Float, drop: Float) {
+            val foot = rings[0][index]
+            val a = TAU * index / SHELVES
             val out = P3(cos(a), 0f, -sin(a))
-            val wide = rim(a) * (0.93f + 0.07f * dice(2))
-            val foot = P3(cos(a) * wide * HALF_WIDE_M, -0.004f, -sin(a) * wide * HALF_DEEP_M)
-            // Every third one hangs over the edge; in front they are short and hide nothing.
-            val hangs = i % 3 == 0
-            val high = if (hangs) -(0.04f + 0.07f * dice(3)) else (0.02f + 0.05f * dice(3)) * (if (out.z > 0.4f) 0.45f else 1f)
-            val side = P3(-out.z, 0f, out.x) * (0.006f + 0.005f * dice(4))
-            val end = foot + out * (0.012f + 0.03f * dice(5)) + P3(0f, high, 0f)
-            val at = listOf(foot - side, foot + side, end).mapIndexed { n, p -> b.point(p.x, p.y, p.z, if (n < 2) low else tip) }
-            b.face(at[0], at[1], at[2]); b.face(at[0], at[2], at[1])
+            val along = P3(-out.z, 0f, out.x) * shift
+            val from = foot + along + P3(0f, -0.012f, 0f)
+            val side = P3(-out.z, 0f, out.x) * 0.0035f
+            val tip = from + out * 0.018f + P3(0f, -drop, 0f)
+            both(from - side, from + side, tip, hair, sky.shade(P3(out.x, -0.35f, out.z)))
+        }
+        if (meadow) {
+            hang(1, -0.012f, 0.055f); hang(1, 0.014f, 0.04f)
+            hang(3, -0.016f, 0.07f); hang(3, 0f, 0.05f); hang(3, 0.015f, 0.078f)
+            hang(7, -0.01f, 0.048f); hang(7, 0.013f, 0.062f)
+        } else {
+            hang(1, -0.01f, 0.035f); hang(3, 0.012f, 0.028f)
         }
         return b.mesh()
     }
 
-    /** A little mist under the rock: soft flat clouds that are nothing at their rims. */
-    fun mist(): StoneMesh {
+    /** Two thin veils behind the pot, the seal and the scroll. They take the colour of the hour and die at the ends. */
+    fun mist(sky: StoneSky = StoneSky.NOON): StoneMesh {
         val b = Build()
-        val white = Painter.rgb(0xf4f7fa)
-        val sides = 20
-        for (cloud in MIST) {
-            val (x, y, z, wide) = cloud
-            val middle = b.point(x, y, z, white, alpha = 0.5f)
-            val rim = List(sides) { val a = TAU * it / sides; b.point(x + cos(a) * wide, y + sin(a) * wide * 0.28f, z - sin(a) * wide * 0.3f, white, alpha = 0f) }
-            for (i in 0 until sides) b.face(middle, rim[i], rim[(i + 1) % sides])
+        val tint = Painter.rgb(if (sky.night) 0xc5d0dc else if (sky.dusk) 0xf0e4d8 else 0xf4f7fa)
+        val white = FloatArray(3) { (tint[it] * sky.gain[it]).coerceIn(0f, 1f) }
+        fun veil(y: Float, z: Float, x0: Float, x1: Float, bow: Float) {
+            val steps = 6
+            for (i in 0 until steps) {
+                val t0 = i / steps.toFloat(); val t1 = (i + 1) / steps.toFloat()
+                fun at(t: Float, high: Float): P3 {
+                    val x = x0 + (x1 - x0) * t
+                    val fade = 4f * t * (1f - t)
+                    return P3(x, y + high + bow * 0.15f * fade, z + bow * fade)
+                }
+                val fade = 4f * ((t0 + t1) * 0.5f) * (1f - (t0 + t1) * 0.5f)
+                val alpha = 0.34f * fade
+                val a = b.point(at(t0, 0f).x, at(t0, 0f).y, at(t0, 0f).z, white, alpha = alpha * 0.25f)
+                val c = b.point(at(t1, 0f).x, at(t1, 0f).y, at(t1, 0f).z, white, alpha = alpha * 0.25f)
+                val d = b.point(at(t1, 0.016f).x, at(t1, 0.016f).y, at(t1, 0.016f).z, white, alpha = alpha)
+                val e = b.point(at(t0, 0.016f).x, at(t0, 0.016f).y, at(t0, 0.016f).z, white, alpha = alpha)
+                b.face(a, c, d); b.face(a, d, e)
+            }
         }
+        veil(-0.16f, -0.15f, -0.22f, 0.20f, 0.03f)
+        veil(-0.26f, -0.09f, -0.10f, 0.18f, 0.018f)
         return b.mesh()
     }
 
-    /** The celadon pot: open, with a dark inside; its foot at the origin. */
-    fun pot(light: FloatArray = Painter.LIGHT): StoneMesh {
+    /** The celadon pot: a thin lip, lighter where the wall is thin, foot at the origin. */
+    fun pot(sky: StoneSky = StoneSky.NOON): StoneMesh {
         val b = Build()
         val glaze = Painter.rgb(0x8fc4ab)
-        val inside = Painter.rgb(0x2f5246)
+        val body = Painter.rgb(0x7eae98)
+        val thin = Painter.rgb(0xa9cfc0)
+        val inside = Painter.rgb(0x2a4a40)
+        val light = if (sky.sea) Painter.refractSeaLight(sky.dir) else sky.dir
         val rows = listOf(
-            0f to 0.001f, 0f to 0.03f, 0.012f to 0.04f, 0.05f to 0.043f, 0.085f to 0.035f, 0.1f to 0.034f,
-            POT_HIGH_M to 0.04f, POT_HIGH_M to 0.033f, 0.05f to 0.033f, 0.012f to 0.028f, 0.012f to 0.001f,
+            0f to 0.001f, 0f to 0.028f, 0.010f to 0.039f, 0.048f to 0.043f, 0.080f to 0.034f, 0.100f to 0.030f,
+            POT_HIGH_M to 0.037f, POT_HIGH_M to 0.034f, 0.050f to 0.031f, 0.014f to 0.026f, 0.014f to 0.001f,
         )
         b.turned(16, rows, at = { a, y, r -> P3(cos(a) * r, y, -sin(a) * r) }) { p, n, row ->
-            if (row >= 8) inside to 1f else mix(glaze, inside, (0.05f - p.y) * 6f) to lit(n, light) + 0.06f
+            val shade = sky.shade(n)
+            if (row >= 8) return@turned inside to shade
+            val nd = (n.x * light[0] + n.y * light[1] + n.z * light[2]).coerceIn(0f, 1f)
+            var pigment = mix(body, glaze, (p.y / POT_HIGH_M).coerceIn(0f, 1f))
+            if (row == 6 || row == 7) pigment = mix(pigment, thin, 0.72f)
+            if (nd > 0.62f) pigment = mix(pigment, thin, ((nd - 0.62f) / 0.38f) * 0.32f)
+            pigment to shade
         }
         return b.mesh()
     }

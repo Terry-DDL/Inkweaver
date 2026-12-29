@@ -31,16 +31,19 @@ class StoneTest {
         for (land in StoneLand.entries) {
             val stone = StoneShapes.stone(land)
             val pot = StoneShapes.pot()
-            assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 6_000)
-            for (mesh in listOf(stone, pot, StoneShapes.mist())) {
+            val mist = StoneShapes.mist()
+            val all = stone.triangles + pot.triangles + mist.triangles
+            assertTrue("$all", all < 2_600)
+            for (mesh in listOf(stone, pot, mist)) {
                 assertEquals(mesh.positions.size / 3 * 4, mesh.colors.size)
                 assertTrue(mesh.indices.all { it in 0 until mesh.positions.size / 3 })
             }
             val p = points(stone)
             assertTrue("grass stands only a little over its top", p.maxOf { it.y } in 0.02f..0.1f)
-            assertEquals("it narrows to a point under it", -StoneShapes.DEPTH_M, p.minOf { it.y }, 0.06f)
+            assertEquals("it narrows under it", -StoneShapes.DEPTH_M, p.minOf { it.y }, 0.06f)
             val low = p.filter { it.y < -StoneShapes.DEPTH_M * 0.8f }
-            assertTrue("point", low.maxOf { it.x } - low.minOf { it.x } < 0.1f)
+            val span = low.maxOf { it.x } - low.minOf { it.x }
+            assertTrue("broken points: $span", span in 0.12f..0.30f)
             val wide = (p.maxOf { it.x } - p.minOf { it.x }) * StoneShapes.SIZE
             assertTrue("about a third of a metre: $wide", wide in 0.28f..0.42f)
         }
