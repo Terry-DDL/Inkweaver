@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
 import androidx.compose.runtime.withFrameNanos
+import com.pico.spatial.core.ecs.OpacityControllerComponent
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -32,6 +33,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** The character each seal carries. */
 internal val SealKind.sign: String get() = if (this == SealKind.FIRST) "\u5165" else "\u6B78"
@@ -188,6 +191,38 @@ internal class DeskSeals {
         return PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(BOUND_M, BOUND_M, BOUND_M)))
     }
 
+    private val glowInk by lazy {
+        PaintedBatchRenderer.makeMaterial(
+            tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
+            culling = MaterialCullingMode.BACK, depthWrite = false, opacity = 1f,
+        ).also { materials += it }
+    }
+
+    /**
+     * The light of what comes next, in the shape of the thing itself ([glowShell]): hang it where the thing's mesh hangs.
+     * [width] is in that mesh's metres; [desk] is the group the desk is painted in. Off until it is its turn.
+     */
+    fun light(name: String, positions: FloatArray, indices: IntArray, width: Float, desk: DrawOrderGroup): Entity {
+        val shell = glowShell(positions, indices, width)
+        val count = shell.alphas.size
+        val at = List(count) { Vector3(shell.positions[it * 3], shell.positions[it * 3 + 1], shell.positions[it * 3 + 2]) }
+        val model = MeshModel(
+            positions = at, triangleIndices = shell.indices.toList(), normals = null, uv0 = List(count) { Vector2(0f, 0f) },
+            colors = List(count) { Color4(1f, 0.8f, 0.5f, shell.alphas[it]) },
+        )
+        val group = Entity().apply { setName("InkNextGlow$name") }
+        add(group, "NextGlow$name", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = glowInk, order = 97)
+        // Painted after the desk, which would otherwise paint over what stands before it.
+        group.getChildren().forEach { it.components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(desk, 99) }
+        group.enabled = false
+        return group
+    }
+
+    /** It breathes slowly and never goes out; [arrived] is 0 when its turn begins. */
+    fun breathe(seconds: Float, arrived: Float) {
+        glowInk.setOpacity(arrived * (0.78f + 0.22f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
+    }
+
     fun bowl(): Entity {
         val group = Entity().apply { setName("InkWaterBowl") }
         add(group, "BowlFoot", PaperDeskProp.buildDiscY(0.022f, 0.008f, 0x6d7f86, 0x9fb0b4, segs = 24), Vector3(0f, 0.004f, 0f))
@@ -241,7 +276,17 @@ internal class DeskSeals {
         const val HALF_M = 0.0275f
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
-            }
+        private const val BREATH_S = 2.8f
+    }
+}
+
+/** A thing and all that hangs on it, [share] of the way there: at 0 it is not drawn at all. */
+internal fun Entity.there(share: Float) {
+    val part = share.coerceIn(0f, 1f)
+    enabled = part > 0.02f
+    if (components[OpacityControllerComponent::class.java]?.opacity != part) {
+        components[OpacityControllerComponent::class.java] = OpacityControllerComponent(part)
+    }
 }
 
 /** Stands a small thing at [x], [y], [z], tipped by [pitch], turned by [yaw] and leaned by [roll] degrees. */

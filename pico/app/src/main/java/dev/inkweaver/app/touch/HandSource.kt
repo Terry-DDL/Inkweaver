@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.DataProvider
+import com.pico.spatial.tracking.controller.ControllerPose
+import com.pico.spatial.tracking.controller.ControllerTrackingProvider
 import com.pico.spatial.tracking.hand.HandAim
 import com.pico.spatial.tracking.hand.HandJoint as PicoJoint
 import com.pico.spatial.tracking.hand.HandPinch
@@ -22,10 +24,29 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     private var active = false
     private var started = false
     private var lastData: HandTrackingData? = null
+    private var controllers: ControllerTrackingProvider? = null
+
+    /** Where the pointer of a controller (in the emulator: the mouse) goes, the right one first; null without any. */
+    fun pointer(): HandRay? = try {
+        val data = controllers?.takeIf { it.state == DataProvider.State.STARTED }?.latestData
+        data?.right.ray() ?: data?.left.ray()
+    } catch (_: RuntimeException) {
+        null
+    } catch (_: LinkageError) {
+        null
+    }
 
     fun start() {
         if (active) return
         active = true
+        try {
+            controllers = ControllerTrackingProvider()
+                .takeIf { it.supportState != DataProvider.SupportState.DEVICE_NOT_SUPPORTED }?.also { it.start() }
+        } catch (_: RuntimeException) {
+            controllers = null
+        } catch (_: LinkageError) {
+            controllers = null
+        }
         try {
             val candidate = HandTrackingProvider()
             if (candidate.supportState == DataProvider.SupportState.DEVICE_NOT_SUPPORTED) return
@@ -33,9 +54,9 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
             if (hasPermission()) startProvider(candidate)
             else requestPermissionOnce()
         } catch (_: RuntimeException) {
-            close()
+            stopHands()
         } catch (_: LinkageError) {
-            close()
+            stopHands()
         }
     }
 
@@ -61,16 +82,27 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
                 right.sample(data?.right.points(), nowMs, data?.rightPinch.readyValue(), data?.rightAim.ray()),
             )
         } catch (_: RuntimeException) {
-            close()
+            stopHands()
             Hands()
         } catch (_: LinkageError) {
-            close()
+            stopHands()
             Hands()
         }
     }
 
     override fun close() {
         active = false
+        try {
+            controllers?.stop()
+        } catch (_: RuntimeException) {
+        } catch (_: LinkageError) {
+        }
+        controllers = null
+        stopHands()
+    }
+
+    /** Hands that fail take nothing of the pointer with them. */
+    private fun stopHands() {
         stopProvider()
         provider = null
     }
@@ -132,6 +164,13 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
         val pose = this?.takeIf { it.isReady }?.aimPose ?: return null
         val direction = pose.rotation.rotateVector(Vector3(0f, 0f, -1f)).point().unit() ?: return null
         return HandRay(pose.position.point().takeIf { it.finite() } ?: return null, direction)
+    }
+
+    /** A controller that lies at the origin was never found. */
+    private fun ControllerPose?.ray(): HandRay? {
+        val at = this?.position?.point()?.takeIf { it.finite() && it.length() > 0.01f } ?: return null
+        val direction = rotation.rotateVector(Vector3(0f, 0f, -1f)).point().unit() ?: return null
+        return HandRay(at, direction)
     }
 
     private fun Vector3.point() = P3(x, y, z)
