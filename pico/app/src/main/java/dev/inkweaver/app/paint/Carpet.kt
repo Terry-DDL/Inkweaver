@@ -287,7 +287,7 @@ internal object Ribbons {
             val far = Painter.step(10f, END - 3f, r)
             val tall = Painter.mix(LOW, TALL, drift * d.range(0.4f, 1f)) * d.range(0.55f, 1.35f) * (1f - 0.55f * far)
             // A cloud's shade or the light between two clouds, many metres wide.
-            val cloud = 0.84f + 0.32f * Painter.step(0.3f, 0.7f, Noise.value(x * 0.07f + 3f, 9.1f, z * 0.09f + 17f))
+            val cloud = 0.78f + 0.44f * Painter.step(0.3f, 0.7f, Noise.value(x * 0.07f + 3f, 9.1f, z * 0.09f + 17f))
             // Most tufts bend with the one wind, toward +x, each by its own measure.
             val bend = d.range(-0.9f, 0.9f)
             val blades = 4 + (d.next() * 5).toInt().coerceAtMost(4)
@@ -329,7 +329,7 @@ internal object Ribbons {
     private fun tipColour(under: FloatArray, drift: Float, facing: Float, low: Float, night: Boolean, cloud: Float, keep: Float): FloatArray {
         val lit = FloatArray(3) { under[it] * Painter.mix(if (night) NIGHT_DARK[it] else DARK[it], if (night) NIGHT_PALE[it] else PALE[it], drift) }
         if (night) {
-            val silver = 0.35f * facing * facing * facing * Painter.step(0.9f, 1.15f, cloud)
+            val silver = 0.45f * facing * facing * facing * Painter.step(0.9f, 1.15f, cloud)
             for (k in 0..2) lit[k] = Painter.mix(lit[k], SILVER[k], silver)
         } else {
             for (k in 0..2) lit[k] *= Painter.mix(1f, WARM[k], facing * (0.45f + 0.55f * low))
@@ -351,7 +351,7 @@ internal object Ribbons {
     private val WARM = floatArrayOf(1.2f, 1.08f, 0.82f)
     private val NIGHT_PALE = floatArrayOf(1.1f, 1.32f, 1.45f)
     private val NIGHT_DARK = floatArrayOf(0.82f, 0.94f, 1.06f)
-    private val SILVER = Painter.rgb(0x688d9a)
+    private val SILVER = Painter.rgb(0x8298a8)
 }
 
 /** What grows where, for the painted ground, the carpet, the ribbons and the flowers alike. The wind blows toward +x. */

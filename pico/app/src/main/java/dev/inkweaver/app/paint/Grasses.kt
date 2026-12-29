@@ -109,7 +109,7 @@ internal object Grasses {
         for (i in 0 until 6) {
             val a = i * 2.4f + d.range(-0.5f, 0.5f); val r = 0.55f * sqrt((i + 0.5f) / 6)
             val x = cos(a) * r; val z = sin(a) * r
-            val bend = d.range(-1.1f, 1.1f); val h = d.range(0.1f, 0.46f); val lean = h * d.range(0.3f, 0.8f)
+            val bend = d.range(-1.1f, 1.1f); val h = d.range(0.2f, 0.56f); val lean = h * d.range(0.3f, 0.8f)
             val face = d.range(0f, 3.14f); val sx = -sin(face) * 0.015f; val sz = cos(face) * 0.015f
             val dx = cos(bend) * lean; val dz = sin(bend) * lean
             val ink = mark(d)

@@ -198,7 +198,7 @@ class CarpetTest {
         val tufts = Ribbons.meshes(random.nextLong(), { _, _ -> true }, { _, _ -> 1f }, { _, _ -> 0f }, floatArrayOf(0.5f, 0.5f, 0.7f), night = true) { _, _ -> ground.copyOf() }
         for (mesh in tufts.map { it.mesh }) for (i in mesh.colors.indices step 3) {
             assertTrue("seed $seed yellow", mesh.colors[i + 2] >= mesh.colors[i + 1] * 0.95f && mesh.colors[i + 1] >= mesh.colors[i])
-            for (k in 0..2) assertTrue("seed $seed bright ${mesh.colors[i + k]}", mesh.colors[i + k] <= ground[k] + 0.3f)
+            for (k in 0..2) assertTrue("seed $seed bright ${mesh.colors[i + k]}", mesh.colors[i + k] <= ground[k] + 0.4f)
         }
     }
 
