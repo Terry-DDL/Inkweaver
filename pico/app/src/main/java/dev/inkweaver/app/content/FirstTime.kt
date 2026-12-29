@@ -36,7 +36,15 @@ internal class Learned(saved: Set<String>, private val save: (Set<String>) -> Un
         if (done.add(step.name)) save(done.toSet())
     }
 
+    private var finishedSeen = false
+
+    /** The sheet that lies on the desk. A blank one after a finished one is a new scroll taken. */
+    fun sheet(finished: Boolean, blank: Boolean) {
+        if (finished) finishedSeen = true else if (blank && finishedSeen) did(Step.SCROLL)
+    }
+
     fun forget() {
+        finishedSeen = false
         done.clear()
         save(emptySet())
     }

@@ -976,6 +976,9 @@ fun HomeStage(
             val handNew = being != null && !learned.has(Step.HAND)
             if (inkState.strokes.isNotEmpty() || active != null) learned.did(Step.DRAW)
             if (guide.brushUsed) learned.did(Step.BRUSH)
+            if (!isEntered && deskFlow.step == DeskStep.OPEN) {
+                learned.sheet(deskFlow.marks.any { it.kind == SealKind.SECOND }, deskFlow.marks.isEmpty() && inkState.strokes.isEmpty())
+            }
             // The way in is over: until then nothing glows, nothing is said and no time runs.
             val there = !frame.waitingInk && frame.bloomProgress >= 1f
             if (isEntered) {

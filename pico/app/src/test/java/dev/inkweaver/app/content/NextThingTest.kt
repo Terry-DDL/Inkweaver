@@ -60,6 +60,19 @@ class NextThingTest {
     }
 
     @Test
+    fun aNewScrollIsTakenWhenABlankSheetFollowsAFinishedOne() {
+        val learned = learned()
+        learned.sheet(finished = false, blank = true)
+        learned.sheet(finished = false, blank = false)
+        assertTrue("the first sheet of all is none", !learned.has(Step.SCROLL))
+        learned.sheet(finished = true, blank = false)
+        learned.sheet(finished = false, blank = false)
+        assertTrue("an unfinished one taken up again is not new", !learned.has(Step.SCROLL))
+        learned.sheet(finished = false, blank = true)
+        assertTrue(learned.has(Step.SCROLL))
+    }
+
+    @Test
     fun theLightGoesBetweenFifteenPercentAndFullOnceInItsPeriod() {
         val seen = (0..1300).map { pulse(it / 1000f) }
         assertEquals(0.15f, seen.min(), 0.001f)
