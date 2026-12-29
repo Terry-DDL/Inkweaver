@@ -36,6 +36,7 @@ import dev.inkweaver.app.touch.MotionSoundEmitter
 import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.Stand
+import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.Walker
 import kotlin.math.abs
 import kotlin.math.PI
@@ -236,6 +237,17 @@ internal class CreatureLife(
     var comesNearer = false
     private var seenSec = 0f
     private var shown = false
+    val drawnShown: Boolean get() = shown
+    var planningOpeningDescent = false
+    var openingRetreat: RigDrive.DescentRetreat? = null
+    var openingDescentTime = 0f; private set
+    private var openingMotorSec = 0f
+    val retreating: Boolean get() = openingDescentTime < (openingRetreat?.end ?: 0f)
+    private var retreatX = 0f
+    private var retreatZ = 0f
+    private var skinCenterX = 0f
+    private var skinCenterY = Float.NaN
+    private var skinCenterZ = 0f
     private var lookedBack = false
     /** Just set down elsewhere; whoever follows its path starts afresh. */
     var placed = false
@@ -244,7 +256,8 @@ internal class CreatureLife(
     /** What lives in the air or floats hangs where it was drawn and waves there, until it sets out. */
     private val hovering: Boolean get() = firstSeen && !setsOut && alive && (flyer || motion.carry == MotionCarry.FLOAT)
     /** Its head has turned, and it may set out. */
-    private val setsOut: Boolean get() = !firstSeen || seenSec >= HOLD_SEC + HEAD_FIRST_SEC
+    private val setsOut: Boolean
+        get() = !firstSeen || (!planningOpeningDescent && !retreating && seenSec >= HOLD_SEC + HEAD_FIRST_SEC)
 
     /** The picture plane of the drawing is turned to the person, a little aside so that depth shows. */
     private fun showAsDrawn(headX: Float, headZ: Float) {
@@ -299,26 +312,30 @@ internal class CreatureLife(
             // The one the world was made for is never too small to be made out.
             val size = if (comesNearer) max(stature!!, SMALLEST_SEEN) else stature!!
             goalScale = (size / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
-            // Where it will stand: far enough for its own size, near enough to be well seen.
-            resize(goalScale)
-            // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
-            val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
-            // A big one stands at least its own length off, or it would step back as soon as it is out.
-            val long = if (stature >= LifePlayer.BIG_STATURE) drawnLongest * goalScale + 0.3f else 0f
-            // A small one rests with its near side where it is seen whole, not only its middle.
-            val whole = player.comeDist(headX, headZ) + if (stature < SMALL) drawnLongest * goalScale * 0.5f else 0f
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long, whole)
-            resize(1f)
-            val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
-            goalX = headX - headX / d * away
-            goalZ = headZ - headZ / d * away
+            if (openingRetreat == null) {
+                // Where it will stand: far enough for its own size, near enough to be well seen.
+                resize(goalScale)
+                // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
+                val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
+                // A big one stands at least its own length off, or it would step back as soon as it is out.
+                val long = if (stature >= LifePlayer.BIG_STATURE) drawnLongest * goalScale + 0.3f else 0f
+                // A small one rests with its near side where it is seen whole, not only its middle.
+                val whole = player.comeDist(headX, headZ) + if (stature < SMALL) drawnLongest * goalScale * 0.5f else 0f
+                val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long, whole)
+                resize(1f)
+                val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
+                goalX = headX - headX / d * away
+                goalZ = headZ - headZ / d * away
+            }
         }
         walkSec = minOf(WALK_SEC, walkSec + dt)
         val p = walkSec / WALK_SEC
         val s = p * p * (3f - 2f * p)
-        val x = fromX + (goalX - fromX) * s; val z = fromZ + (goalZ - fromZ) * s
-        player.carry(x - homeX, z - homeZ)
-        homeX = x; homeZ = z
+        if (openingRetreat == null) {
+            val x = fromX + (goalX - fromX) * s; val z = fromZ + (goalZ - fromZ) * s
+            player.carry(x - homeX, z - homeZ)
+            homeX = x; homeZ = z
+        }
         resize(Math.pow(goalScale.toDouble(), s.toDouble()).toFloat())
     }
     /** True while it is close up against the person on purpose. */
@@ -551,6 +568,18 @@ internal class CreatureLife(
         homeX = x; homeZ = z; offsetX = x; offsetZ = z
     }
 
+    /** The ground body bends away from its drawn pivot. Move the life's anchor with its skin. */
+    fun followOpeningSkin(x: Float, y: Float, z: Float) {
+        val dx = x - skinCenterX
+        val dz = z - skinCenterZ
+        homeX += dx; homeZ += dz
+        offsetX += dx; offsetZ += dz
+        skinCenterX = x; skinCenterY = y; skinCenterZ = z
+    }
+
+    /** Where the touch volume sits above the floor, accounting for a body that has lain down. */
+    fun touchHeight(drawnY: Float): Float = offsetY + if (skinCenterY.isFinite()) skinCenterY else drawnY * scale
+
     private fun refreshObstacles() {
         val moved = homeX != obstacleHomeX || homeZ != obstacleHomeZ
         val shifted = homeX != 0f || homeZ != 0f
@@ -578,6 +607,9 @@ internal class CreatureLife(
         flight = null; beat = 0f; dip = 0f
         walked = false
         seenSec = 0f; shown = false; lookedBack = false
+        planningOpeningDescent = false; openingRetreat = null; openingDescentTime = 0f; retreatX = 0f; retreatZ = 0f
+        openingMotorSec = 0f
+        skinCenterX = 0f; skinCenterY = Float.NaN; skinCenterZ = 0f
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         refreshObstacles()
@@ -707,6 +739,17 @@ internal class CreatureLife(
         val prevX = offsetX; val prevZ = offsetZ
         // The first frame only measures the meshes; it is shown from the second on.
         if (firstSeen && !shown && head != null && dt > 0f && seenSec == 0f) showAsDrawn(headX, headZ)
+        val retreat = openingRetreat
+        if (retreat != null && openingDescentTime < retreat.end && dt > 0f) {
+            openingDescentTime = minOf(retreat.end, openingDescentTime + dt)
+            val shift = retreat.shift(openingDescentTime).coerceAtLeast(0f)
+            val x = retreat.nx * shift
+            val z = retreat.nz * shift
+            homeX += x - retreatX
+            homeZ += z - retreatZ
+            retreatX = x
+            retreatZ = z
+        }
         if (firstSeen && stands && head != null) seenSec += dt
         val held = holding
         // Once it has gone to its place it turns to them; what does not grow gets a moment to set out first.
@@ -717,7 +760,9 @@ internal class CreatureLife(
             if (!flyer) player.firstSight()
         }
         if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
-        refreshObstacles()
+        val guided = planningOpeningDescent || retreating
+        // The guided body uses its planned path. Refresh the motor's obstacle frame when it resumes.
+        if (!guided) refreshObstacles()
         player.own?.worldSec = timeSec
         walker?.let {
             // Use the breadth of its current stance to time the step out of the way.
@@ -733,7 +778,13 @@ internal class CreatureLife(
             it.step(dt, homeX + player.posX, homeZ + player.posZ, player.heading)
             if (it.resting) { run = null; player.leadEnd() } else player.lead(it.aimX - homeX, it.aimZ - homeZ)
         }
-        if (!held) player.advance(dt, headX - homeX, headZ - homeZ)
+        if (!held && !guided) {
+            val motorDt = if (retreat != null) {
+                openingMotorSec = minOf(0.5f, openingMotorSec + dt)
+                dt * TouchNumbers.ease(openingMotorSec / 0.5f)
+            } else dt
+            player.advance(motorDt, headX - homeX, headZ - homeZ)
+        }
         if (hovering) beat = nextBeat(dt)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow

@@ -1,15 +1,21 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.Walker
+import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.form.LegOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.ForkJoinPool
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -23,11 +29,21 @@ private const val SWING_DAMP = 0.35f
 private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
 private const val SECTORS = 24
+// Reserve 30 mm for the live head turn and breathing over the sampled neutral pose.
+private const val MAX_DESCENT_APPROACH = 0.27f
+private const val DESCENT_VIEW_MARGIN = 1.25f
+private const val DESCENT_MAX_SPEED = 3f
+private const val DESCENT_MAX_SPEED_CHANGE = 0.25f
 /** Strokes a second of a tail or of a creeping body, at an even temper. */
 private const val STROKES = 0.7f
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
+internal class RigDrive(
+    private val prepared: PreparedPartRig?,
+    private val pivotX: Float = 0f,
+    private val pivotZ: Float = 0f,
+    private val descentExecutor: Executor = ForkJoinPool.commonPool(),
+) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -45,6 +61,21 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     private var hasRigPhase = false
     private var posed = false
     private val localHeadCanon = FloatArray(3)
+    private var descentPlan: CompletableFuture<PlannedDescent?>? = null
+    private var descentRequested = false
+    val settlesUponOpening = prepared?.rig?.bend?.comesDown == true
+    private val descentSkin = prepared?.takeIf { settlesUponOpening }?.bindingsByBatchIndex
+        ?.values?.filter { it.skin == null && it.onSkin == null && it.bend?.station != null }?.toTypedArray()
+    private val descentPoses = if (settlesUponOpening) pose.values.toTypedArray() else emptyArray()
+    private var drawnCenterX = Float.NaN
+    private var drawnCenterZ = 0f
+    private var centerX = 0f
+    private var centerY = 0f
+    private var centerZ = 0f
+
+    init {
+        prepared?.rig?.bend?.prepareHeadRelease(prepared.bindingsByBatchIndex.values)
+    }
     private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY, it.rig.legCount == 0) }
 
     /** The farthest point of the skin and its details from the middle it turns about, seen from above. */
@@ -192,14 +223,44 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             atX = life.offsetX; atZ = life.offsetZ
         }
         val headCanon = if (localHead != null && localHead.size >= 3) {
-            localHeadCanon[0] = localHead[0]; localHeadCanon[1] = localHead[1]; localHeadCanon[2] = localHead[2]
+            localHeadCanon[0] = localHead[0] + centerX
+            localHeadCanon[1] = localHead[1] + centerY
+            localHeadCanon[2] = localHead[2] + centerZ
             pr.rig.frame.toCanonInPlace(localHeadCanon)
             localHeadCanon
         } else null
+        val openingSpine = pr.rig.bend
+        val opening = life?.firstSeen == true && openingSpine?.comesDown == true
+        if (opening && life.stands && life.drawnShown && dt > 0f) {
+            if (!descentRequested && headCanon != null && localHead != null && life.canMove) {
+                descentRequested = true
+                life.planningOpeningDescent = true
+                val groundLook = atan2(openingSpine.restChain[2] - headCanon[2], headCanon[0] - openingSpine.restChain[0])
+                val transform = DescentTransform(life)
+                val eyeX = (localHead[0] - pivotX) * life.scale
+                val eyeY = localHead[1] * life.scale
+                val eyeZ = (localHead[2] - pivotZ) * life.scale
+                descentPlan = CompletableFuture.supplyAsync({
+                    planDescent(pr, openingSpine, transform, eyeX, eyeY, eyeZ, groundLook)
+                }, descentExecutor)
+            }
+            descentPlan?.let { pending ->
+                if (!pending.isDone) return false // The drawn mesh is already on screen while the worker samples.
+                pending.getNow(null)?.let {
+                    openingSpine.installDescent(it.preview)
+                    life.openingRetreat = it.retreat
+                }
+                descentPlan = null
+                life.planningOpeningDescent = false
+            }
+        }
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
         val mouthActive = pr.mouthRig?.update(life?.mouthOpen ?: 0f, pr.bindingsByBatchIndex) == true
+        // This spine carries the skin through the opening and the living ground poses that follow.
+        val guided = opening && life?.openingRetreat != null
         val target = when {
             phaseOverride != null -> 1f
+            guided -> 0f
             life != null && life.isActive -> 1f
             life?.keepsAliveAtRest == true -> 0.55f
             else -> 0f
@@ -231,10 +292,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 atan2(spine.restChain[2] - headCanon[2], headCanon[0] - spine.restChain[0])
             } else life.headYaw
             spine.weave(
-                dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
+                if (opening && (!life.stands || !life.drawnShown)) 0f else dt,
+                motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
                 life.can.creep, life.can.rear, life.can.coil, ground = 0f, look = look,
+                firstSight = life.firstSeen,
+                openingTime = if (opening && life.openingRetreat != null) life.openingDescentTime else -1f,
             )
         }
         life?.longBody = if (winds) bend!!.winding else 0f
@@ -349,36 +413,261 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         val own = pr.rig.bend
+        val retreat = life?.openingRetreat
+        val release = if (life != null && retreat != null) retreat.release(life.openingDescentTime) else 1f
+        val scale = life?.scaleMul ?: 1f
+        val squash = life?.squashY ?: 1f
+        val plantedScale = if (retreat == null || release == 1f) scale else retreat.scale + release * (scale - retreat.scale)
+        val plantedSquash = if (retreat == null || release == 1f) squash else retreat.squash + release * (squash - retreat.squash)
         if (life != null && own != null) {
             val all = pr.bindingsByBatchIndex.values
             for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
             if (own.comesDown) {
-                plantBelly(pr, own, life)
+                plantBelly(all, pr.rig.frame, own, plantedScale, plantedSquash, life.offsetY, life.pitchDeg, life.rollDeg,
+                    if (life.ground == Ground.GRASS) 0.025f else 0.004f)
             } else {
                 own.hold(all, pr.rig.groundY)
             }
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
+        if (life != null && retreat != null) {
+            applyDescentSize(life, plantedScale, plantedSquash)
+            followSkinCenter(life)
+        }
         life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
         return true
     }
 
-    /** The world floor expressed in the pitched, rolled and scaled coordinates of the skin. */
-    private fun plantBelly(pr: PreparedPartRig, bend: BodyBend, life: CreatureLife) {
-        val all = pr.bindingsByBatchIndex.values
+    private class PlannedDescent(val preview: BodyBend, val retreat: DescentRetreat)
+
+    private fun planDescent(
+        pr: PreparedPartRig, spine: BodyBend, transform: DescentTransform,
+        eyeX: Float, eyeY: Float, eyeZ: Float, groundLook: Float,
+    ): PlannedDescent? {
+        val range = hypot(eyeX, eyeZ)
+        if (!range.isFinite() || range < 0.01f || !eyeY.isFinite()) return null
+        val nx = -eyeX / range
+        val nz = -eyeZ / range
+        val bend = spine.descentPreview()
+        val all = pr.bindingsByBatchIndex.values.map { source ->
+            // Eyes, mouth and contours may rewrite the live canonical vertices during the preview.
+            val rest = source.restDesignPos.copyOf()
+            pr.rig.frame.toCanonInPlace(rest)
+            PartRig.SkinBinding(rest, source.joints, source.weights, source.vertexCount, source.restDesignPos).also {
+                it.bend = source.bend
+                it.skin = source.skin // Only the rest binding is read when planting detail vertices.
+                it.detailAnchors = source.detailAnchors
+                it.pieceOf = source.pieceOf
+                it.onSkin = source.onSkin
+            }
+        }
+        bend.prepareHeadRelease(all)
+        val previous = all.map { FloatArray(it.outPos.size) }
+        val speed = all.map { FloatArray(it.vertexCount) }
+        var fastest = 0f
+        var biggestChange = 0f
+        var safe = Float.POSITIVE_INFINITY
+        val room = FloatArray(BodyBend.DESCENT_SAMPLES + 2)
+        bend.previewDescent(groundLook) { sample ->
+            for (bind in all) {
+                bind.copyCanonRestToOut()
+                bind.bend?.let { bend.apply(it, bind.outPos) }
+            }
+            plantBelly(all, pr.rig.frame, bend, transform.scale, transform.squash, transform.offsetY,
+                transform.pitch, transform.roll, transform.sink)
+            for ((batch, bind) in all.withIndex()) {
+                val points = bind.outPos
+                pr.rig.frame.toDesignInPlace(points)
+                val last = previous[batch]
+                val lastSpeed = speed[batch]
+                for (i in points.indices step 3) {
+                    val x = (points[i] - pivotX) * transform.wide
+                    val y = points[i + 1] * transform.tall
+                    val z = (points[i + 2] - pivotZ) * transform.wide
+                    val px = x * transform.cr - y * transform.sr
+                    val ry = x * transform.sr + y * transform.cr
+                    val py = ry * transform.cp - z * transform.sp
+                    val pz = ry * transform.sp + z * transform.cp
+                    val side = px * nz - pz * nx
+                    val depth = range + px * nx + pz * nz
+                    val height = py - eyeY
+                    if (sample == 0) {
+                        safe = minOf(safe, sqrt(depth * depth + side * side + height * height))
+                    } else {
+                        val clearance = sqrt((safe * safe - side * side - height * height).coerceAtLeast(0f))
+                        val frame = DESCENT_VIEW_MARGIN * maxOf(abs(side), abs(height))
+                        room[sample] = maxOf(room[sample], maxOf(clearance, frame) - depth)
+                        if (sample == room.lastIndex) continue
+                        val dx = px - last[i]
+                        val dy = py - last[i + 1]
+                        val dz = pz - last[i + 2]
+                        val rate = BodyBend.DESCENT_HZ * sqrt(dx * dx + dy * dy + dz * dz)
+                        fastest = maxOf(fastest, rate)
+                        biggestChange = maxOf(biggestChange, abs(rate - lastSpeed[i / 3]))
+                        lastSpeed[i / 3] = rate
+                        if (sample == room.lastIndex - 1) biggestChange = maxOf(biggestChange, rate)
+                    }
+                    last[i] = px
+                    last[i + 1] = py
+                    last[i + 2] = pz
+                }
+            }
+            if (sample == 0) safe = (safe - MAX_DESCENT_APPROACH).coerceAtLeast(0f)
+        }
+
+        // Compare possible turning points once. Each curve rises smoothly to one peak,
+        // then comes back to the planned lying position with the clearance that pose needs.
+        val c = cos(transform.yaw)
+        val s = sin(transform.yaw)
+        val awayX = nx * c + nz * s
+        val awayZ = nz * c - nx * s
+        fun fit(stretch: Float): DescentRetreat {
+            val last = room.lastIndex - 1
+            val descentEnd = BodyBend.GROUND_HOLD + last / BodyBend.DESCENT_HZ * stretch
+            val end = descentEnd + CreatureLife.WALK_SEC
+            val home = maxOf(room[last], room.last())
+            return (0..last step 12).minOfWith(compareBy<DescentRetreat> { it.distance }) { peak ->
+                val crest = BodyBend.GROUND_HOLD + peak / BodyBend.DESCENT_HZ * stretch
+                val curve = DescentRetreat(awayX, awayZ, crest, end, home, descentEnd, transform.scale, transform.squash)
+                curve.distance = home
+                for (i in 1..last) {
+                    val t = BodyBend.GROUND_HOLD + i / BodyBend.DESCENT_HZ * stretch
+                    val returning = if (t > crest) home * (1f - curve.share(t)) else 0f
+                    curve.distance = maxOf(curve.distance, (room[i] - returning) / curve.share(t))
+                }
+                curve
+            }
+        }
+        val nominal = fit(1f)
+        val leg = minOf(nominal.peak, nominal.end - nominal.peak)
+        // Maxima for the first two derivatives of the quintic ease on a unit interval.
+        val retreatSpeed = 1.875f * nominal.distance / leg
+        val retreatChange = 5.774f * nominal.distance / (leg * leg * BodyBend.DESCENT_HZ)
+        // Leave some of the speed-change budget for the head and belly adjusting to the live visitor.
+        val stretch = bend.stretchDescent(maxOf((fastest + retreatSpeed) / DESCENT_MAX_SPEED,
+            sqrt((biggestChange + retreatChange) / (0.72f * DESCENT_MAX_SPEED_CHANGE))))
+        return PlannedDescent(bend, fit(stretch))
+    }
+
+    private fun applyDescentSize(life: CreatureLife, scale: Float, squash: Float) {
+        if (!life.scaleMul.isFinite() || life.scaleMul <= 0f || (scale == life.scaleMul && squash == life.squashY)) return
+        val actual = life.squashY.coerceIn(0.6f, 1.45f)
+        val planted = squash.coerceIn(0.6f, 1.45f)
+        val size = scale / life.scaleMul
+        val y = size * planted / actual
+        val xz = size * sqrt(actual / planted)
+        for (points in descentPoses) for (i in points.indices step 3) {
+            points[i] = pivotX + (points[i] - pivotX) * xz
+            points[i + 1] *= y
+            points[i + 2] = pivotZ + (points[i + 2] - pivotZ) * xz
+        }
+    }
+
+    /** Rebase the mesh and the life together so the bend can move the body's centre without sliding out of its collider. */
+    private fun followSkinCenter(life: CreatureLife) {
+        val skin = descentSkin ?: return
+        if (!life.scaleMul.isFinite() || life.scaleMul <= 0f || skin.isEmpty()) return
+        var meanX = 0f
+        var meanY = 0f
+        var meanZ = 0f
+        var vertices = 0
+        for (bind in skin) {
+            val points = bind.outPos
+            for (i in points.indices step 3) {
+                meanX += points[i] - pivotX
+                meanY += points[i + 1]
+                meanZ += points[i + 2] - pivotZ
+            }
+            vertices += bind.vertexCount
+        }
+        if (vertices == 0) return
         val squash = life.squashY.coerceIn(0.6f, 1.45f)
-        val pitch = life.pitchDeg * (PI.toFloat() / 180f)
-        val roll = life.rollDeg * (PI.toFloat() / 180f)
-        val verticalScale = life.scaleMul * squash * cos(pitch) * cos(roll)
+        val wide = life.scaleMul / sqrt(squash)
+        val tall = life.scaleMul * squash
+        val radians = PI.toFloat() / 180f
+        val cp = cos(life.pitchDeg * radians); val sp = sin(life.pitchDeg * radians)
+        val cr = cos(life.rollDeg * radians); val sr = sin(life.rollDeg * radians)
+        val cy = cos(life.yaw); val sy = sin(life.yaw)
+        val x = meanX * wide / vertices
+        val y = meanY * tall / vertices
+        val z = meanZ * wide / vertices
+        val px = x * cr - y * sr
+        val ry = x * sr + y * cr
+        val pz = ry * sp + z * cp
+        val worldX = px * cy + pz * sy
+        val worldZ = pz * cy - px * sy
+        if (drawnCenterX.isNaN()) {
+            drawnCenterX = worldX
+            drawnCenterZ = worldZ
+        }
+        val dx = worldX - drawnCenterX
+        val dz = worldZ - drawnCenterZ
+        life.followOpeningSkin(dx, ry * cp - z * sp, dz)
+
+        val localX = dx * cy - dz * sy
+        val localZ = dx * sy + dz * cy
+        // Undo the subject transform so rebasing cannot raise the skin off the floor.
+        centerX = (localX * cr + localZ * sp * sr) / wide
+        centerY = (-localX * sr + localZ * sp * cr) / tall
+        centerZ = localZ * cp / wide
+        for (points in descentPoses) for (i in points.indices step 3) {
+            points[i] -= centerX
+            points[i + 1] -= centerY
+            points[i + 2] -= centerZ
+        }
+    }
+
+    private class DescentTransform(life: CreatureLife) {
+        val scale = life.scaleMul
+        val squash = life.squashY
+        val yaw = life.yaw
+        val pitch = life.pitchDeg
+        val roll = life.rollDeg
+        val offsetY = life.offsetY
+        val sink = if (life.ground == Ground.GRASS) 0.025f else 0.004f
+        val wide = scale / sqrt(squash.coerceIn(0.6f, 1.45f))
+        val tall = scale * squash.coerceIn(0.6f, 1.45f)
+        private val radians = PI.toFloat() / 180f
+        val cp = cos(pitch * radians)
+        val sp = sin(pitch * radians)
+        val cr = cos(roll * radians)
+        val sr = sin(roll * radians)
+    }
+
+    class DescentRetreat(
+        val nx: Float, val nz: Float, val peak: Float, val end: Float, private val home: Float,
+        private val descentEnd: Float, val scale: Float, val squash: Float,
+    ) {
+        var distance = 0f
+
+        // Keep the drawn size during the descent, then ease into the life motor's living scale.
+        fun release(time: Float): Float = TouchNumbers.ease((time - descentEnd) / (end - descentEnd))
+
+        fun share(time: Float): Float = if (time <= peak) TouchNumbers.ease(time / peak) else
+            TouchNumbers.ease((end - time) / (end - peak))
+
+        fun shift(time: Float): Float {
+            val share = share(time)
+            return if (time <= peak) distance * share else home + (distance - home) * share
+        }
+    }
+
+    /** The world floor expressed in the pitched, rolled and scaled coordinates of the skin. */
+    private fun plantBelly(
+        all: Collection<PartRig.SkinBinding>, frame: BodyFrame, bend: BodyBend,
+        scale: Float, squashY: Float, offsetY: Float, pitchDeg: Float, rollDeg: Float, sink: Float,
+    ) {
+        val squash = squashY.coerceIn(0.6f, 1.45f)
+        val pitch = pitchDeg * (PI.toFloat() / 180f)
+        val roll = rollDeg * (PI.toFloat() / 180f)
+        val verticalScale = scale * squash * cos(pitch) * cos(roll)
         // At a right angle local Y cannot move skin toward the floor.
         if (verticalScale <= 0.001f) return
-        val floor = -life.offsetY / verticalScale
-        val width = life.scaleMul / sqrt(squash)
+        val floor = -offsetY / verticalScale
+        val width = scale / sqrt(squash)
         val dx = -width * sin(roll) * cos(pitch) / verticalScale
         val dz = width * sin(pitch) / verticalScale
-        val frame = pr.rig.frame
-        val sink = if (life.ground == Ground.GRASS) 0.025f else 0.004f
         bend.hold(all, floor)
         bend.plantBelly(all, floor - dx * pivotX - dz * pivotZ, sink / verticalScale,
             frame.toCanonX(dx, dz), frame.toCanonZ(dx, dz))
@@ -408,6 +697,12 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         lagYaw = Float.NaN; turnSpeed = 0f; liftSpeed = 0f; swingSide = 0f; swingUp = 0f
         smoothBodyLiftY = 0f
         hasRigPhase = false
+        descentPlan?.cancel(false)
+        descentPlan = null
+        descentRequested = false
+        drawnCenterX = Float.NaN
+        drawnCenterZ = 0f
+        centerX = 0f; centerY = 0f; centerZ = 0f
         trackX = 0f; trackZ = 0f; atX = 0f; atZ = 0f
         lastBrakeScale = 1f
         brakeUsedThisFrame = false

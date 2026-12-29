@@ -1032,52 +1032,14 @@ internal class MountedWorld(
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
         val subjectTouch = touch?.takeIf { it.target === subjectTarget }
         val creatureTouch = subjectTouch?.takeIf { it.target.kind == TouchKind.CREATURE }
-        if (life != null) {
+        val followSkin = life?.openingRetreat != null
+        val call = if (life != null) {
             // Forward each distinct touch event once (never re-triggering while held).
             life.stands = standing
             life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
-            val call = life.advance(timeSec, head) { ev -> motionSound(ev, life) }
-            if (call) {
-                // A loud call shakes nearby grass and leaves proportional to voice strength (IW-85).
-                airField.pulse(life.offsetX, life.offsetZ, strength = (0.42f + life.lastCallGainScale * 0.58f).coerceIn(0.25f, 1.0f), durationSec = 0.85f, freqHz = 3.8f)
-                if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
-                    onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
-                } else if (creatureMoves) {
-                    onVoice?.invoke()
-                }
-            }
-            // Jump landing & fast run wake feed the same general air force (zero animal names, IW-85).
-            if (dt > 1e-4f) {
-                val vy = (life.offsetY - prevOffsetY) / dt
-                if (prevOffsetY > 0.08f && life.offsetY <= 0.02f && prevVertSpeed < -0.50f) {
-                    airField.pulse(life.offsetX, life.offsetZ, strength = (-prevVertSpeed * 0.48f).coerceIn(0.28f, 1.0f), durationSec = 0.72f, freqHz = 2.6f)
-                }
-                prevOffsetY = life.offsetY
-                prevVertSpeed = vy
-            }
-            if (life.speedNow > 0.55f && (timeSec - lastRunGustSec >= 0.22f || timeSec < lastRunGustSec)) {
-                lastRunGustSec = timeSec
-                val dir = if (sin(life.yaw) >= 0f) 1f else -1f
-                airField.pulse(life.offsetX, life.offsetZ, strength = (life.speedNow * 0.42f).coerceIn(0.22f, 0.85f), durationSec = 0.55f, freqHz = 2.2f, dirX = dir)
-            }
-            life.worldFx?.let { triggerLifeFx(it, timeSec) }
-            if (creatureMoves) {
-                // Keep the collider over the moving body only when its position actually changed.
-                subjectTarget?.let {
-                    val fy = it.y * life.scale + life.offsetY
-                    if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ || life.scale != lastFollowScale) {
-                        lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ; lastFollowScale = life.scale
-                        touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
-                    }
-                }
-                // Keep the baked sun-projected shadow oriented away from Painter.LIGHT (never rotating into the sun with life.yaw).
-                val airLift = (life.offsetY - 0.14f).coerceAtLeast(0f)
-                val airShrink = (1f - (airLift / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
-                val shadowScale = airShrink * life.scale
-                shadowPlacement.apply(subjectShadowRoot, x = life.offsetX, z = life.offsetZ, sx = shadowScale, sz = shadowScale)
-            }
-            thing?.let { moveThing(it, dt, head) }
-        }
+            life.advance(timeSec, head) { ev -> motionSound(ev, life) }
+        } else false
+        if (life != null && !followSkin) followLife(life, call, dt, timeSec, head)
         acts.clock = timeSec
         val localHead = head?.let { h ->
             val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
@@ -1091,7 +1053,8 @@ internal class MountedWorld(
         // only fall back to ~28 Hz when idle and frame time is short of room (IW-76 3b).
         val shortOfRoom = avgFrameMs >= PACE_TRIGGER_MS
         val bodyWalking = (life?.speedNow ?: 0f) > 0.02f || (life?.mouthOpen ?: 0f) > 1e-3f
-        val rigDue = !shortOfRoom || bodyWalking || lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
+        val openingPoseDue = life?.retreating == true || (life?.placed == true && rig.settlesUponOpening)
+        val rigDue = !shortOfRoom || bodyWalking || openingPoseDue || lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
             (timeSec - lastRigUpdateSec) >= RIG_STEP_SEC ||
             touch !== lastRigTouchRef || debugWalkPhase != null
         if (rigDue) {
@@ -1117,6 +1080,7 @@ internal class MountedWorld(
             acts.advance(if (standing) rigDt else 0f, rigChanged, if (standing) head else null)
             rigChanged = false
         }
+        if (life != null && followSkin) followLife(life, call, dt, timeSec, head)
         animateOthers(timeSec, dt, head)
         lifeFx.animate(timeSec, head) { bodyPlace() }
         val target = if (!fixedSubjectFacing && !creatureMoves && creatureTouch != null && head != null) {
@@ -1136,6 +1100,49 @@ internal class MountedWorld(
         animateMovers(timeSec, dt, head, schoolTouch, shortOfRoom)
         if (standing) nearOutlines.animate(timeSec, head)
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
+    }
+
+    private fun followLife(life: CreatureLife, call: Boolean, dt: Float, timeSec: Float, head: FloatArray?) {
+        if (call) {
+            // A loud call shakes nearby grass and leaves proportional to voice strength (IW-85).
+            airField.pulse(life.offsetX, life.offsetZ, strength = (0.42f + life.lastCallGainScale * 0.58f).coerceIn(0.25f, 1.0f), durationSec = 0.85f, freqHz = 3.8f)
+            if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
+                onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
+            } else if (creatureMoves) {
+                onVoice?.invoke()
+            }
+        }
+        // Jump landing & fast run wake feed the same general air force (zero animal names, IW-85).
+        if (dt > 1e-4f) {
+            val vy = (life.offsetY - prevOffsetY) / dt
+            if (prevOffsetY > 0.08f && life.offsetY <= 0.02f && prevVertSpeed < -0.50f) {
+                airField.pulse(life.offsetX, life.offsetZ, strength = (-prevVertSpeed * 0.48f).coerceIn(0.28f, 1.0f), durationSec = 0.72f, freqHz = 2.6f)
+            }
+            prevOffsetY = life.offsetY
+            prevVertSpeed = vy
+        }
+        if (life.speedNow > 0.55f && (timeSec - lastRunGustSec >= 0.22f || timeSec < lastRunGustSec)) {
+            lastRunGustSec = timeSec
+            val dir = if (sin(life.yaw) >= 0f) 1f else -1f
+            airField.pulse(life.offsetX, life.offsetZ, strength = (life.speedNow * 0.42f).coerceIn(0.22f, 0.85f), durationSec = 0.55f, freqHz = 2.2f, dirX = dir)
+        }
+        life.worldFx?.let { triggerLifeFx(it, timeSec) }
+        if (creatureMoves) {
+            // Keep the collider over the moving body only when its position actually changed.
+            subjectTarget?.let {
+                val fy = life.touchHeight(it.y)
+                if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ || life.scale != lastFollowScale) {
+                    lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ; lastFollowScale = life.scale
+                    touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
+                }
+            }
+            // Keep the baked sun-projected shadow oriented away from Painter.LIGHT (never rotating into the sun with life.yaw).
+            val airLift = (life.offsetY - 0.14f).coerceAtLeast(0f)
+            val airShrink = (1f - (airLift / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
+            val shadowScale = airShrink * life.scale
+            shadowPlacement.apply(subjectShadowRoot, x = life.offsetX, z = life.offsetZ, sx = shadowScale, sz = shadowScale)
+        }
+        thing?.let { moveThing(it, dt, head) }
     }
 
     private fun motionSound(ev: dev.inkweaver.app.touch.MotionSoundEvent, of: CreatureLife) {
