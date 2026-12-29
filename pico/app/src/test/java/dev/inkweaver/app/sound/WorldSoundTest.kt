@@ -633,7 +633,8 @@ class WorldSoundTest {
         sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM, listOf(SoundEvent.GUQIN_PHRASE)))
         ticks(sound, fake, 3f)
         assertEquals(1, desk.playCount)
-        assertEquals(0f, desk.fades.last().first, 1e-6f)
+        // Gone with the thud, so that nothing fills the silence after it.
+        assertEquals(0f to SoundTuning.MUSIC_SEAL_FADE_MS, desk.fades.last())
         assertFalse(desk.isPlaying)
         assertEquals(null, sound.activeMusicPiece)
         // Colour: the desk piece goes out first, then silence, then the world's piece (here the stand-in).
@@ -889,11 +890,13 @@ class WorldSoundTest {
             }
             sound.onEnter()
             sound.setPaperOpen(false)
-            ticks(sound, fake, 0.6f)
+            // Both players are still on their short way out.
+            ticks(sound, fake, 0.1f)
+            if (visit == 9) assertEquals(2, sound.musicPlayerCount)
+            ticks(sound, fake, 0.5f)
             sound.setPlan(musicPlan())
             sound.onBloom()
             ticks(sound, fake, 0.4f)
-            if (visit == 9) assertEquals(2, sound.musicPlayerCount)
             sound.onReturn()
             ticks(sound, fake, 2.5f)
             sound.setPaperOpen(true)

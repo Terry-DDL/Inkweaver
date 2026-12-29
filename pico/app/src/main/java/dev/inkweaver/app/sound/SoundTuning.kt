@@ -77,6 +77,7 @@ object SoundTuning {
     /** Fades of the music: in, out, a change of level (down is quick, up is slow), and the joint of a loop. */
     const val MUSIC_FADE_IN_MS = 3000L
     const val MUSIC_FADE_OUT_MS = 2000L
+    const val MUSIC_SEAL_FADE_MS = 300L
     const val MUSIC_LEVEL_DOWN_MS = 600L
     const val MUSIC_LEVEL_UP_MS = 2500L
     const val MUSIC_CROSSFADE_MS = 3500L

@@ -260,8 +260,10 @@ internal class MusicLayer(
 
     private fun fadeOut(v: Voice) {
         v.state = State.FADING_OUT
-        v.outLeft = SoundTuning.MUSIC_FADE_OUT_MS / 1000f
-        for (s in v.slots) s.ctrl?.takeIf { it.isPlaying }?.fade(0f, SoundTuning.MUSIC_FADE_OUT_MS)
+        // At the seal the desk's piece is gone with the blow: half a second of nothing follows it.
+        val ms = if (place == MusicPlace.WAIT && SoundTuning.NEW_WAY_IN) SoundTuning.MUSIC_SEAL_FADE_MS else SoundTuning.MUSIC_FADE_OUT_MS
+        v.outLeft = ms / 1000f
+        for (s in v.slots) s.ctrl?.takeIf { it.isPlaying }?.fade(0f, ms)
     }
 
     private fun startVoice(v: Voice) {

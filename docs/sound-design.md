@@ -51,7 +51,7 @@ and a test reads them from there.
 
 | Second | Picture | Sound |
 |---|---|---|
-| 0 | the seal | one soft low thud, then half a second of nothing |
+| 0 | the seal | one soft low thud; the desk music is gone with it; then half a second of nothing |
 | 0.75 to 2.2 | the rods slide away, the sheet grows | dry wood, one rod in each ear; under it long paper |
 | 2.2 to 3.5 | two ribbons cross | the rustle goes with them from ear to ear, denser and lighter |
 | 3.1 to 6 | quicker, paler turns; mist | ever thinner, gone at 6 |
