@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_EAVE
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_FOOT
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_LIT
@@ -21,6 +22,7 @@ import dev.inkweaver.app.paint.StandingBrush.shadedBox
 import dev.inkweaver.app.paint.StandingBrush.shadedColumn
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -81,13 +83,6 @@ internal object Buildings {
     }
 
     internal val hutWindow = Window(0.46f, 0.88f, 0.81f, 0.25f, 0.22f, panes = 4)
-    private val houseWindows = listOf(-1f, 1f).flatMap { z ->
-        listOf(-1f, 1f).map { x ->
-            val front = z > 0f
-            Window(x, 1.2f, z * 1.025f, 0.34f, 0.36f, if (front) 0f else TURN / 2, lit = front, panes = 4)
-        }
-    }
-
     internal fun radialWindow(face: Int, r: Float, y: Float, wide: Float, high: Float, lit: Boolean = true, turn: Float = 0f, panes: Int = 1): Window {
         val yaw = face * TURN / 6 + TURN / 4 + turn
         return Window(sin(yaw) * r, y, cos(yaw) * r, wide, high, yaw, lit, panes)
@@ -116,10 +111,10 @@ internal object Buildings {
 
     private class Lamp(val x: Float, val y: Float, val z: Float, val yaw: Float? = null)
 
-    internal fun lighting(kind: WorldKind, palette: MoodPalette, place: (FloatArray) -> FloatArray): PaperLighting? {
+    internal fun lighting(kind: WorldKind, palette: MoodPalette, variant: Int = 0, place: (FloatArray) -> FloatArray): PaperLighting? {
         fun fromWindows(windows: List<Window>) = windows.filter { it.lit }.map { Lamp(it.x, it.y, it.z, it.yaw) }
         val lamps = when (kind) {
-            WorldKind.HOUSE -> fromWindows(houseWindows)
+            WorldKind.HOUSE -> fromWindows(HouseCraft.windows(variant))
             WorldKind.HUT -> fromWindows(listOf(hutWindow))
             WorldKind.PAGODA -> fromWindows(pagodaWindows.flatten())
             WorldKind.PAVILION -> listOf(Lamp(0f, PAVILION_LAMP_Y, PAVILION_LAMP_Z))
@@ -189,7 +184,15 @@ internal object Buildings {
                 val radius = sqrt(SPILL_REACH * SPILL_REACH - dy * dy)
                 val cx = lamp.x + lamp.fx * radius * 0.44f
                 val cz = lamp.z + lamp.fz * radius * 0.44f
-                val extent = radius * if (lamp.fx == 0f && lamp.fz == 0f) 1f else 0.56f
+                val directional = lamp.fx != 0f || lamp.fz != 0f
+                var extent = radius * if (directional) 0.56f else 1f
+                if (directional) {
+                    // A wash projected out from a window has to clear the ring independently of the building.
+                    val fromCentre = hypot(cx, cz)
+                    val room = maxOf(WorldLayout.RING_INNER - fromCentre, fromCentre - WorldLayout.RING_OUTER)
+                    extent = minOf(extent, room - 0.001f)
+                }
+                if (extent <= 0f) continue
                 val sides = 8
                 if (!land.onTop(cx, cz) || lamp.falloff(cx, land.height(cx, cz), cz) <= 0f) continue
                 val at = FloatArray((1 + sides * 2) * 2)
@@ -301,41 +304,6 @@ internal object Buildings {
     private fun ItemBuilder.finial(y: Float, r: Float) = solid(line = 0.8f) {
         shadedColumn(0f, y - 0.12f, y + 0.04f, 0f, r * 1.1f, r * 0.6f, pick(8, 6, 4, 3), WOOD_WALNUT, GOLD)
         color(0xc4452c); ball(0f, y + r, 0f, r, r * 1.05f, r, pick(6, 4, 3, 2), pick(8, 6, 5, 4))
-    }
-
-    fun house(b: ItemBuilder) = with(b) {
-        solid {
-            // Grounded stone plinth (extends automatically on slopes in Placer).
-            shadedBox(0f, 0.06f, 0f, 1.78f, 0.14f, 1.28f, STONE_BASE, STONE_TOP)
-            // Warm rice-paper plaster walls with crisp cool shadow band right under the overhanging eaves.
-            eaveShadedBox(0f, 0.18f, 2.12f, 0f, 1.5f, 1f, PLASTER_LIT, PLASTER_EAVE, shadowStart = 0.62f, footHex = PLASTER_FOOT)
-        }
-        solid(line = 0.7f) {
-            for (x in floatArrayOf(-1.5f, -0.5f, 0.5f, 1.5f)) for (z in floatArrayOf(-1f, 1f)) {
-                val base = if (kotlin.math.abs(x) > 1f) WOOD_LACQUER else WOOD_CEDAR
-                shadedBox(x, 0.24f, z, 0.066f, 0.07f, 0.066f, STONE_BASE, STONE_TOP)
-                eaveShadedBox(x, 0.31f, 2.13f, z, 0.06f, 0.06f, base, WOOD_EAVE_SHADE, shadowStart = 0.78f)
-            }
-            for (z in floatArrayOf(-1.02f, 1.02f)) shadedBox(0f, 2f, z, 1.56f, 0.08f, 0.06f, WOOD_WALNUT, WOOD_EAVE_SHADE)
-        }
-        solid(line = if (level < 2) 0.5f else 0f) {
-            // Door leaves on both long sides.
-            for (z in floatArrayOf(-1f, 1f)) {
-                shadedBox(-0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_CEDAR, WOOD_WALNUT)
-                shadedBox(0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_ROSEWOOD, WOOD_WALNUT)
-            }
-        }
-        windows(houseWindows)
-        val stretch = 1.02f; val deep = 0.94f; val ridge = 0.95f; val r = 2.22f
-        solid(dark = 0.05f) {
-            roof(2.05f, r, 1.22f, 4, pick(8, 6, 4, 2), pick(6, 4, 3, 2), TURN / 8, stretch, deep, ridge, 0.38f)
-        }
-        if (level < 3) solid(dark = 0.05f, line = 0.8f) {
-            tube(floatArrayOf(-1.22f, 3.46f, 0f, -0.9f, 3.28f, 0f, 0f, 3.24f, 0f, 0.9f, 3.28f, 0f, 1.22f, 3.46f, 0f), pick(10, 7, 5), pick(6, 5, 4)) { t ->
-                mixColor(TILE_INK, TILE_SUN, kotlin.math.abs(t - 0.5f) * 1.5f + 0.2f)
-                0.072f
-            }
-        }
     }
 
     fun pagoda(b: ItemBuilder) = with(b) {
