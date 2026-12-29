@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.corners
 import dev.inkweaver.app.content.VisitStory
@@ -638,7 +639,8 @@ internal class MountedWorld(
                     (if (moves) life!!.offsetZ else 0f) + (thing?.z ?: 0f),
                     if (moves) life!!.yaw else subjectTurn, life?.scale ?: 1f,
                 ),
-                subjectChoices, ::choose,
+                subjectChoices, ::choose, being = true,
+                busy = { life?.acting == true || chosenRule?.let(acts::subjectPlaying) == true },
             )
         }
         others.mapNotNullTo(things) { it.handThing() }
@@ -650,14 +652,20 @@ internal class MountedWorld(
     private val scenery: List<HandThing> by lazy {
         acts.sceneryThings().mapNotNull { (item, rules, b) ->
             val choices = choicesOfRules(rules).ifEmpty { return@mapNotNull null }
-            HandThing(item, corners(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ), choices) { c ->
-                c.rule?.let { acts.chooseScenery(item, it) }
-            }
+            var chosen: ActRule? = null
+            HandThing(
+                item, corners(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ), choices,
+                play = { c -> chosen = c.rule; c.rule?.let { acts.chooseScenery(item, it) } },
+                busy = { chosen?.let { acts.sceneryPlaying(item, it) } == true },
+            )
         }
     }
 
+    private var chosenRule: ActRule? = null
+
     private fun choose(choice: Choice) {
         val rule = choice.rule
+        chosenRule = rule
         val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
         life?.choose(step)
         if (rule != null) acts.chooseSubject(rule)

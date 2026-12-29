@@ -380,7 +380,16 @@ internal class LedShape {
 }
 
 /** A thing the hand may rest on: the eight corners of its box, what it can do, and how one of those is done. */
-internal class HandThing(val key: Any, val corners: List<P3>, val choices: List<Choice>, val play: (Choice) -> Unit)
+internal class HandThing(
+    val key: Any, val corners: List<P3>, val choices: List<Choice>, val play: (Choice) -> Unit,
+    /** It goes about by itself: past [SignTurn.FAR_M] it is out of reach. What only stands keeps its signs from afar. */
+    val being: Boolean = false,
+    /** Whether what was last chosen for it still runs. */
+    val busy: () -> Boolean = { false },
+) {
+    /** The same thing with its corners told in other metres. */
+    fun at(corners: List<P3>) = HandThing(key, corners, choices, play, being, busy)
+}
 
 /** The corners of a box at rest, made [scale] times as large, turned by [yaw] and put at [x], [y], [z]. */
 internal fun corners(
@@ -524,5 +533,68 @@ internal class HandRest {
     companion object {
         const val REST_MS = 500L
         const val LEAVE_MS = 800L
+    }
+}
+
+/**
+ * Whose signs are out and what may be asked of it (IW-479). Nothing gets signs while the act chosen from them still runs,
+ * and no being out of reach. [HandRest] says how the hand brings them out and puts them away. [step] once per frame.
+ */
+internal class SignTurn {
+    private val rest = HandRest()
+    private val acting = HashSet<Any>()
+    private var out: Any? = null
+    private var waitAt = 0L
+    private var waitUntil = 0L
+
+    /** The thing whose signs are to be out. [among] says that the hand is on those signs or the way to them. */
+    fun step(nowMs: Long, ray: HandRay?, eye: P3, things: List<HandThing>, among: Boolean, blocked: Boolean): HandThing? {
+        acting.retainAll { key -> things.any { it.key == key && it.busy() } }
+        val free = things.filter { it.key !in acting && !(it.being && outOfReach(it, eye)) }
+        // Gone out of reach: at once, wherever the hand is.
+        if (out != null && free.none { it.key == out }) clear()
+        val under = if (ray == null) null else free
+            .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
+            .minByOrNull { it.first }?.second
+        val key = rest.step(nowMs, under?.key, among, blocked)
+        val shown = free.firstOrNull { it.key == key }
+        if (shown != null && shown.key != out) {
+            waitAt = nowMs
+            waitUntil = nowMs + WAIT_FOR_MS
+        }
+        out = shown?.key
+        return shown
+    }
+
+    /** Whether to tell the thing with the signs to stand still now; after [WAIT_FOR_MS] it goes on living. */
+    fun wait(nowMs: Long, everyMs: Long): Boolean {
+        if (out == null || nowMs < waitAt || nowMs >= waitUntil) return false
+        waitAt = nowMs + everyMs
+        return true
+    }
+
+    /** A sign of [thing] was taken: it does that, and is left to it until it is over. */
+    fun take(thing: HandThing, choice: Choice) {
+        rest.took()
+        out = null
+        acting += thing.key
+        thing.play(choice)
+    }
+
+    fun clear() {
+        rest.clear()
+        out = null
+    }
+
+    private fun outOfReach(thing: HandThing, eye: P3): Boolean {
+        val top = Seen.of(thing.corners, eye).top
+        // Along the ground: a tall one is not farther off for being tall.
+        return hypot(top.x - eye.x, top.z - eye.z) > FAR_M
+    }
+
+    companion object {
+        /** A little farther than a being usually stands. Signs never hang farther than this. */
+        const val FAR_M = 6f
+        const val WAIT_FOR_MS = 12_000L
     }
 }

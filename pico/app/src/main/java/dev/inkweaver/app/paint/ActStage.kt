@@ -243,6 +243,11 @@ internal class ActStage(
         planned(rule).takeIf { it >= 0 }?.let { player?.choose(it) }
     }
 
+    fun subjectPlaying(rule: ActRule) = planned(rule).let { it >= 0 && player?.playing(it) == true }
+
+    fun sceneryPlaying(item: ActItem, rule: ActRule) =
+        actors[item]?.let { a -> a.rules.indexOf(rule).let { it >= 0 && a.player.playing(it) } } == true
+
     /** The scenery that has rules of its own, each with those rules and its box in the world's metres. */
     fun sceneryThings(): List<Triple<ActItem, List<ActRule>, ActBox>> = prepared.items.mapNotNull { item ->
         val own = ofItem(prepared.kindRules[item.item.kind].orEmpty())

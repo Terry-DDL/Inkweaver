@@ -996,10 +996,12 @@ fun HomeStage(
             choosing[0]?.let { choice ->
                 val inWorld = isEntered && !frame.waitingInk
                 val things = if (!inWorld) emptyList() else worldController.handThings().map { t ->
-                    HandThing(t.key, t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) }, t.choices, t.play)
+                    t.at(t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) })
                 }
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
                 choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
+                // The story's card never lies on the signs: it stays closed while they are out.
+                inscription.entity.enabled = !choice.onScreen
             }
             // While the signs are out nothing else calls for the eye.
             for ((of, light) in lights) light.enabled = of == next && choosing[0]?.showing != true
@@ -1202,7 +1204,7 @@ fun HomeStage(
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
-            choosing[0] = RestChoose(byHead)
+            choosing[0] = RestChoose(byHead, worldController.drawOrderGroup)
             delay(STEP_MS)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())
             within.hide()

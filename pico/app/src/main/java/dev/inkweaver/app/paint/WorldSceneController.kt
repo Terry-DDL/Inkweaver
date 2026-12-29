@@ -57,7 +57,8 @@ class WorldSceneController {
     private val kitOriginOffset = Vector3(0f, 0f, -7f)
     /** Pure-Kotlin copy of [kitOriginOffset] so [dev.inkweaver.app.sound.WorldSound] shares the single origin. */
     val originOffset: Vec3 = Vec3(kitOriginOffset.x, kitOriginOffset.y, kitOriginOffset.z)
-    private val drawOrderGroup = DrawOrderGroup.create()
+    /** Also for what must be painted after all of the world (IW-474). */
+    internal val drawOrderGroup = DrawOrderGroup.create()
     /** Where the sheet waits (IW-201): beside [rootEntity], drawn before any world. */
     internal val paperPlace = PaperPlace(drawOrderGroup, kitOriginOffset)
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
@@ -234,7 +235,7 @@ class WorldSceneController {
                 val at = world.root.convertPositionTo(Vector3(c.x, c.y, c.z), null) ?: return@mapNotNull null
                 P3(at.x, at.y, at.z)
             }
-            HandThing(thing.key, staged, thing.choices, thing.play)
+            thing.at(staged)
         }
     }
 

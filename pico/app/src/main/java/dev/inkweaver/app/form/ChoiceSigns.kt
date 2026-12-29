@@ -7,12 +7,15 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.paint.EnvironmentOrder
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
+import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.WorldTextures
 import kotlin.math.PI
@@ -27,9 +30,9 @@ internal fun SignV.toVector() = Vector3(x, y, z)
  * The signs in the air. It never takes the hand itself: the stage calls [resting] with the point,
  * and [advance] with the time. It knows nothing of the home or the hand stages.
  */
-class ChoiceSigns(parent: Entity) {
-    private val holder = Entity().apply { setName("ChoiceSigns") }.also { parent.addChild(it) }
-    private val order = DrawOrderGroup.create()
+class ChoiceSigns(parent: Entity, private val order: DrawOrderGroup) {
+    /** Everything of the signs hangs here, so that it is carried along as one. */
+    internal val holder = Entity().apply { setName("ChoiceSigns") }.also { parent.addChild(it) }
     private val sampler by lazy { WorldTextures.makeClampSampler() }
     private val glyphs = ArrayList<InkPiece>()
     private val labels = ArrayList<InkPiece?>()
@@ -66,6 +69,16 @@ class ChoiceSigns(parent: Entity) {
 
     fun hide() {
         hiding = true
+    }
+
+    /** Something of the signs can still be seen. */
+    val visible: Boolean get() = alpha > 0f
+
+    /** Carries the signs to where their thing is now; no mesh is made anew. */
+    internal fun carry(follow: SignFollow) {
+        val q = follow.turn
+        PaintedBatchRenderer.setTransform(holder, pos = follow.origin.toVector(), scale = Vector3(follow.scale, follow.scale, follow.scale))
+        holder.components[TransformComponent::class.java]?.setQuaternion(Quat(q[0], q[1], q[2], q[3]))
     }
 
     /** Moves the fade. In takes [ChoiceSignFade.IN_SEC], out takes [ChoiceSignFade.OUT_SEC]. */

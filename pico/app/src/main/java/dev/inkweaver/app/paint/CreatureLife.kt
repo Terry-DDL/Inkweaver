@@ -343,6 +343,7 @@ internal class CreatureLife(
     /** True while it is close up against the person on purpose. */
     val hop: Float get() = player.hop
     val performing: Boolean get() = player.performing
+    val acting: Boolean get() = player.acting
     /** What it is showing of what it can, or showed last (IW-195). */
     val feat get() = player.feat
     val showing: Boolean get() = player.showing
