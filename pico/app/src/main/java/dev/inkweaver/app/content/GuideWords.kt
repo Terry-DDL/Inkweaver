@@ -69,9 +69,14 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
 
     /**
      * [step] is the line to be seen, or none. It stands at [at] and follows it; at the desk it is ink, with a thin line
-     * down to [tip], in the world cream. [eye] is the person's.
+     * down to [tip], in the world cream. [eye] is the person's. [atOnce]: it makes way now, without fading.
      */
-    fun frame(dt: Float, step: Step?, at: P3?, tip: P3?, eye: P3, inDesk: Boolean) {
+    fun frame(dt: Float, step: Step?, at: P3?, tip: P3?, eye: P3, inDesk: Boolean, atOnce: Boolean = false) {
+        if (atOnce) {
+            shown?.let(::drop)
+            shown = null
+            return
+        }
         val old = shown
         if (old != null) {
             val stays = old.step == step && at != null
@@ -260,10 +265,12 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             floatArrayOf(0f, 1f, 0f, -0.2f), floatArrayOf(-0.45f, 0.25f, 0f, -0.2f, 0.45f, 0.25f),
             floatArrayOf(-0.9f, -0.62f, -0.4f, -0.78f, 0.4f, -0.78f, 0.9f, -0.62f),
         )
-        // An eye: look, and stay.
+        // An open hand seen from the back: four fingers, the thumb and the palm.
         Step.HAND -> listOf(
-            floatArrayOf(-1.3f, 0f, -0.6f, 0.6f, 0f, 0.75f, 0.6f, 0.6f, 1.3f, 0f, 0.6f, -0.6f, 0f, -0.75f, -0.6f, -0.6f, -1.3f, 0f),
-            floatArrayOf(-0.12f, 0f, 0.12f, 0f),
+            floatArrayOf(-0.55f, 0.05f, -0.62f, 0.8f), floatArrayOf(-0.1f, 0.1f, -0.1f, 1.05f),
+            floatArrayOf(0.35f, 0.1f, 0.38f, 0.92f), floatArrayOf(0.78f, -0.05f, 0.9f, 0.6f),
+            floatArrayOf(-0.6f, -0.6f, -0.95f, -0.35f, -1.2f, 0.05f),
+            floatArrayOf(-0.55f, 0.05f, -0.6f, -0.6f, -0.3f, -1f, 0.45f, -1f, 0.75f, -0.55f, 0.78f, -0.05f),
         )
         // A drop of water.
         Step.UNDO -> listOf(
@@ -356,6 +363,44 @@ internal fun clearOf(eye: P3, own: P3, pulled: P3, being: BeingSpace?, step: Ste
     val bearing = to + (if (side < 0f) -1f else 1f) * minOf(apart, abs(side))
     val far = hypot(pulled.x - eye.x, pulled.z - eye.z)
     return P3(eye.x + sin(bearing) * far, pulled.y, eye.z + cos(bearing) * far)
+}
+
+/** The words over a being stand so far over its top, for each metre away: their lower edge clears it. */
+private const val OVER_TOP = 0.065f
+/** Higher than this rise for each metre away, a place over a being is out of sight. */
+private const val LOOK_UP = 0.4f
+
+/**
+ * Where the words about a being stand: over its [top], which is where it is seen to end. Where that is too high to be
+ * seen they stand beside it, level with the eyes, on the side the person looks to ([fx], [fz]).
+ */
+internal fun overBeing(eye: P3, being: BeingSpace, top: Float, step: Step, fx: Float, fz: Float): P3 {
+    val far = hypot(being.x - eye.x, being.z - eye.z)
+    val y = maxOf(top, being.top) + OVER_TOP * far
+    if (y - eye.y <= LOOK_UP * far) return P3(being.x, y, being.z)
+    val to = atan2(being.x - eye.x, being.z - eye.z)
+    val apart = atan2(being.radius, far) + step.words.length * HALF_LETTER
+    val bearing = to + if (turn(atan2(fx, fz) - to) < 0f) -apart else apart
+    return P3(eye.x + sin(bearing) * far, eye.y, eye.z + cos(bearing) * far)
+}
+
+/** Half a view of 90 degrees, less a small margin. */
+private const val VIEW_EDGE = 0.75f
+private const val HALF_DESK_LETTER = 0.0085f
+private const val HALF_DESK_STOP = 0.03f
+
+/**
+ * [place], the place of a line at the desk, turned towards [middle] (the sheet's) until the whole line stands inside a
+ * view of 90 degrees at the sheet. Its height and distance stay.
+ */
+internal fun inView(eye: P3, middle: P3, place: P3, step: Step): P3 {
+    val ahead = atan2(middle.x - eye.x, middle.z - eye.z)
+    val off = turn(atan2(place.x - eye.x, place.z - eye.z) - ahead)
+    val most = VIEW_EDGE - step.words.length * HALF_DESK_LETTER - HALF_DESK_STOP
+    if (abs(off) <= most) return place
+    val bearing = ahead + if (off < 0f) -most else most
+    val far = hypot(place.x - eye.x, place.z - eye.z)
+    return P3(eye.x + sin(bearing) * far, place.y, eye.z + cos(bearing) * far)
 }
 
 private const val HALF_LETTER = 0.0115f

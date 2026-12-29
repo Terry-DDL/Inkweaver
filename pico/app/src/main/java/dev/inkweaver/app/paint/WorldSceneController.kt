@@ -536,6 +536,19 @@ class WorldSceneController {
         return span + floatArrayOf(h.x, h.y, h.z, head[3])
     }
 
+    /** How high the standing being is seen to reach, in stage metres. */
+    fun subjectStageTop(): Float? {
+        val world = standing?.takeIf { worldVisible } ?: return null
+        val top = world.subjectTop() ?: return null
+        val body = world.bodyPlace()
+        return world.root.convertPositionTo(Vector3(body[0], top, body[1]), null)?.y
+    }
+
+    /** Warms the standing being's ink contour, 0 for its own ink. */
+    fun warmSubject(share: Float) {
+        standing?.warmContour(share)
+    }
+
     /** Read-only live body & foot snapshot for debug telemetry (null when no world stands). */
     fun debugBodySnapshot(): DebugBodySnapshot? = standing?.debugBodySnapshot()
 

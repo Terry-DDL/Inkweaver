@@ -62,6 +62,21 @@ internal fun glowShell(positions: FloatArray, indices: IntArray, width: Float): 
     return GlowMesh(out, alphas, faces)
 }
 
+private val WARM_INK = floatArrayOf(1f, 0.42f, 0.05f)
+
+/**
+ * [colors] (four to a vertex) with the ink contour, the vertices that [extrude] (three to a vertex) pushes out, warmed
+ * by [share]. All else stays.
+ */
+internal fun warmedContour(colors: FloatArray, extrude: FloatArray, share: Float): FloatArray {
+    val out = colors.copyOf()
+    for (v in 0 until minOf(colors.size / 4, extrude.size / 3)) {
+        if (extrude[v * 3] == 0f && extrude[v * 3 + 1] == 0f && extrude[v * 3 + 2] == 0f) continue
+        for (c in 0..2) out[v * 4 + c] += (WARM_INK[c] - out[v * 4 + c]) * share
+    }
+    return out
+}
+
 /** A thin frame of [halfW] by [halfH] about the origin, four closed bars [thick] each way, faces outward. */
 internal fun frameShape(halfW: Float, halfH: Float, thick: Float): Pair<FloatArray, IntArray> {
     val positions = ArrayList<Float>()

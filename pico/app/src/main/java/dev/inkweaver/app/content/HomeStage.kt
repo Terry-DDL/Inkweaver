@@ -1061,6 +1061,8 @@ fun HomeStage(
             val lit = if (next == Next.PUT_BACK) Next.BRUSH else next
             for ((of, light) in lights) light.enabled = of == lit && !silent
             seals.breathe(guide.seconds, guide.arrived)
+            // The resting hand's thing is the being: its own ink contour warms in the pulse.
+            worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
             // Nothing is said over a line while it is drawn.
             val line = learned.line(next, silent || padHeld[0] || (if (ofBrush) brush.dragged else !hands.brushHome))
             saying.hear(line, dt, penDown = active != null)
@@ -1080,7 +1082,10 @@ fun HomeStage(
                     tip = besideDesk(pile.x, pile.y + 0.06f, pile.z)
                     besideDesk(pile.x, pile.y + 0.24f, pile.z)
                 }
-                Step.HAND -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
+                Step.HAND, Step.FOLLOW -> being?.let { b ->
+                    val seen = headView(hmdTracking)
+                    overBeing(eyes, b, worldController.subjectStageTop() ?: b.top, line!!, seen?.fx ?: 0f, seen?.fz ?: 1f)
+                }
                 // Low before the person, over the grass they are to draw on; a little aside where the being stands there.
                 Step.PATH, Step.BLOOM -> headView(hmdTracking)?.let { seen ->
                     val stands = being?.let { it.x to it.z }
@@ -1091,7 +1096,6 @@ fun HomeStage(
                     val far = kotlin.math.hypot(at.first - eyes.x, at.second - eyes.z)
                     P3(at.first, maxOf(groundY[0] + PATH_WORDS_M, eyes.y - LOOK_DOWN * far), at.second)
                 }
-                Step.FOLLOW -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
                 Step.STORY -> scrollRest?.let { P3(it.x, it.y + 0.2f, it.z) }
                 Step.BRUSH, Step.PUT_BACK -> stone?.let(StoneThings::brushHome)?.center?.let { it + P3(0f, 0.2f, 0f) }
                 Step.HOME -> jadeAt[0]?.let { it + P3(0f, 0.22f, 0f) }
@@ -1100,14 +1104,16 @@ fun HomeStage(
             // What stands beside the person says it a little nearer to where they look, so that the line is seen whole.
             val look = headView(hmdTracking)
             val shownAt = place?.let { p ->
-                if (look == null || line == null || line !in NUDGED) p else {
+                if (line == Step.UNDO || line == Step.SEAL || line == Step.SCROLL) inView(eyes, sheet, p, line)
+                else if (look == null || line == null || line !in NUDGED) p else {
                     val far = kotlin.math.hypot(p.x - eyes.x, p.z - eyes.z) / kotlin.math.hypot(look.fx, look.fz).coerceAtLeast(0.1f)
                     val pulled = P3(p.x + (eyes.x + look.fx * far - p.x) * 0.3f, p.y, p.z + (eyes.z + look.fz * far - p.z) * 0.3f)
                     // Beside the being, never over it; what is said of the being itself stands over its top.
                     clearOf(eyes, p, pulled, being.takeIf { line != Step.FOLLOW }, line)
                 }
             }
-            words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered)
+            val makeWay = choosing[0]?.onScreen == true || isReturning || crush.held
+            words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered, atOnce = makeWay)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&

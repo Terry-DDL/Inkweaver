@@ -178,4 +178,66 @@ class NextThingTest {
         val at = random.nextFloat() * 100f
         assertEquals(pulse(at), pulse(at + PULSE_S), 0.001f)
     }
+
+    private fun range(low: Float, high: Float) = low + random.nextFloat() * (high - low)
+
+    private fun angle(a: Float) = atan2(sin(a), cos(a))
+
+    @Test
+    fun theWordsOverABeingClearItOrStandBesideIt() {
+        repeat(400) {
+            val eye = P3(range(-0.3f, 0.3f), range(1f, 2f), range(-0.3f, 0.3f))
+            val bearing = range(-3f, 3f)
+            val far = range(1.5f, 6f)
+            // A head may end far under the body, and a being may be taller than anyone.
+            val being = BeingSpace(eye.x + sin(bearing) * far, eye.z + cos(bearing) * far, range(0.1f, 0.8f), range(0.1f, 1.5f))
+            val top = range(0.1f, 5f)
+            val step = if (it % 2 == 0) Step.HAND else Step.FOLLOW
+            val look = bearing + range(-0.6f, 0.6f)
+            val at = overBeing(eye, being, top, step, sin(look), cos(look))
+            val away = hypot(at.x - eye.x, at.z - eye.z)
+            val apart = abs(angle(atan2(at.x - eye.x, at.z - eye.z) - bearing))
+            // The lower edge of a line is this far under its middle for each metre away.
+            val over = at.y - 0.052f * away > maxOf(top, being.top)
+            val beside = apart >= atan2(being.radius, far)
+            assertTrue("never across the being", over || beside)
+            assertTrue("in sight", at.y - eye.y <= 0.4f * away + 0.001f)
+        }
+    }
+
+    @Test
+    fun aLineAtTheDeskStandsWhollyInAViewOfNinetyDegrees() {
+        repeat(400) {
+            val eye = P3(range(-0.2f, 0.2f), range(-0.1f, 0.5f), range(0.5f, 1.2f))
+            val middle = P3(0f, 0f, 0f)
+            val place = P3(range(-1.2f, 1.2f), range(-0.4f, 0.4f), range(0f, 0.15f))
+            val step = listOf(Step.UNDO, Step.SEAL, Step.SCROLL)[it % 3]
+            val at = inView(eye, middle, place, step)
+            val ahead = atan2(middle.x - eye.x, middle.z - eye.z)
+            val off = angle(atan2(at.x - eye.x, at.z - eye.z) - ahead)
+            val was = angle(atan2(place.x - eye.x, place.z - eye.z) - ahead)
+            // Half the line as its letters are seen: 0.036 of the distance high and under half as wide.
+            val half = atan2(step.words.length * 0.45f * 0.036f * 0.5f, 1f)
+            assertTrue(abs(off) + half < Math.PI.toFloat() / 4f)
+            assertTrue("moved only towards the sheet", abs(off) <= abs(was) + 0.001f && off * was >= -0.001f)
+            assertEquals(place.y, at.y, 0.0001f)
+        }
+    }
+
+    @Test
+    fun onlyTheContourIsWarmed() {
+        val count = 3 + random.nextInt(200)
+        val colors = FloatArray(count * 4) { random.nextFloat() * 0.1f }
+        val contour = BooleanArray(count) { random.nextBoolean() }
+        val extrude = FloatArray(count * 3) { if (contour[it / 3] && it % 3 == random.nextInt(1)) 0.002f else 0f }
+        val warm = warmedContour(colors, extrude, 1f)
+        for (v in 0 until count) {
+            if (contour[v]) assertTrue("warm", warm[v * 4] > 0.5f && warm[v * 4] > warm[v * 4 + 2])
+            else for (c in 0..2) assertEquals(colors[v * 4 + c], warm[v * 4 + c], 0f)
+            assertEquals(colors[v * 4 + 3], warm[v * 4 + 3], 0f)
+        }
+        assertTrue(colors.contentEquals(warmedContour(colors, extrude, 0f).also { out ->
+            for (i in out.indices) if (abs(out[i] - colors[i]) < 1e-6f) out[i] = colors[i]
+        }))
+    }
 }
