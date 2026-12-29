@@ -54,6 +54,9 @@ internal enum class CloudSea(val sky: SkyPanorama) {
     }
 }
 
+/** Radius of the painted evening sun in radians, so that the hills can leave it free. */
+internal const val EVENING_DISC = 0.060f
+
 /** The light position in each upper-hemisphere painting, before rotating it into a world. */
 internal enum class SkyPanorama(
     val azimuth: Float, val elevation: Float, val discColor: Int,
