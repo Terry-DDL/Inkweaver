@@ -21,6 +21,7 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.content.warmedContour
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.sound.SoundEvent
@@ -37,6 +38,7 @@ import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.choicesOf
 import dev.inkweaver.app.form.choicesOfRules
+import kotlin.math.roundToInt
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -240,7 +242,7 @@ internal class MountedWorld(
     /** Rest axle height (m) for rolling objects so rotation spins cleanly in place on the ground instead of cartwheeling. */
     private val rollAxleY: Float = run {
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        for (b in prepared.batches) {
+        for (b in contourBatches) {
             if (b.batch.layer != PaintLayer.SCULPTURE || b.batch.subject != 0) continue
             val pos = b.batch.positions
             var i = 1
@@ -347,6 +349,41 @@ internal class MountedWorld(
         if (scenerySubject) subjectTarget?.let { return floatArrayOf(it.x, it.z, it.radius) }
         val body = debugBodySnapshot()
         return floatArrayOf(body.x + (thing?.x ?: 0f), body.z + (thing?.z ?: 0f), body.radius)
+    }
+
+    /** How high the being's highest point is now, in the world's own metres. */
+    fun subjectTop(): Float? {
+        val high = restTop ?: return null
+        val moves = creatureMoves && life != null
+        val k = (life?.scale ?: 1f) * (life?.scaleMul ?: 1f) * sculptureScale.y
+        return (if (moves) life!!.offsetY else 0f) + (thing?.y ?: 0f) + lift + high * k
+    }
+
+    private val restTop: Float? by lazy {
+        var high: Float? = null
+        for (b in contourBatches) {
+            if (b.batch.layer != PaintLayer.SCULPTURE || b.batch.subject != 0) continue
+            val p = b.batch.positions
+            for (i in 1 until p.size step 3) if (high == null || p[i] > high!!) high = p[i]
+        }
+        high
+    }
+
+    private var warmed = 0f
+
+    /** Warms the being's ink contour by [share], 0 to 1: its own vertices are recoloured, nothing is added. */
+    fun warmContour(share: Float) {
+        val step = (share.coerceIn(0f, 1f) * WARM_STEPS).roundToInt() / WARM_STEPS.toFloat()
+        if (step == warmed) return
+        warmed = step
+        for ((i, b) in contourBatches.withIndex()) {
+            val extrude = b.batch.contourExtrude ?: continue
+            if (b.batch.subject != 0) continue
+            val mounted = group.batches.firstOrNull { it.inkEntity.getName() == "b_${i}_Ink" } ?: continue
+            val mesh = mounted.colorEntity.components[ModelComponent::class.java]?.mesh ?: continue
+            val colors = warmedContour(b.batch.colors, extrude, step)
+            mesh.updateRawMeshVertexBuffer(2) { buf -> buf.asFloatBuffer().put(colors); true }
+        }
     }
 
     /** Where the head is now, in the world's own metres: x, y, z, radius. */
@@ -608,10 +645,10 @@ internal class MountedWorld(
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
     /** The being takes the line drawn on the ground, as its way of moving allows. */
-    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float) {
+    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float): Boolean {
         val gait = gaitOfBeing
         android.util.Log.i("InkweaverFreeInk", "line follow gait=$gait being=${life != null}")
-        life?.follow(gait, line, personX, personZ)
+        return life?.follow(gait, line, personX, personZ) == true
     }
     // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
     private val gaitOfBeing = prepared.design?.let(CreatureLife::lineGait) ?: dev.inkweaver.app.form.Gait.WALK
@@ -1351,6 +1388,7 @@ internal class MountedWorld(
     }
 
     companion object {
+        private const val WARM_STEPS = 20
         /** The step over which the speed along a path is measured. */
         private const val PATH_DT = 0.05f
 

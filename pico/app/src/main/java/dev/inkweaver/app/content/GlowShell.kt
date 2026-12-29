@@ -8,9 +8,13 @@ internal class GlowMesh(val positions: FloatArray, val alphas: FloatArray, val i
 
 /** Reach as a share of the width, strength, and whether the layer is turned inside out. */
 private val LAYERS = listOf(
-    Triple(0.12f, 0.2f, true), Triple(0.28f, 0.16f, true), Triple(0.48f, 0.12f, true), Triple(0.72f, 0.09f, true), Triple(1f, 0.06f, true),
+    // The thin bright line, then the narrow warm halo.
+    Triple(0.16f, 0.95f, true), Triple(0.32f, 0.3f, true), Triple(0.5f, 0.18f, true), Triple(0.72f, 0.11f, true), Triple(1f, 0.07f, true),
     Triple(0.05f, 0.08f, false),
 )
+
+/** As strong as this, a layer is the bright line; fainter ones are the warm halo. */
+internal const val GLOW_LINE_ALPHA = 0.9f
 
 /**
  * A narrow soft light of [width] round the outline of the mesh, and a faint warmth on the thing itself. The layers that
@@ -56,4 +60,42 @@ internal fun glowShell(positions: FloatArray, indices: IntArray, width: Float): 
         }
     }
     return GlowMesh(out, alphas, faces)
+}
+
+private val WARM_INK = floatArrayOf(1f, 0.42f, 0.05f)
+
+/**
+ * [colors] (four to a vertex) with the ink contour, the vertices that [extrude] (three to a vertex) pushes out, warmed
+ * by [share]. All else stays.
+ */
+internal fun warmedContour(colors: FloatArray, extrude: FloatArray, share: Float): FloatArray {
+    val out = colors.copyOf()
+    for (v in 0 until minOf(colors.size / 4, extrude.size / 3)) {
+        if (extrude[v * 3] == 0f && extrude[v * 3 + 1] == 0f && extrude[v * 3 + 2] == 0f) continue
+        for (c in 0..2) out[v * 4 + c] += (WARM_INK[c] - out[v * 4 + c]) * share
+    }
+    return out
+}
+
+/** A thin frame of [halfW] by [halfH] about the origin, four closed bars [thick] each way, faces outward. */
+internal fun frameShape(halfW: Float, halfH: Float, thick: Float): Pair<FloatArray, IntArray> {
+    val positions = ArrayList<Float>()
+    val faces = ArrayList<Int>()
+    val h = thick * 0.5f
+    // Corner i has x, y, z low or high by its bits 1, 2, 4.
+    val box = intArrayOf(0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5)
+    fun bar(x0: Float, x1: Float, y0: Float, y1: Float) {
+        val first = positions.size / 3
+        for (i in 0 until 8) {
+            positions += if (i and 1 == 0) x0 else x1
+            positions += if (i and 2 == 0) y0 else y1
+            positions += if (i and 4 == 0) -h else h
+        }
+        box.forEach { faces += first + it }
+    }
+    bar(-halfW - h, halfW + h, halfH - h, halfH + h)
+    bar(-halfW - h, halfW + h, -halfH - h, -halfH + h)
+    bar(-halfW - h, -halfW + h, -halfH + h, halfH - h)
+    bar(halfW - h, halfW + h, -halfH + h, halfH - h)
+    return positions.toFloatArray() to faces.toIntArray()
 }

@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import androidx.compose.ui.platform.LocalContext
 import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -409,8 +410,8 @@ internal object ScrollLayout {
         val ratio = when {
             InscriptionText.isCjkChar(c) -> 1.02f
             c == ' ' -> 0.28f
-            c in "WMQG@%" -> 0.84f
-            c.isUpperCase() || c.isDigit() -> 0.68f
+            c in "WMQG@%" -> 0.95f
+            c.isUpperCase() || c.isDigit() -> 0.72f
             c in "ilIjtfr1.,:;'!|()-" -> 0.32f
             else -> 0.50f
         }
@@ -931,6 +932,8 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 var sealPlaced = false
+                val context = LocalContext.current
+                val face = remember { AppFont.load(context); FontFamily(AppFont.face) }
                 if (content.hasName) {
                     sealPlaced = true
                     Row(
@@ -944,8 +947,7 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
                             color = PaperSheetStyle.InkPrimary,
                             fontSize = ScrollLayout.NAME_FONT_SP.sp,
                             lineHeight = ScrollLayout.NAME_LINE_HEIGHT_DP.sp,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = face,
                             modifier = Modifier.weight(1f).padding(end = ScrollLayout.SEAL_GAP_DP.dp),
                         )
                         Seal()
@@ -974,7 +976,7 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
                                 color = PaperSheetStyle.InkPrimary,
                                 fontSize = ScrollLayout.STORY_FONT_SP.sp,
                                 lineHeight = ScrollLayout.STORY_LINE_HEIGHT_DP.sp,
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = face,
                                 fontWeight = FontWeight.Normal,
                                 modifier = Modifier.weight(1f).padding(end = ScrollLayout.SEAL_GAP_DP.dp),
                             )
@@ -986,7 +988,7 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
                             color = PaperSheetStyle.InkPrimary,
                             fontSize = ScrollLayout.STORY_FONT_SP.sp,
                             lineHeight = ScrollLayout.STORY_LINE_HEIGHT_DP.sp,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = face,
                             fontWeight = FontWeight.Normal,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1011,7 +1013,7 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
                                 color = PaperSheetStyle.InkMuted,
                                 fontSize = ScrollLayout.MOOD_FONT_SP.sp,
                                 lineHeight = ScrollLayout.MOOD_LINE_HEIGHT_DP.sp,
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = face,
                                 fontStyle = FontStyle.Italic,
                             )
                         }

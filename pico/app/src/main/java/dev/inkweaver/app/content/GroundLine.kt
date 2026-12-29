@@ -56,6 +56,8 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
     private var world: Any? = null
     private var way: InkWay? = null
     private var mesh: InkWayMesh? = null
+    /** What the last line did, until it is asked for: true when the being set out along it. */
+    var took: Boolean? = null
     /** Holds the mesh a little over the ground, among the tips of the grass and not under it. */
     private var lifted: Entity? = null
 
@@ -112,7 +114,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
         val line = way?.end() ?: return
         val me = local(at, person) ?: return
         Log.i(TAG, "ground line ${line.length} m")
-        controller.follow(line, me.x, me.z)
+        took = controller.follow(line, me.x, me.z)
     }
 
     /** A tap with the brush: a gentle line from the being to [point], drawn as if by a hand. */

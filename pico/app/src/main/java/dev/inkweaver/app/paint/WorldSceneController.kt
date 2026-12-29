@@ -218,9 +218,8 @@ class WorldSceneController {
         return LineGround(world.root, world.terrain ?: Land.FLAT, things, being?.x ?: 0f, being?.z ?: 0f)
     }
 
-    internal fun follow(line: InkLine, personX: Float, personZ: Float) {
-        if (worldStands()) standing?.follow(line, personX, personZ)
-    }
+    internal fun follow(line: InkLine, personX: Float, personZ: Float): Boolean =
+        worldStands() && standing?.follow(line, personX, personZ) == true
 
     /** Calls the standing being over to the person; taken only when it is free to answer. */
     fun beckon() {
@@ -535,6 +534,19 @@ class WorldSceneController {
         val head = world.headPlace() ?: return span
         val h = world.root.convertPositionTo(Vector3(head[0], head[1], head[2]), null) ?: return span
         return span + floatArrayOf(h.x, h.y, h.z, head[3])
+    }
+
+    /** How high the standing being is seen to reach, in stage metres. */
+    fun subjectStageTop(): Float? {
+        val world = standing?.takeIf { worldVisible } ?: return null
+        val top = world.subjectTop() ?: return null
+        val body = world.bodyPlace()
+        return world.root.convertPositionTo(Vector3(body[0], top, body[1]), null)?.y
+    }
+
+    /** Warms the standing being's ink contour, 0 for its own ink. */
+    fun warmSubject(share: Float) {
+        standing?.warmContour(share)
     }
 
     /** Read-only live body & foot snapshot for debug telemetry (null when no world stands). */

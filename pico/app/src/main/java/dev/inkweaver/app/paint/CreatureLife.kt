@@ -301,9 +301,10 @@ internal class CreatureLife(
 
     private var run: InkRun? = null
     /** Runs along [line] (world metres) to its end near the person; what never leaves its place stays. */
-    fun follow(gait: Gait, line: InkLine, personX: Float, personZ: Float) {
+    fun follow(gait: Gait, line: InkLine, personX: Float, personZ: Float): Boolean {
         run = InkRun.of(gait, line, offsetX, offsetZ, personX, personZ, pace = 1f, turn = 3f, keepOff = LED_KEEP_OFF)
         if (run == null) player.leadEnd()
+        return run != null
     }
 
     /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
