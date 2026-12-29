@@ -512,7 +512,7 @@ internal class SharedEnvironment(
      * Shows sky and ground at bloom [p] and opacity [w]. While the bloom is at 0, [handover] brings in the ink of the next sky
      * and ground, and [next] is the ground of the next world.
      */
-    fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null, inColour: Boolean = false) {
+    fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null, inColour: Boolean = false, skyW: Float = w) {
         val k = smoothstep(0.0f, 1.0f, handover)
         if (handover > 0f) { sky.cover(inColour); groundDisc.cover(inColour) }
         blendHills(handover)
@@ -525,12 +525,12 @@ internal class SharedEnvironment(
         } else Metamorphosis.skyWash(p)
         // The sun comes LAST during initial bloom (IW-82).
         val sunK = if (inColour && handover > 0f) Metamorphosis.colourSkyBlend(handover) else if (handover > 0f) 0f else Metamorphosis.sunWarmth(p)
-        setOpacity(skyInkEnt, skyInkMat, if (skyOver || skyK < 0.995f) w else 0f)
-        setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - skyK) * w else if (skyK > 0.005f) skyK * w else 0f)
+        setOpacity(skyInkEnt, skyInkMat, if (skyOver || skyK < 0.995f) skyW else 0f)
+        setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - skyK) * skyW else if (skyK > 0.005f) skyK * skyW else 0f)
         // Where the next world has its light elsewhere, the old disc goes out there before the new one comes in here.
         val turn = if (handover > 0f && nextCelestKey != null) { if (inColour) Metamorphosis.colourSkyBlend(handover) else k } else 0f
-        val sunOut = Metamorphosis.sunLeaving(turn) * w
-        val sunIn = Metamorphosis.sunArriving(turn) * w
+        val sunOut = Metamorphosis.sunLeaving(turn) * skyW
+        val sunIn = Metamorphosis.sunArriving(turn) * skyW
         celest?.let {
             setOpacity(it.ink, it.inkMat, if (!inColour && sunK < 0.995f) sunOut else 0f)
             setOpacity(it.color, it.colorMat, if (inColour) sunOut else if (sunK > 0.005f) sunK * sunOut else 0f)
@@ -550,8 +550,8 @@ internal class SharedEnvironment(
             Mood.NIGHT -> 0.34f
             else -> 1f
         }
-        cloudBaseHigh = if (cloudsAllowed) (0.42f * cloudTint * (0.45f + 0.55f * skyK) * w) else 0f
-        cloudBaseLow = if (cloudsAllowed) (0.56f * cloudTint * (0.45f + 0.55f * skyK) * w) else 0f
+        cloudBaseHigh = if (cloudsAllowed) (0.42f * cloudTint * (0.45f + 0.55f * skyK) * skyW) else 0f
+        cloudBaseLow = if (cloudsAllowed) (0.56f * cloudTint * (0.45f + 0.55f * skyK) * skyW) else 0f
         setOpacity(cloudHighEnt, cloudHighMat, cloudBaseHigh)
         setOpacity(cloudLowEnt, cloudLowMat, cloudBaseLow)
 

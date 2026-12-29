@@ -23,7 +23,7 @@ import kotlin.random.Random
 
 /**
  * The course of the paper (IW-368). The sheet with the drawing is the middle of the first ribbon; it grows out of both
- * its sides round the person, two ribbons cross it slanting, soft ribbons glide by for as long as the wait lasts, and
+ * its sides round the person, two ribbons cross it slanting, more wrap round quicker and paler, soft ones glide by for as long as the wait lasts, and
  * sheet and ribbon melt into the room from far away toward the middle. Times are seconds after the seal, angles radians
  * about the person, 0 ahead. Pure Kotlin.
  */
@@ -81,6 +81,10 @@ internal object CocoonMotion {
         return behind * behind * behind
     }
 
+    /** The winding's clock [back] seconds after the jade seal: from no further than melted, down to the bare sheet. */
+    fun unwound(waySec: Float, back: Float): Float =
+        minOf(waySec, MELTED) * (1f - smoothstep(0.2f, EnterWorldTimeline.SILK_RETURN_SECONDS - 0.2f, back))
+
     const val MELT_FROM = 3.6f
     private const val MELT_ACROSS = 1f
     private const val MELT_EACH = 1.4f
@@ -95,35 +99,61 @@ internal object CocoonMotion {
     /** The paper has become the room: the drawing floats by itself. */
     fun calm(s: Float): Float = smoothstep(4.4f, MELTED, s)
 
-    /** The soft ribbons from the third turn on: so many meshes, used again and again. */
-    const val SOFT = 8
-    private val QUICK_BORN = floatArrayOf(3.14f, 3.24f, 3.66f, 3.92f, 4.16f, 4.38f, 4.58f, 4.78f, 4.98f)
-    private const val QUIET_EVERY = 0.7f
-    const val SOFT_ARC = 1.9f
+    /** From the third turn to the sixth: each new one quicker, softer and more see through. */
+    private val TURN_BORN = floatArrayOf(3.14f, 3.24f, 3.66f, 3.92f, 4.2f, 4.5f, 4.78f, 5.06f, 5.34f, 5.62f, 5.9f)
+    private val TURN_MOST = floatArrayOf(0.97f, 0.95f, 0.9f, 0.85f, 0.8f, 0.74f, 0.67f, 0.61f, 0.55f, 0.5f, 0.45f)
+    val TURNS = TURN_BORN.size
+    /** Half the length of a ribbon that wraps or waits, as an angle. */
+    const val SOFT_ARC = 2.2f
 
-    fun born(k: Int): Float = if (k < QUICK_BORN.size) QUICK_BORN[k] else QUICK_BORN.last() + QUIET_EVERY * (k - QUICK_BORN.lastIndex)
-    fun life(k: Int): Float = if (k < SOFT) 1.35f else 4f
-    private fun speed(k: Int): Float = if (k < 2) 4f else if (k < SOFT) 5f else 0.8f
+    fun turnBorn(k: Int): Float = TURN_BORN[k]
+    fun turnLife(k: Int): Float = 1.5f - 0.02f * k
+    /** How much of half its width fades out at each edge. */
+    fun turnSoft(k: Int): Float = 0.02f + 0.65f * (k / (TURNS - 1f)).pow(1.3f)
 
-    /** The ribbon that mesh [slot] shows at [s]; below zero none yet. */
+    fun turnAlpha(k: Int, s: Float): Float {
+        val p = (s - TURN_BORN[k]) / turnLife(k)
+        if (p <= 0f || p >= 1f) return 0f
+        return TURN_MOST[k] * smoothstep(0f, 0.18f, p) * (1f - smoothstep(0.62f, 1f, p))
+    }
+
+    /** Where the middle of turning ribbon [k] is; they come from changing sides. */
+    fun turnAz(k: Int, s: Float): Float = (if (k % 2 == 0) 1f else -1f) * (-1.5f + (1.6f + 0.15f * k) * (s - TURN_BORN[k]))
+
+    /** The ribbons of the wait: so many meshes, used again and again. */
+    const val WAIT = 4
+    const val WAIT_FROM = 4.8f
+    private const val WAIT_EVERY = 1.2f
+    const val WAIT_LIFE = 4.6f
+    const val WAIT_MOST = 0.55f
+
+    fun waitBorn(k: Int): Float = WAIT_FROM + WAIT_EVERY * k
+
+    /** The ribbon that waiting mesh [slot] shows at [s]; below zero none yet. */
     fun ribbonIn(slot: Int, s: Float): Int {
-        var k = if (s < QUICK_BORN.last()) QUICK_BORN.count { it <= s } - 1
-        else QUICK_BORN.lastIndex + ((s - QUICK_BORN.last()) / QUIET_EVERY).toInt()
-        while (k >= 0 && k % SOFT != slot) k--
+        if (s < WAIT_FROM) return -1
+        var k = ((s - WAIT_FROM) / WAIT_EVERY).toInt()
+        while (k >= 0 && k % WAIT != slot) k--
         return k
     }
 
-    /** How strong ribbon [k] is at [s]: it comes and goes softly, each paler than the one before, then all alike. */
-    fun softAlpha(k: Int, s: Float): Float {
+    fun waitAlpha(k: Int, s: Float): Float {
         if (k < 0) return 0f
-        val p = (s - born(k)) / life(k)
+        val p = (s - waitBorn(k)) / WAIT_LIFE
         if (p <= 0f || p >= 1f) return 0f
-        val most = if (k < 2) 0.9f else if (k < SOFT) 0.78f - 0.06f * (k - 2) else 0.4f
-        return most * smoothstep(0f, 0.25f, p) * (1f - smoothstep(0.55f, 1f, p))
+        return WAIT_MOST * smoothstep(0f, 0.2f, p) * (1f - smoothstep(0.7f, 1f, p))
     }
 
-    /** Where the middle of ribbon [k] is; they come from changing sides. */
-    fun softAz(k: Int, s: Float): Float = (if (k % 2 == 0) 1f else -1f) * (-SOFT_ARC + speed(k) * (s - born(k)))
+    fun waitAz(k: Int, s: Float): Float = (if (k % 2 == 0) 1f else -1f) * (-1.4f + 0.6f * (s - waitBorn(k)))
+
+    /**
+     * Where a point [high] over the middle of a slanting ribbon lies, for the cross cut at azimuth [az] on radius [r]: the
+     * cut leans as the ribbon's rod does, so the paper's end runs along it. Gives azimuth and height over the sheet's middle.
+     */
+    fun leaning(ribbon: Int, az: Float, high: Float, r: Float): Pair<Float, Float> {
+        val along = high / (1f + SECOND_SLOPE * SECOND_SLOPE)
+        return az + SECOND_SLOPE * along / r to secondHeight(ribbon, az) + along
+    }
 }
 
 /** One wooden rod of the hand scroll, upright about its own middle: the same wood on the desk and on its way round. */
@@ -152,7 +182,7 @@ internal fun scrollRod(): InkShape = InkShape().apply {
 
 /**
  * The paper itself, built about the person. A fixed number of meshes however long the wait: the columns of the sheet, the
- * pieces of the ribbon that grows out of it, the two slanting ribbons, the soft ones and the four rods.
+ * pieces of the ribbon that grows out of it, one for each slanting ribbon, the turning and waiting ones and the four rods.
  */
 internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private val centreY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
@@ -165,8 +195,9 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
 
     private val middle = ArrayList<Part>()
     private val first = ArrayList<Part>()
-    private val second = ArrayList<Part>()
-    private val soft = ArrayList<InkPiece>()
+    private val second = ArrayList<InkPiece>()
+    private val turns = ArrayList<InkPiece>()
+    private val waits = ArrayList<InkPiece>()
     private val rods = ArrayList<InkPiece>()
     private var texture: TextureResource? = null
     private var failed = false
@@ -187,16 +218,18 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             val from = -CocoonMotion.EDGE + c * MIDDLE_LONG
             middle += Part(0, from, piece("sheet_$c", sheetShape(from), MIDDLE_ORDER, picture))
         }
-        for (side in 0..1) for (i in 0 until FIRST_PIECES) waiting.add {
-            val from = CocoonMotion.EDGE + i * FIRST_LONG
-            first += Part(side, from, piece("first_${side}_$i", firstShape(if (side == 0) 1f else -1f, from), FIRST_ORDER, picture))
-        }
-        for (ribbon in 0..1) for (i in 0 until SECOND_PIECES) waiting.add {
-            val from = -CocoonMotion.SECOND_ARC + i * SECOND_LONG
-            second += Part(ribbon, from, piece("second_${ribbon}_$i", secondShape(ribbon, from), SECOND_ORDER + ribbon, picture))
-        }
-        repeat(CocoonMotion.SOFT) { slot -> waiting.add { soft += piece("soft_$slot", softShape(slot), SOFT_ORDER, picture) } }
         repeat(4) { i -> waiting.add { rods += piece("rod_$i", scrollRod(), if (i < 2) MIDDLE_ORDER + 1 else SECOND_ORDER + 2, null) } }
+        for (i in 0 until FIRST_PIECES) for (side in 0..1) waiting.add {
+            val from = firstFrom(i)
+            first += Part(side, from, piece("first_${side}_$i", firstShape(if (side == 0) 1f else -1f, from, firstFrom(i + 1) - from), FIRST_ORDER, picture))
+        }
+        for (ribbon in 0..1) waiting.add { second += piece("second_$ribbon", secondShape(ribbon), SECOND_ORDER + ribbon, picture) }
+        repeat(CocoonMotion.TURNS) { k ->
+            waiting.add { turns += piece("turn_$k", looseShape(k, CocoonMotion.turnSoft(k), CocoonMotion.RADIUS + 0.02f + 0.008f * k), SOFT_ORDER, picture) }
+        }
+        repeat(CocoonMotion.WAIT) { slot ->
+            waiting.add { waits += piece("wait_$slot", looseShape(CocoonMotion.TURNS + slot, 0.4f + 0.1f * slot, CocoonMotion.RADIUS + 0.11f + 0.01f * slot), SOFT_ORDER, picture) }
+        }
     }
 
     /** Uploads up to [many] pieces. True when prebuilding is complete or there will be no paper. */
@@ -230,24 +263,38 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         }
         val head = CocoonMotion.firstHead(s)
         for (part in first) {
-            val laid = CocoonMotion.laid(head, part.from, FIRST_LONG)
-            part.piece.show(laid * CocoonMotion.meltLeft(part.from + FIRST_LONG * 0.5f, s) * strength, centre)
+            val long = firstLong(part.from)
+            val laid = CocoonMotion.laid(head, part.from, long)
+            part.piece.show(laid * CocoonMotion.meltLeft(part.from + long * 0.5f, s) * strength, centre)
         }
-        for (part in second) {
-            val laid = CocoonMotion.laid(CocoonMotion.secondHead(part.ribbon, s), part.from, SECOND_LONG)
-            part.piece.show(laid * CocoonMotion.secondLeft(part.ribbon, s) * strength, centre)
+        for ((i, piece) in second.withIndex()) {
+            val born = s - CocoonMotion.SECOND_FROM[i]
+            piece.show(smoothstep(0f, 0.15f, born) * CocoonMotion.secondLeft(i, s) * strength)
+            if (!piece.shown) continue
+            // The ribbon moves whole with its head: turned about the person and lowered by its slope.
+            val az = CocoonMotion.secondHead(i, s) * if (i == 0) 1f else -1f
+            place(piece, centreY - CocoonMotion.SECOND_SLOPE * CocoonMotion.RADIUS * az, az)
         }
-        for ((slot, piece) in soft.withIndex()) {
+        for ((k, piece) in turns.withIndex()) {
+            piece.show(CocoonMotion.turnAlpha(k, s) * strength)
+            if (piece.shown) place(piece, centreY, CocoonMotion.turnAz(k, s))
+        }
+        for ((slot, piece) in waits.withIndex()) {
             val k = CocoonMotion.ribbonIn(slot, s)
-            piece.show(CocoonMotion.softAlpha(k, s) * strength)
-            if (piece.shown) PaintedBatchRenderer.setTransform(
-                piece.entity,
-                pos = centre,
-                eulerDeg = EulerAngles(0f, -CocoonMotion.softAz(k, s) * DEG, 0f),
-            )
+            piece.show(CocoonMotion.waitAlpha(k, s) * strength)
+            if (piece.shown) place(piece, centreY, CocoonMotion.waitAz(k, s))
         }
         for ((i, rod) in rods.withIndex()) showRod(rod, i, s, strength)
     }
+
+    private fun place(piece: InkPiece, y: Float, az: Float) =
+        PaintedBatchRenderer.setTransform(piece.entity, pos = Vector3(0f, y, 0f), eulerDeg = EulerAngles(0f, -az * DEG, 0f))
+
+    private fun firstFrom(i: Int): Float =
+        if (i <= FIRST_NEAR) CocoonMotion.EDGE + i * NEAR_LONG
+        else CocoonMotion.EDGE + FIRST_NEAR * NEAR_LONG + (i - FIRST_NEAR) * FAR_LONG
+
+    private fun firstLong(from: Float): Float = if (from < CocoonMotion.EDGE + (FIRST_NEAR - 0.5f) * NEAR_LONG) NEAR_LONG else FAR_LONG
 
     /** Two rods lead the two ends of the first ribbon; two more lead the slanting ones, leaning as they do. */
     private fun showRod(rod: InkPiece, i: Int, s: Float, strength: Float) {
@@ -272,7 +319,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     fun release() {
         holder.enabled = false
         pieces.forEach { it.release() }; pieces.clear()
-        middle.clear(); first.clear(); second.clear(); soft.clear(); rods.clear()
+        middle.clear(); first.clear(); second.clear(); turns.clear(); waits.clear(); rods.clear()
         waiting.clear()
         texture?.close()
         texture = null
@@ -329,44 +376,77 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     }
 
     /** A piece of the first ribbon, going [way] from the sheet's edge round the person. */
-    private fun firstShape(way: Float, from: Float): InkShape = InkShape().apply {
-        val az = { c: Int -> from + FIRST_LONG * c / FIRST_COLUMNS }
+    private fun firstShape(way: Float, from: Float, long: Float): InkShape = InkShape().apply {
+        val columns = if (long > NEAR_LONG) FIRST_COLUMNS * 3 else FIRST_COLUMNS
+        val az = { c: Int -> from + long * c / columns }
         val along = { c: Int -> way * CocoonMotion.RADIUS * az(c) }
-        band(FIRST_COLUMNS, along, { 0f }, { light(az(it)) }) { c, y ->
+        band(columns, along, { 0f }, { light(az(it)) }) { c, y ->
             Vector3(way * sin(az(c)) * CocoonMotion.RADIUS, y, -cos(az(c)) * CocoonMotion.RADIUS)
         }
     }
 
-    /** A piece of a slanting ribbon, a little before the first one and behind the sheet. */
-    private fun secondShape(ribbon: Int, from: Float): InkShape = InkShape().apply {
+    /** A slanting ribbon with its head ahead of the person, a little before the first one and behind the sheet. */
+    private fun secondShape(ribbon: Int): InkShape = InkShape().apply {
         val way = if (ribbon == 0) 1f else -1f
-        val az = { c: Int -> way * (from + SECOND_LONG * c / SECOND_COLUMNS) }
         val r = CocoonMotion.RADIUS - 0.02f - 0.01f * ribbon
-        band(SECOND_COLUMNS, { az(it) * r }, { CocoonMotion.secondHeight(ribbon, az(it)) }, { light(az(it)) }) { c, y ->
-            Vector3(sin(az(c)) * r, y, -cos(az(c)) * r)
+        val half = CocoonMotion.HALF_HIGH
+        // Height, place in the picture, darkness, strength.
+        val rows = listOf(
+            floatArrayOf(-half - SHADE, 0f, 0.25f, 0f), floatArrayOf(-half, 0f, 0.25f, 0.13f),
+            floatArrayOf(-half, 0f, 0.1f, 0.5f), floatArrayOf(-half + LINE, 0f, 0.1f, 0.5f),
+            floatArrayOf(-half + LINE, 0f, 1f, 1f), floatArrayOf(half - LINE, 1f, 1f, 1f),
+            floatArrayOf(half - LINE, 1f, 0.1f, 0.5f), floatArrayOf(half, 1f, 0.1f, 0.5f),
+        )
+        val made = (0..SECOND_COLUMNS).map { c ->
+            val back = SECOND_LONG * c / SECOND_COLUMNS
+            val cut = -way * back
+            val tail = 1f - smoothstep(SECOND_LONG - 0.6f, SECOND_LONG, back)
+            rows.map { (h, v, dark, alpha) ->
+                val (az, y) = CocoonMotion.leaning(ribbon, cut, h, r)
+                // About the head: [show] sets the height the head has come to.
+                val own = y - CocoonMotion.secondHeight(ribbon, 0f)
+                paper(sin(az) * r, CocoonMotion.secondHeight(ribbon, 0f) + own, -cos(az) * r, az * r, 1f - v, dark * light(cut), alpha * tail)
+            }
+        }
+        for (c in 0 until SECOND_COLUMNS) for (row in listOf(0, 2, 4, 6)) {
+            quad(made[c][row], made[c + 1][row], made[c + 1][row + 1], made[c][row + 1])
         }
     }
 
-    /** A soft ribbon about its own middle, slanting; the later slots are wider and softer. */
-    private fun softShape(slot: Int): InkShape = InkShape().apply {
-        val random = Random(368L + slot)
-        val up = if (slot % 2 == 0) 1f else -1f
-        val rise = (if ((slot / 2) % 2 == 0) 1f else -1f) * (0.3f + 0.32f * random.nextFloat())
-        val middle = up * (1f + 1.2f * random.nextFloat()) * CocoonMotion.HALF_HIGH
+    /**
+     * A ribbon about its own middle, slanting, at radius [r]. With little [soft]ness it has the sheet's edge, line and
+     * shade; with more its edges fade into the room.
+     */
+    private fun looseShape(n: Int, soft: Float, r: Float): InkShape = InkShape().apply {
+        val random = Random(375L + n)
+        val up = if (n % 2 == 0) 1f else -1f
+        val rise = (if ((n / 2) % 2 == 0) 1f else -1f) * (0.3f + 0.32f * random.nextFloat())
+        // Every third one passes close behind the drawing.
+        val middle = up * (if (n % 3 == 2) 0.3f else 1.1f + 1.3f * random.nextFloat()) * CocoonMotion.HALF_HIGH
         val half = (0.8f + 0.55f * random.nextFloat()) * CocoonMotion.HALF_HIGH
-        val soft = 0.15f + 0.75f * slot / CocoonMotion.SOFT
-        val r = CocoonMotion.RADIUS + 0.02f + 0.01f * slot
-        val rows = listOf(-1f to 0f, -1f + soft to 1f, 1f - soft to 1f, 1f to 0f)
-        val columns = (0..SOFT_COLUMNS).map { c ->
-            val u = 2f * c / SOFT_COLUMNS - 1f
-            val az = u * CocoonMotion.SOFT_ARC
-            val ends = 1f - smoothstep(0.55f, 1f, abs(u))
-            rows.map { (h, alpha) ->
-                paper(sin(az) * r, middle + rise * r * sin(az) + h * half, -cos(az) * r, az * r, (1f - h) * 0.5f, 1f, alpha * ends)
+        val crisp = 1f - smoothstep(0.02f, 0.3f, soft)
+        val fade = maxOf(LINE, soft * half)
+        // Strips from one height to the next: height, darkness, strength at both ends.
+        class Edge(val h: Float, val dark: Float, val alpha: Float)
+        val strips = listOf(
+            Edge(-half - SHADE, 0.25f, 0f) to Edge(-half, 0.25f, 0.2f * crisp),
+            Edge(-half, 1f, crisp) to Edge(-half + fade, 1f, 1f),
+            Edge(-half + fade, 1f, 1f) to Edge(half - fade, 1f, 1f),
+            Edge(half - fade, 1f, 1f) to Edge(half, 1f, crisp),
+            Edge(-half, 0.1f, 0.5f * crisp) to Edge(-half + LINE, 0.1f, 0.5f * crisp),
+            Edge(half - LINE, 0.1f, 0.5f * crisp) to Edge(half, 0.1f, 0.5f * crisp),
+        )
+        for ((low, high) in strips) {
+            val made = (0..SOFT_COLUMNS).map { c ->
+                val u = 2f * c / SOFT_COLUMNS - 1f
+                val az = u * CocoonMotion.SOFT_ARC
+                val ends = 1f - smoothstep(0.6f, 1f, abs(u))
+                listOf(low, high).map {
+                    val v = (0.5f - it.h / (2f * half)).coerceIn(0f, 1f)
+                    paper(sin(az) * r, middle + rise * r * sin(az) + it.h, -cos(az) * r, az * r, v, it.dark, it.alpha * ends)
+                }
             }
-        }
-        for (c in 0 until SOFT_COLUMNS) for (row in 0 until rows.size - 1) {
-            quad(columns[c][row], columns[c + 1][row], columns[c + 1][row + 1], columns[c][row + 1])
+            for (c in 0 until SOFT_COLUMNS) quad(made[c][0], made[c + 1][0], made[c + 1][1], made[c][1])
         }
     }
 
@@ -374,12 +454,15 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val WIDE = ContractToWorldTransform.PAPER_PANEL_WIDTH_M
         const val COLUMNS = 4
         val MIDDLE_LONG = 2f * CocoonMotion.EDGE / COLUMNS
-        const val FIRST_PIECES = 24
-        val FIRST_LONG = (PI.toFloat() - CocoonMotion.EDGE) / FIRST_PIECES
+        // Short pieces where the first ribbon is seen being laid, long ones behind the person.
+        const val FIRST_NEAR = 7
+        const val FIRST_PIECES = 12
+        val NEAR_LONG = (PI.toFloat() - CocoonMotion.EDGE) / 24
+        val FAR_LONG = (PI.toFloat() - CocoonMotion.EDGE - FIRST_NEAR * NEAR_LONG) / (FIRST_PIECES - FIRST_NEAR)
         const val FIRST_COLUMNS = 3
-        const val SECOND_PIECES = 28
-        const val SECOND_LONG = 2f * CocoonMotion.SECOND_ARC / SECOND_PIECES
-        const val SECOND_COLUMNS = 3
+        /** Long enough that its tail is out of view when its head stops. */
+        const val SECOND_LONG = 4f
+        const val SECOND_COLUMNS = 48
         const val SOFT_COLUMNS = 32
         const val LINE = 0.0032f
         const val SHADE = 0.03f
@@ -418,7 +501,7 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
     fun take(middle: Vector2, loadPicture: () -> TextureResource): Boolean {
         dropLines()
         centre = Vector3(middle.x, middle.y, 0f)
-        return guarded {
+        return guarded(::dropLines) {
             val picture = loadPicture().also { textures += it }
             repeat(2) { lines += InkPiece("heart_line_$it", sheet(middle), order, 121 - it, holder, picture, sampler) }
         }
@@ -427,7 +510,7 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
     /** The picture shows the seals alone on a sheet. */
     fun takeStamp(loadPicture: () -> TextureResource) {
         dropStamp()
-        guarded {
+        guarded(::dropStamp) {
             val picture = loadPicture().also { stampTexture = it }
             stamp = InkPiece("heart_stamp", sheet(Vector2(0f, 0f)), order, 119, holder, picture, sampler)
         }
@@ -435,17 +518,22 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
 
     private var stampTexture: TextureResource? = null
 
-    private inline fun guarded(action: () -> Unit): Boolean = try {
+    private inline fun guarded(drop: () -> Unit, action: () -> Unit): Boolean = try {
         action()
         true
     } catch (failure: Exception) {
-        release()
+        drop()
         Log.w("HeartLines", "Could not upload the floating ink", failure)
         false
     }
 
     /** [s] seconds after the seal. Once the paper has gone the lines float a little larger and breathe very slightly. */
     fun show(alpha: Float, s: Float) {
+        if (alpha <= 0.004f) {
+            stamp?.show(0f)
+            for (line in lines) line.show(0f)
+            return
+        }
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val calm = CocoonMotion.calm(s)
         stamp?.show(alpha * (1f - calm), Vector3(c.x, c.y, c.z + 0.004f))

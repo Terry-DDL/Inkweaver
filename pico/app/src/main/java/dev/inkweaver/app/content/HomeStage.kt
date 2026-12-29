@@ -1224,7 +1224,7 @@ fun HomeStage(
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
-                    deferPlacement = true,
+                    deferPlacement = true, opening = frame.opening, openSolid = frame.openSolid,
                 )
                 worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

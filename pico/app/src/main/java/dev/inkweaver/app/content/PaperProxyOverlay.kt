@@ -150,7 +150,7 @@ internal class PaperProxyOverlay {
     }
 
     /** A frame's share of the cocoon's meshes; true once all of them are there. */
-    fun buildAhead(): Boolean = scroll?.build(1) == true
+    fun buildAhead(): Boolean = scroll?.build(2) == true
 
     /** Shows the middle [open] share of the last snapshot; below zero nothing of it. */
     fun showRolled(open: Float) {
@@ -216,17 +216,17 @@ internal class PaperProxyOverlay {
     /** The paper round the person, and the drawing before their eyes until the world has taken its place. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase) {
         val back = frame.returnSec
-        // By silk the winding runs backwards.
-        val wound = if (back >= 0f) (frame.waySec - back).coerceAtLeast(0f) else frame.waySec
-        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, frame.worldOpacity)
+        // By silk the winding runs backwards, round a world that is still there.
+        val wound = if (back >= 0f) CocoonMotion.unwound(frame.waySec, back) else frame.waySec
+        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, if (back >= 0f) 0f else frame.worldOpacity)
         if (proxyActive && back >= 0f) {
             // The drawing comes back and goes home to the sheet.
             heart?.show(smoothstep(0.7f, 1.7f, back) * (1f - smoothstep(2.6f, 2.8f, back)), wound * (1f - smoothstep(1.3f, 2.6f, back)))
             return
         }
         val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
-        // The strokes fade into the world as it comes.
-        val left = 1f - smoothstep(0.3f, 1f, frame.worldOpacity)
+        // The strokes fade as the thing itself appears where they hang.
+        val left = 1f - smoothstep(0.02f, 0.5f, frame.worldOpacity)
         heart?.show(if (there) left * frame.returnFade else 0f, frame.waySec)
     }
 

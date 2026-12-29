@@ -110,6 +110,16 @@ internal object Metamorphosis {
         return WORLD_MAX_R * t.pow(1.32f)
     }
 
+    /**
+     * The world opens from the thing outward. A part whose colour would come at [start] of a slow bloom (the thing at 0,
+     * near land before far land) has this share of itself at [q] of the opening.
+     */
+    fun openShare(start: Float, q: Float): Float = smoothstep(start * 0.85f, start * 0.85f + 0.3f, q)
+
+    fun openGround(q: Float): Float = smoothstep(0.15f, 0.5f, q)
+
+    fun openSky(q: Float): Float = smoothstep(0.65f, 1f, q)
+
     /** Pigment amount `0` (dry ink) to `1` (full mineral colour) at distance [r] metres. */
     fun pigmentAt(r: Float, p: Float): Float {
         val front = waveRadius(p)
