@@ -21,6 +21,9 @@ object SkyCelestial {
     const val DISC_ANGLE_RAD = 0.080f
     const val SEGMENTS = 96
 
+    /** Radius of the painted evening sun in radians, so that the hills can leave it free. */
+    const val EVENING_DISC = 0.060f
+
     /** Mood-specific sun/moon elevation so dawn, noon, and dusk feel unmistakably distinct (IW-78 3d). */
     fun sunDirFor(mood: Mood): FloatArray = when (mood) {
         Mood.DAWN -> normalize(0.62f, 0.24f, -0.74f)
@@ -33,7 +36,7 @@ object SkyCelestial {
     private val MOON = floatArrayOf(0.84f, 0.90f, 0.99f)
     private val MOON_GLOW = floatArrayOf(srgbToLinear(0.72f), srgbToLinear(0.80f), srgbToLinear(0.92f))
     private val SUN_CORE = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.86f), srgbToLinear(0.58f))
-    private val SUN_CORE_PALE = floatArrayOf(1f, srgbToLinear(0.97f), srgbToLinear(0.82f))
+    private val SUN_CORE_PALE = floatArrayOf(1f, srgbToLinear(0.97f), srgbToLinear(0.84f))
     private val SUN_GLOW = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.76f), srgbToLinear(0.42f))
 
     /** Builds the soft glowing celestial disc and wide atmospheric halo facing the origin. Null when [light] is NONE. */
@@ -56,7 +59,7 @@ object SkyCelestial {
         }
         // Keep the cinnabar red sun as the vivid accent of the painting while softening its edge into warm glow (IW-64 PM #1).
         val coreRgb = when {
-            // Nearly white gold inside an orange edge, so the disc stands out of the orange sky around it.
+            // Light warm gold inside an orange edge, so the disc stands out of the sky around it.
             paintedColor != null && !inkOnly && !moon && mood == Mood.DUSK -> floatArrayOf(SUN_CORE_PALE[0], SUN_CORE_PALE[1], SUN_CORE_PALE[2])
             moon || inkOnly || paintedColor != null -> base
             else -> floatArrayOf(
@@ -65,7 +68,8 @@ object SkyCelestial {
                 base[2] * 0.88f + SUN_CORE[2] * 0.12f,
             )
         }
-        val midRgb = base
+        // The evening disc is one clear light to its edge; only the edge itself is the painted gold.
+        val midRgb = if (paintedColor != null && !inkOnly && !moon && mood == Mood.DUSK) coreRgb else base
         val glowRgb = when {
             moon && inkOnly -> rgb(inkTopColor(mood)).let { floatArrayOf(it[0] * 0.85f, it[1] * 0.85f, it[2] * 0.85f) }
             moon -> MOON_GLOW
@@ -77,6 +81,7 @@ object SkyCelestial {
             )
         }
 
+        val evening = paintedColor != null && !inkOnly && !moon && mood == Mood.DUSK
         val cx = dir[0] * CELESTIAL_DIST
         val cy = dir[1] * CELESTIAL_DIST
         val cz = dir[2] * CELESTIAL_DIST
@@ -87,22 +92,21 @@ object SkyCelestial {
 
         val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
         // A 27 px radius in a 1080 px, 90 degree perspective view subtends atan(27/540).
-        // The evening sun is where the eye goes first: larger, and its glow reaches well over the hills before it.
-        val evening = paintedColor != null && !inkOnly && !moon && mood == Mood.DUSK
-        val discR = if (evening) CELESTIAL_DIST * 0.064f
+        // The evening sun is where the eye goes first: a larger clear disc with a small glow.
+        val discR = if (evening) CELESTIAL_DIST * EVENING_DISC
             else if (paintedColor != null && !inkOnly && !moon) CELESTIAL_DIST * 0.05f
             else if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
         val lowPaintedSun = paintedColor != null && !inkOnly && !moon && (mood == Mood.DAWN || mood == Mood.DUSK)
         // The corona reaches above the ridgeline when the low disc is behind it.
         val glowR = discR * when {
-            evening -> 7f
+            evening -> 3.6f
             lowPaintedSun -> 4.8f
             moon -> 1.55f
             else -> 1.95f
         }
         val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.98f
         val glowAlpha = when {
-            evening -> 0.46f
+            evening -> 0.32f
             lowPaintedSun -> 0.23f
             moon -> 0.08f
             else -> 0.16f

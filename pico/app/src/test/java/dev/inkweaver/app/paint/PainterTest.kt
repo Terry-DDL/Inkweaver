@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Sculptor
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -134,5 +135,51 @@ class PainterTest {
         assertEquals("the horizon as painted", 0xffffff, grade.last())
         for (i in 1 until grade.size) assertTrue(light(grade[i]) > light(grade[i - 1]))
         assertTrue("blue overhead", (grade[0] and 0xff) > (grade[0] shr 16 and 0xff) * 1.5f)
+    }
+
+    @Test
+    fun eveningGrassStaysGreenInTheShadeAndTurnsHoneyInTheSun() {
+        val evening = MeadowLight.forPalette(MoodPalette.DUSK)!!
+        val green = floatArrayOf(0.5f, 0.7f, 0.35f)
+        val shade = green.copyOf().also { evening.warm(it, 0, 0f, 0.75f) }
+        val tip = green.copyOf().also { evening.warm(it, 0, 1f, 0.75f) }
+        assertTrue("green in the shade", shade.contentEquals(green))
+        assertTrue("honey on the tip ${tip.toList()}", tip[0] > tip[1] && tip[1] > tip[2])
+        val dawn = green.copyOf().also { MeadowLight.forPalette(MoodPalette.DAWN)!!.warm(it, 0, 1f, 0.75f) }
+        assertTrue("dawn as before", dawn.contentEquals(green))
+    }
+
+    @Test
+    fun onlyTheEveningDrawsAWarmEdgeTowardTheSun() {
+        val points = floatArrayOf(0f, 1f, 0f, 1f, 1f, 0f)
+        val ink = floatArrayOf(0.1f, 0.1f, 0.11f)
+        val lit = floatArrayOf(1f, 0f)
+        fun line(mood: MoodPalette) = Painter(mood, paintedLight = true).line(points, ink, home, lit).color
+        val dusk = line(MoodPalette.DUSK)
+        assertTrue("warm toward the sun", dusk[0] > dusk[2] * 1.5f)
+        assertTrue("cool away from it", dusk[6] > dusk[4])
+        val dawn = line(MoodPalette.DAWN)
+        for (k in 0..2) assertEquals("dawn keeps one ink", dawn[k], dawn[4 + k], 0.02f)
+    }
+
+    @Test
+    fun noRangeHidesTheEveningSun() {
+        val disc = SkyPanorama.DUSK.elevation
+        repeat(12) {
+            val seed = kotlin.random.Random.nextLong(1, 1_000_000)
+            val place = PlacePlan.of(seed, MoodPalette.DUSK.mood, SkyPanorama.DUSK)
+            for (style in listOf(Ridge.PEAKS, Ridge.KARST, Ridge.HILLS)) {
+                for (batch in Ridges.build(style, MoodPalette.DUSK, seed, place = place)) {
+                    val p = batch.positions
+                    for (i in p.indices step 3) {
+                        val off = kotlin.math.atan2(p[i], -p[i + 2]) - place.sunAzimuth
+                        if (abs(off) > SkyCelestial.EVENING_DISC * 0.7f) continue
+                        val up = kotlin.math.atan2(p[i + 1] - SkyPlan.VIEWER_Y, hypot(p[i], p[i + 2]))
+                        // Brush marks and summit detail may rise a little over the skyline.
+                        assertTrue("seed $seed $style: $up over $disc", up < disc - SkyCelestial.EVENING_DISC * 0.5f)
+                    }
+                }
+            }
+        }
     }
 }

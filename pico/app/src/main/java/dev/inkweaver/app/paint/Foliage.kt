@@ -37,6 +37,7 @@ internal class Foliage(
                 // The existing blue-green shade and yellow-green tip pigments carry their exposure.
                 val exposure = Painter.step(0.03f, 0.19f, litColors[i] - litColors[i + 2])
                 for (k in 0..2) tinted[i + k] *= meadowLight.gain(k, exposure)
+                meadowLight.warm(tinted, i, exposure, 0.75f)
             }
         }
         out.addPlain(positions, uvs(), indices, painter.plain(colour, litInks, toned) { haze })

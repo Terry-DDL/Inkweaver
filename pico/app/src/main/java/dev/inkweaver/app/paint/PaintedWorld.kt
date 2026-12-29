@@ -469,7 +469,7 @@ class PaintedWorld private constructor(
                 }
                 val c = solidContours[idx]
                 if (c != null && plan.contours(s)) {
-                    out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addContour(c, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
+                    out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addContour(c, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME, c.lit))
                 }
             }
             val skinTarget = if (pendingSkin.isEmpty()) null
