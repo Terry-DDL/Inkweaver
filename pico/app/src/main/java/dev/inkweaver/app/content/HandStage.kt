@@ -12,7 +12,8 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
 import dev.inkweaver.app.form.ChoiceWordFont
-import dev.inkweaver.app.form.area
+import dev.inkweaver.app.form.signArea
+import dev.inkweaver.app.form.toVector
 import dev.inkweaver.app.form.signOrder
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.TouchColliders
@@ -423,7 +424,7 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
             val sign = layout.places.getOrNull(i)
             entity.enabled = sign != null
             if (sign == null) continue
-            val area = sign.area()
+            val area = sign.signArea()
             val q = signQuat(sign.right, sign.up, sign.normal)
             val middle = sign.center + sign.up * ((area.top + area.bottom) / 2f)
             PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(area.halfW * 2f, area.top - area.bottom, PANE_THICK_M))
