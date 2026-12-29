@@ -197,8 +197,41 @@ internal class HeadStill {
 }
 
 /**
- * The way home. A place taken with a pitch stands so as long as the look rests, and comes level softly once it is
- * moved again, about the eyes it was taken for.
+ * Whether a head is worn: it moves a little and never pauses. A camera moved by hand jumps or goes far, and then
+ * stands perfectly still again.
+ */
+internal class HeadLife {
+    private var anchor: HeadView? = null
+    private var last: HeadView? = null
+    private var quietSec = 0f
+    private var liveSec = 0f
+
+    fun start(head: HeadView?) { anchor = head; last = head; quietSec = 0f; liveSec = 0f }
+
+    /** Once a frame; true after [LIFE_SEC] of small movements without a pause. */
+    fun step(head: HeadView, dtSec: Float): Boolean {
+        val was = last
+        if (was == null || HeadStill.moved(was, head)) { last = head; quietSec = 0f } else quietSec += dtSec
+        val from = anchor
+        if (from == null || quietSec >= PAUSE_SEC || far(from, head)) { anchor = head; liveSec = 0f } else liveSec += dtSec
+        return liveSec >= LIFE_SEC
+    }
+
+    private fun far(a: HeadView, b: HeadView) =
+        maxOf(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z)) > SMALL ||
+            maxOf(abs(a.fx - b.fx), abs(a.fy - b.fy), abs(a.fz - b.fz), abs(a.rx - b.rx), abs(a.rz - b.rz)) > SMALL
+
+    private companion object {
+        const val LIFE_SEC = 1f
+        const val PAUSE_SEC = 0.25f
+        /** Metres of the place, and of the unit directions (about 6 degrees). */
+        const val SMALL = 0.1f
+    }
+}
+
+/**
+ * The way home. A place taken with a pitch stands so, wherever a hand moves the camera, until the next way home; only
+ * under a head that shows life it comes level softly, about the eyes it was taken for.
  */
 internal class WayHome {
     private var look: HeadView? = null
@@ -207,11 +240,18 @@ internal class WayHome {
     private var offX = 0f
     private var offZ = 0f
     private var levelledSec = -1f
+    private val life = HeadLife()
+
+    /** The level place for the look of the last way home: where a world stands, however the desk is tipped. */
+    var flat = Home()
+        private set
 
     /** The new home; [still] as [HeadStill] says, [eye] as [Home.of] takes it. */
     fun arrive(head: HeadView?, still: Boolean, old: Home, offX: Float, offZ: Float, eye: Float): Home {
         taken = Home.of(head, old, offX, offZ, eye.takeIf { still })
+        flat = Home.of(head, old, offX, offZ)
         look = head.takeIf { taken.pitchDeg != 0f }
+        life.start(look)
         this.eye = eye; this.offX = offX; this.offZ = offZ
         levelledSec = -1f
         return taken
@@ -221,7 +261,7 @@ internal class WayHome {
     fun level(head: HeadView?, dtSec: Float): Home? {
         val from = look ?: return null
         if (levelledSec < 0f) {
-            if (head == null || !HeadStill.moved(from, head)) return null
+            if (head == null || !life.step(head, dtSec)) return null
             levelledSec = 0f
         }
         levelledSec += dtSec

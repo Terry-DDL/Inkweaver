@@ -155,23 +155,73 @@ class HomeTest {
         assertEquals("seed=$seed", 0f, home.y, 0f)
     }
 
+    /** A worn head: never quite the same place twice. */
+    private fun worn(look: HeadView, yaw: Float, pitch: Float) = camera(
+        look.x + any(-0.001f, 0.001f), look.y + any(-0.001f, 0.001f), look.z + any(-0.001f, 0.001f),
+        yaw + any(-0.1f, 0.1f), pitch + any(-0.1f, 0.1f),
+    )
+
     @Test
-    fun aTiltedPlaceRestsWithTheLookAndComesLevelSoftlyWhenItMoves() {
+    fun aCameraMovedByHandKeepsTheTiltUntilTheNextWayHome() {
+        repeat(50) {
+            val pitch = any(5f, 60f) * if (random.nextBoolean()) 1f else -1f
+            val yaw = any(-170f, 170f)
+            val look = camera(any(-5f, 5f), any(0f, 4f), any(-5f, 5f), yaw, pitch)
+            val way = WayHome()
+            way.arrive(look, true, Home(), 0.2f, -0.1f, 1.65f)
+            // Turned once by 20 degrees, then still.
+            val turned = camera(look.x, look.y, look.z, yaw + 20f, pitch)
+            repeat(450) { assertTrue("once, seed=$seed", way.level(turned, 1f / 90f) == null) }
+            // Held keys: walking and turning on without a pause, then still.
+            val speed = any(0.5f, 3f); val turn = any(20f, 120f)
+            var last = turned
+            repeat(270) {
+                val t = it / 90f
+                last = camera(look.x + speed * t, look.y, look.z, yaw + 20f + turn * t, pitch)
+                assertTrue("held, seed=$seed", way.level(last, 1f / 90f) == null)
+            }
+            repeat(200) { assertTrue("after, seed=$seed", way.level(last, 1f / 90f) == null) }
+        }
+    }
+
+    @Test
+    fun aLivingHeadBringsTheTiltedPlaceLevelSoftlyAndGetsNoneAgain() {
         repeat(50) {
             val pitch = any(5f, 80f) * if (random.nextBoolean()) 1f else -1f
-            val look = camera(any(-5f, 5f), any(0f, 4f), any(-5f, 5f), any(-180f, 180f), pitch)
-            val way = WayHome()
+            val yaw = any(-170f, 170f)
+            val look = camera(any(-5f, 5f), any(0f, 4f), any(-5f, 5f), yaw, pitch)
+            val way = WayHome(); val still = HeadStill()
             var home = way.arrive(look, true, Home(), 0.2f, -0.1f, 1.65f)
-            repeat(30) { assertTrue("rests, seed=$seed", way.level(look, 0.1f) == null) }
-            val moved = camera(look.x, look.y, look.z + 0.1f, 0f, 0f)
-            var frames = 0
-            while (true) {
-                val next = way.level(moved, 1f / 90f) ?: break
+            var frames = 0; var begun = 0
+            while (home.pitchDeg != 0f) {
+                val head = worn(look, yaw, pitch)
+                still.step(head, 1f / 90f)
+                assertTrue("ends, seed=$seed", ++frames < 900)
+                val next = way.level(head, 1f / 90f) ?: continue
+                if (begun == 0) begun = frames
                 assertTrue("soft, seed=$seed", kotlin.math.abs(next.pitchDeg - home.pitchDeg) < 0.5f)
                 home = next
-                assertTrue("ends, seed=$seed", ++frames < 900)
             }
-            assertEquals("level, seed=$seed", 0f, home.pitchDeg, 1e-3f)
+            assertTrue("begins within 1.5 s, was $begun, seed=$seed", begun in 80..135)
+            val again = way.arrive(worn(look, yaw, pitch), still.still, home, 0.2f, -0.1f, 1.65f)
+            assertEquals("next return, seed=$seed", 0f, again.pitchDeg, 0f)
+            assertEquals("next return, seed=$seed", 0f, again.y, 0f)
+        }
+    }
+
+    @Test
+    fun theWorldOfATiltedPlaceStandsAsFromALevelOne() {
+        repeat(100) {
+            val look = camera(any(-9f, 9f), any(0f, 4f), any(-9f, 9f), any(-180f, 180f), any(-80f, 80f))
+            val offX = any(-0.5f, 0.5f); val offZ = any(-0.5f, 0.5f)
+            val way = WayHome()
+            val home = way.arrive(look, true, Home(), offX, offZ, 1.65f)
+            // The world hangs under the tilted home, held where the level place is.
+            val held = home.holding(way.flat)
+            val level = Home.of(look, Home(), offX, offZ)
+            val p = Vec3(any(-9f, 9f), any(0f, 3f), any(-9f, 9f))
+            near(level.toStage(p), home.toStage(held.toStage(p)), "world")
+            assertEquals("floor, seed=$seed", 0f, home.toStage(held.toStage(Vec3(p.x, 0f, p.z))).y, 1e-3f)
         }
     }
 

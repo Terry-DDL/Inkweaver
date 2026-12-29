@@ -471,7 +471,10 @@ fun HomeStage(
         if (isEntered) {
             val snap = entrySnapshot ?: return@LaunchedEffect
             proxyActive = true; handOver = false
-            carriedFrom[0] = null; carry(0f)
+            // A tilted place is for the eyes at the desk only: the world stands level, as from a level place, and
+            // ground, hands and signs hold as ever.
+            carriedFrom[0] = wayHome.flat.takeIf { home[0].pitchDeg != 0f || home[0].y != 0f }
+            carry(1f)
             with(driver) {
                 runEnter(
                     snap = snap,
@@ -513,7 +516,8 @@ fun HomeStage(
             }
             if (timeline.isActiveWorld) {
                 // The second seal and the back key come here. The place moves only while the sheet is not seen.
-                val old = home[0]
+                // Where the world stands now.
+                val old = carriedFrom[0] ?: home[0]
                 val off = stageOff()
                 val moveHome = {
                     val head = headView(hmdTracking)
