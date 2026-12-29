@@ -206,7 +206,10 @@ internal class BodyBend private constructor(
     val comesDown: Boolean get() = groundProfile != null
 
     /** A line that folds back on itself over and over is a tangle and no spine: unrolled it would sprawl anywhere. */
-    private val tangled = pieces > 0 && (0..2).sumOf { spanOn(it).toDouble().pow(2) } < (FOLDED * length).toDouble().pow(2)
+    private val tangled = pieces > 0 && (0..2).sumOf { axis ->
+        val across = spanOn(axis)
+        (across * across).toDouble()
+    } < (FOLDED * length).toDouble().pow(2)
 
     /**
      * Lays the whole body into its living shape, after [update]: a wave running from head to tail, the front rising in
@@ -1150,8 +1153,15 @@ internal class BodyBend private constructor(
             val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
             val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
-            val winding = if (chain.isEmpty() || necks.size > 1) 0f else winding(design, frame, chain, thick, solids, head, eyes, freeGround)
-            if (freeGround && winding > 0f) {
+            // A raised head belongs in the resting pose. Lower the body only when the middle is also raised.
+            val raised = freeGround && chain.isNotEmpty() && run {
+                val last = chain.size / 3 - 1
+                val low = (0..last).minOf { chain[it * 3 + 1] }
+                val middle = (last / 4..last * 3 / 4).maxOf { chain[it * 3 + 1] }
+                middle - low > 2f * thick
+            }
+            val winding = if (chain.isEmpty() || necks.size > 1) 0f else winding(design, frame, chain, thick, solids, head, eyes, raised)
+            if (raised && winding > 0f) {
                 val finer = longestChain(design, span, frame, LONG_FOR_THICKNESS, freeGround = true)
                 if (finer.size > chain.size) {
                     val last = finer.size - 3
@@ -1159,7 +1169,7 @@ internal class BodyBend private constructor(
                         FloatArray(finer.size) { finer[last - it / 3 * 3 + it % 3] }
                 }
             }
-            val groundProfile = if (freeGround && winding > 0f) FloatArray(chain.size / 3) { j ->
+            val groundProfile = if (raised && winding > 0f) FloatArray(chain.size / 3) { j ->
                 val o = j * 3
                 val x = frame.toDesignX(chain[o], chain[o + 2])
                 val z = frame.toDesignZ(chain[o], chain[o + 2])
@@ -1171,9 +1181,10 @@ internal class BodyBend private constructor(
         }
 
         private fun freeOnGround(design: FormDesign, flies: Boolean): Boolean {
-            val life = design.effectiveLife()
+            // Settling changes the drawn pose, so require a supplied ground motion plan.
+            val life = design.life ?: return false
             return !flies && CreatureLife.isAlive(design) && !CreatureLife.rigid(design) &&
-                life.effectiveMotion(design).carry == MotionCarry.GROUND &&
+                life.motion?.carry == MotionCarry.GROUND &&
                 life.effectiveMaterial(design) == SubjectMaterial.SOFT &&
                 design.world.setting != Setting.WATER && design.world.setting != Setting.UNDERWATER &&
                 design.world.ground != Ground.WATER && (design.declaredLegs ?: 0) == 0 &&
@@ -1189,7 +1200,7 @@ internal class BodyBend private constructor(
          */
         private fun winding(
             design: FormDesign, frame: BodyFrame, chain: FloatArray, thick: Float,
-            solids: List<Capsule>, head: List<Capsule>, eyes: List<P3>, freeGround: Boolean,
+            solids: List<Capsule>, head: List<Capsule>, eyes: List<P3>, raised: Boolean,
         ): Float {
             var length = 0f
             for (j in 0 until chain.size / 3 - 1) length += hypot(hypot(chain[j * 3 + 3] - chain[j * 3], chain[j * 3 + 4] - chain[j * 3 + 1]), chain[j * 3 + 5] - chain[j * 3 + 2])
@@ -1198,7 +1209,7 @@ internal class BodyBend private constructor(
                 return hypot(hypot(frame.toCanonX(p.x, p.z) - chain[o], p.y - chain[o + 1]), frame.toCanonZ(p.x, p.z) - chain[o + 2])
             }
             fun fromSpine(p: P3): Float {
-                if (!freeGround) return (0 until chain.size / 3).minOf { from(p, it) }
+                if (!raised) return (0 until chain.size / 3).minOf { from(p, it) }
                 val x = frame.toCanonX(p.x, p.z)
                 val z = frame.toCanonZ(p.x, p.z)
                 return (0 until chain.size / 3 - 1).minOf { j ->

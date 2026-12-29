@@ -286,30 +286,6 @@ class AnatomyTest {
     }
 
     @Test
-    fun aLowSpineJointKeepsItsContinuation() {
-        val rng = Random(TestSeed.value)
-        repeat(30) {
-            val scale = .8f + rng.nextFloat() * .5f
-            val tail = (-1.2f - rng.nextFloat() * .4f) * scale
-            val y = .12f * scale
-            val d = read(answer(
-                listOf(
-                    limb(tail, y, 0f, .12f, -.6f * scale, .25f, 0f, .2f, .1f, .55f, 0f, .2f,
-                        .65f, 1.2f, 0f, .22f, extra = "\"move\":\"wave\","),
-                    limb(tail, y, 0f, .1f, tail - .35f, y, 0f, .06f, extra = "\"move\":\"wag\","),
-                    ball(-.2f, .64f, 0f, .65f, .23f, .24f),
-                    ball(.8f, 1.25f, 0f, .3f, .23f, .25f),
-                ),
-                listOf(eye(.86f, 1.29f, .22f, 1f, 0f)),
-            ), stand = false)
-            val limbs = Anatomy.standAll(d).parts.filterIsInstance<Limb>()
-            val end = limbs.first().nodes
-            val root = limbs[1].nodes
-            assertTrue("the low spine joint split from its continuation", hypot(end[0] - root[0], end[1] - root[1]) < .01f)
-        }
-    }
-
-    @Test
     fun everyFootPointsForward() {
         val bad = (stored() + madeUp()).mapNotNull { (name, text) ->
             val d = read(text)

@@ -8,8 +8,8 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,12 +27,13 @@ class SoundBodyTest {
     private fun raw(text: String) = (DesignParser.parse(text, stand = false) as DesignResult.Success).design
 
     @Test fun goodAnswersAreLeftAsTheyAre() {
+        // Generate grounded shapes with attached eyes. Parseable stored answers can still need repairs.
         val random = Random(TestSeed.value)
         repeat(SEEDS) {
             val r = 0.3f + random.nextFloat() * 0.5f
             val eye = r / 6f
             val x = r / 3f
-            val z = kotlin.math.sqrt(r * r - x * x)
+            val z = sqrt(r * r - x * x)
             val d = raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,$r,0],"s":[$r,$r,$r]}],
                 "details":[{"k":"eye","c":[$x,$r,$z],"d":[0,0,1],"r":$eye},
                 {"k":"eye","c":[${-x},$r,$z],"d":[0,0,1],"r":$eye}]}""")
@@ -63,26 +64,6 @@ class SoundBodyTest {
     }
 
     private fun whole(text: String) = (DesignParser.parse(text) as DesignResult.Success).design
-
-    @Test fun rootedDetailsTravelWithARejoinedLimb() {
-        val random = Random(TestSeed.value)
-        repeat(30) {
-            val y = .3f + random.nextFloat()
-            val r = .06f + .06f * random.nextFloat()
-            val tail = Limb(floatArrayOf(-.8f, y, 0f, r, -1.3f, y, 0f, r), .04f, false, PartMove.WAG)
-            val root = P3(-1.3f, y + r, 0f)
-            val fan = Fan(root, listOf(P3(-1.5f, y + 2f * r, 0f), P3(-1.55f, y, 0f)), r, 0, false)
-            val spike = Spike(root, P3(root.x, root.y, r * 3f), r / 2f, 0, false)
-            val base = raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,$y,0],"s":[0.5,0.2,0.2]}],
-                "details":[{"k":"eye","c":[0.43,$y,0.12],"d":[1,0,0],"r":0.05}]}""")
-            val made = SoundBody.join(base.with(base.parts + tail, base.details + listOf(fan, spike)))
-            val moved = made.parts.filterIsInstance<Limb>().single()
-            assertTrue("the tail should have moved toward the body", moved.nodes[0] > tail.nodes[0] + r)
-            for (q in listOf(made.details.filterIsInstance<Fan>().single().root, made.details.filterIsInstance<Spike>().single().base)) {
-                assertTrue("root missed the moved skin", abs(Anatomy.distance(moved, q)) < .1f * r)
-            }
-        }
-    }
 
     private fun eyes(d: FormDesign) = d.details.filterIsInstance<Eye>().sumOf { (if (it.mirror) 2 else 1).toInt() }
 

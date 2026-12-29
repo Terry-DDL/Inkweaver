@@ -16,7 +16,7 @@ import org.junit.Test
 
 class BodyBendTest {
     @Test
-    fun storedAnswersOnlyLayDownFreeSoftBodies() {
+    fun storedAnswersKeepTheirGroundPoses() {
         val answers = File("src/test/resources/ai").listFiles { file -> file.name.startsWith("answer-") }.orEmpty()
         assertTrue("The stored answers must be available", answers.size >= 10)
         val settling = answers.filter { file ->
@@ -25,7 +25,7 @@ class BodyBendTest {
                 PartRig.create(it, 0f, frontAngle = BodyFront.angle(it))?.bend?.comesDown == true
             }
         }
-        assertEquals(setOf("answer-long.json"), settling.map { it.name }.toSet())
+        assertTrue("unexpected descent: ${settling.map { it.name }}", settling.isEmpty())
     }
 
     private fun design(
@@ -33,13 +33,13 @@ class BodyBendTest {
         extra: List<Limb> = emptyList(),
         details: List<Detail> = emptyList(),
         material: SubjectMaterial = SubjectMaterial.SOFT,
-        carry: MotionCarry = MotionCarry.GROUND,
+        carry: MotionCarry? = MotionCarry.GROUND,
         can: LifeCan? = null,
         kind: DesignKind = DesignKind.CREATURE,
     ) = FormDesign(
         "Test", "", kind, null, Skin(SkinPattern.NONE, 0x134433, 0x993311, 0f), listOf(body) + extra, details,
         WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.PEAKS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-        life = LifePlan(material = material, motion = MotionParams(carry = carry), can = can),
+        life = LifePlan(material = material, motion = carry?.let { MotionParams(carry = it) }, can = can),
     )
 
     private fun body(seed: Int): Limb {
@@ -76,6 +76,17 @@ class BodyBendTest {
             design(body, details = listOf(wing)),
         )
         for (d in excluded) assertFalse(PartRig.create(d, 0f)?.bend?.comesDown == true)
+    }
+
+    @Test
+    fun inferredGroundMotionKeepsTheDrawnBody() {
+        val firstSeed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 3164
+        for (seed in firstSeed until firstSeed + 30) {
+            val limb = body(seed)
+            val inferred = design(limb, carry = null)
+            assertEquals(MotionCarry.GROUND, inferred.effectiveLife().effectiveMotion(inferred).carry)
+            assertFalse("seed $seed settled with inferred motion", PartRig.create(inferred, 0f)?.bend?.comesDown == true)
+        }
     }
 
     @Test
