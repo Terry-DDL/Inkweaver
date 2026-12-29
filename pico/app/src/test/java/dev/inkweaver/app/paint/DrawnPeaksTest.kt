@@ -137,6 +137,113 @@ class DrawnPeaksTest {
         }
     }
 
+    @Test
+    fun drawnPeaksHaveSteppedRockFormWarmLowerOchreUpperWashAndFarSideAir() {
+        val random = Random(TestSeed.value)
+        for (variant in 0 until WorldKit.variants(WorldKind.MOUNTAIN)) repeat(4) {
+            val seed = random.nextLong(1L, 1_000_000L)
+            val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level = 0, seed = seed, drawn = true)
+            val rock = mesh.pieces.first()
+            val pos = rock.mesh.positions
+            val nrm = rock.mesh.normals
+            val col = (rock.pigment as Pigment.Each).colors
+
+            var steepCount = 0
+            var shelfCount = 0
+            var lowWarmSum = 0.0; var lowN = 0
+            var highCoolSum = 0.0; var highN = 0
+            var nearBlueSum = 0.0; var nearN = 0
+            var farBlueSum = 0.0; var farN = 0
+
+            for (i in pos.indices step 3) {
+                val y = pos[i + 1]
+                val z = pos[i + 2]
+                val ny = nrm[i + 1]
+                val r = col[i]; val b = col[i + 2]
+                if (y > 0.12f) {
+                    if (abs(ny) < 0.35f) steepCount++
+                    if (ny > 0.50f) shelfCount++
+                }
+                if (y in 0.16f..0.40f && ny < 0.45f) { lowWarmSum += (r - b); lowN++ }
+                if (y > 0.65f && ny < 0.55f) { highCoolSum += (b - r); highN++ }
+                if (y in 0.22f..0.55f && ny < 0.45f) {
+                    if (z > 0.14f) { nearBlueSum += (b - r); nearN++ }
+                    if (z < -0.14f) { farBlueSum += (b - r); farN++ }
+                }
+            }
+
+            assertTrue("variant $variant seed $seed needs steep cliff walls: $steepCount", steepCount >= 200)
+            assertTrue("variant $variant seed $seed needs horizontal ledge/crown shelves: $shelfCount", shelfCount >= 40)
+            assertTrue("variant $variant seed $seed lower rock must be warm ochre (r > b)", lowN > 0 && lowWarmSum / lowN > 0.04)
+            assertTrue("variant $variant seed $seed upper rock must shift cooler than lower rock",
+                highN > 0 && lowN > 0 && (highCoolSum / highN) > -(lowWarmSum / lowN) + 0.08)
+            val nearMean = if (nearN > 0) nearBlueSum / nearN else 0.0
+            val farMean = if (farN > 0) farBlueSum / farN else 0.0
+            assertTrue("variant $variant seed $seed far side ($farMean) must be bluer than near side ($nearMean)",
+                nearN > 0 && farN > 0 && farMean > nearMean + 0.03)
+        }
+    }
+
+    @Test
+    fun drawnPeaksHaveLitAndShadedSidesAgreeingWithLowSunAcrossMoods() {
+        val random = Random(TestSeed.value)
+        val palettes = listOf(MoodPalette.DAWN, MoodPalette.NOON, MoodPalette.NIGHT)
+        for (palette in palettes) repeat(3) {
+            val seed = random.nextLong(1L, 1_000_000L)
+            val plan = PlacePlan.of(seed, palette.mood)
+            val light = plan.lightDir
+            val painter = Painter(palette, deep = true, light = light)
+            val mesh = WorldKit.build(WorldKind.MOUNTAIN, it % WorldKit.variants(WorldKind.MOUNTAIN), level = 0, seed = seed, drawn = true)
+            val item = WorldItem(WorldKind.MOUNTAIN, 0f, 0f, -24f, 0f, 14f, drawnScenery = true)
+            val placed = Placed(item, it % 4, 0f, seed)
+            val batches = Batches()
+            Placer(placed, painter, palette, batches).add(mesh)
+            val grain = batches.build().single { b -> b.texture == PaintTexture.GRAIN && !b.twoSided }
+            val p = grain.positions
+            val idx = grain.indices
+
+            var litLuma = 0.0; var litN = 0
+            var shadeLuma = 0.0; var shadeN = 0
+            for (t in idx.indices step 3) {
+                val a = idx[t]; val b = idx[t + 1]; val c = idx[t + 2]
+                val avgY = (p[a * 3 + 1] + p[b * 3 + 1] + p[c * 3 + 1]) / 3f
+                if (avgY < 2.5f) continue
+                val ux = p[b * 3] - p[a * 3]; val uy = p[b * 3 + 1] - p[a * 3 + 1]; val uz = p[b * 3 + 2] - p[a * 3 + 2]
+                val vx = p[c * 3] - p[a * 3]; val vy = p[c * 3 + 1] - p[a * 3 + 1]; val vz = p[c * 3 + 2] - p[a * 3 + 2]
+                val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+                val len = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+                if (len < 1e-5f) continue
+                val dot = (nx * light[0] + ny * light[1] + nz * light[2]) / len
+                val luma = ((grain.colors[a * 4] + grain.colors[b * 4] + grain.colors[c * 4]) * 0.30 +
+                    (grain.colors[a * 4 + 1] + grain.colors[b * 4 + 1] + grain.colors[c * 4 + 1]) * 0.59 +
+                    (grain.colors[a * 4 + 2] + grain.colors[b * 4 + 2] + grain.colors[c * 4 + 2]) * 0.11) / 3.0
+                if (dot > 0.45f) { litLuma += luma; litN++ }
+                if (dot < -0.35f) { shadeLuma += luma; shadeN++ }
+            }
+            val litMean = if (litN > 0) litLuma / litN else 0.0
+            val shadeMean = if (shadeN > 0) shadeLuma / shadeN else 0.0
+            assertTrue("${palette.mood} seed $seed lit ($litMean, n=$litN) must exceed shaded ($shadeMean, n=$shadeN)",
+                litN > 20 && shadeN > 20 && litMean > shadeMean * 1.25)
+        }
+    }
+
+    @Test
+    fun peakSolidBudgetStaysCompactAndConsistentAcrossLevels() {
+        val random = Random(TestSeed.value)
+        for (variant in 0 until WorldKit.variants(WorldKind.MOUNTAIN)) {
+            val seed = random.nextLong(1L, 1_000_000L)
+            var prev = Int.MAX_VALUE
+            for (level in 0..WorldKit.COARSEST) {
+                val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level, seed, drawn = true)
+                val tris = mesh.pieces.sumOf { it.mesh.indices.size / 3 }
+                assertTrue("variant $variant level $level tris $tris after $prev", tris <= prev)
+                if (level == 0) assertTrue("variant $variant level 0 tris $tris within budget", tris <= 2280)
+                if (level == WorldKit.COARSEST) assertTrue("variant $variant coarsest tris $tris <= 520", tris <= 520)
+                prev = tris
+            }
+        }
+    }
+
     private fun paint(ground: String, seed: Long, vararg places: String): PaintedWorld {
         val design = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"$ground","place":[${places.joinToString()}]}}""")
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed)
