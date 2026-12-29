@@ -35,6 +35,8 @@ internal object ScrollPainting {
     const val HEIGHT_M = 0.875f
     const val LEVELS = 2
     private val STRENGTH = floatArrayOf(1f, 0f)
+    /** The ink is laid on this often: the hills are seen only in part, and their strokes must still be read. The paper stays as light. */
+    private const val INK_PASSES = 3
     /** The stand-in is painted half as high and drawn out. */
     private const val BAND = HEIGHT / 2
     const val LAYERS = 3
@@ -101,7 +103,7 @@ internal object ScrollPainting {
             canvas.translate(0f, level * HEIGHT.toFloat())
             canvas.clipRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat())
             paint.alpha = (STRENGTH[level] * 255).toInt()
-            canvas.drawBitmap(painting, 0f, 0f, paint)
+            repeat(INK_PASSES) { canvas.drawBitmap(painting, 0f, 0f, paint) }
             // The paper's own winding: faint level bands, never upright ones.
             val random = Random(97L + level)
             paint.style = Paint.Style.FILL
