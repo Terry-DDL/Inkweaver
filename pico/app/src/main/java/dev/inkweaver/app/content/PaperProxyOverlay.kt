@@ -186,8 +186,8 @@ internal class PaperProxyOverlay {
         val worldOpacity = frame.worldOpacity.coerceIn(0f, 1f)
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         showWayIn(proxyActive, frame, phase, being)
-        // The sheet goes as the desk does: gone when the world behind it is half clear.
-        val sheet = smoothstep(0.45f, 0.92f, paperOpacity)
+        // The sheet goes as the desk does, both as the timeline says.
+        val sheet = paperOpacity
         val showProxy = proxyActive && sheet > 0.005f
         // It stands still through the wait, or its lines would be seen twice behind the floating ones.
         val lift = smoothstep(EnterWorldTimeline.INK_WAIT_MOST, 1f, worldOpacity) * 0.52f

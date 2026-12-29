@@ -1199,7 +1199,7 @@ fun HomeStage(
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
-            paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
+            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
             worldController.paperPlace.setRangesShown(true)

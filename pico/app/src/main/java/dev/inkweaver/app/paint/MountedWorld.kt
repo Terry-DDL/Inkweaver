@@ -744,7 +744,7 @@ internal class MountedWorld(
     /** One moment of the IW-82 handover in ink: strokes warm & loosen in water, new form gathers at full size (NO sinking/rising). */
     fun leave(k: Float, w: Float, swell: Float) {
         lastHandoverGlow = Metamorphosis.strokeGlow(k)
-        change(w, swell, { InkHandover.leaving(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.02f * k)
+        change(w, swell, { InkHandover.leavingInk(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.02f * k)
     }
 
     fun arrive(k: Float, w: Float, swell: Float) {

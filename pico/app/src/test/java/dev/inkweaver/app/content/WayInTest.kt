@@ -1,6 +1,8 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.content.EnterWorldTimeline.Phase
+import dev.inkweaver.app.paint.InkHandover
+import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.inkShare
 import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
@@ -89,7 +91,7 @@ class WayInTest {
         val tl = EnterWorldTimeline()
         tl.onEnter(waitForAi = true)
         assertTrue(tl.onWorldUploaded(tl.generation))
-        advance(tl, 60.0f) {
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 60.0f) {
             assertEquals(0f, tl.bloomProgress, 0f)
             assertTrue("the own world stays in ink behind the paper", tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
         }
@@ -161,7 +163,9 @@ class WayInTest {
             tl.onEnter(waitForAi = true)
             advance(tl, random.nextFloat() * 6f)
             assertTrue(tl.onWorldUploaded(tl.generation))
-            var before = 0f
+            // From the first sight on: before it, both worlds stay unseen.
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - tl.waySec) + 0.05f)
+            var before = tl.worldOpacity
             repeat(22) { picture ->
                 advance(tl, 2f)
                 val said = "seed ${TestSeed.value} run $run picture $picture: ${tl.worldOpacity} after $before"
@@ -239,8 +243,63 @@ class WayInTest {
         val own = EnterWorldTimeline()
         own.onEnter(waitForAi = true)
         assertTrue(own.onWorldUploaded(own.generation))
-        advance(own, 1f)
+        advance(own, EnterWorldTimeline.OPEN_SECONDS + 1f)
         assertTrue("the own world is seen: it gives way softly, not by being taken back", !own.takeBack())
+    }
+
+    /** An answer at any moment before the first turns are over takes the first place, cached own world or not. */
+    @Test
+    fun anAnswerAtAnyMomentBeforeTheFirstSightTakesTheOwnWorldsPlace() {
+        val random = Random(TestSeed.value)
+        repeat(60) { run ->
+            val answer = random.nextFloat() * (EnterWorldTimeline.OPEN_SECONDS - 0.05f)
+            // Cached and uploaded at any time, or still going up when the answer arrives.
+            val load = if (run % 2 == 0) random.nextFloat() * answer else answer + 5f
+            val said = "seed ${TestSeed.value} run $run answer $answer load $load"
+            val tl = EnterWorldTimeline()
+            tl.onEnter()
+            var t = 0f
+            while (t < answer) {
+                if (tl.phase == Phase.ENTERING_BUILD && t >= load) { tl.waitForAi = true; tl.onWorldUploaded(tl.generation) }
+                tl.tick(0.02f); t += 0.02f
+                assertEquals("$said: the own world is seen at $t", 0f, tl.worldOpacity, 0f)
+            }
+            assertTrue("$said: it cannot be taken back", tl.takeBack())
+        }
+    }
+
+    /** What the hills lose the true outlines have gained: no picture of the wait shows less than the one before. */
+    @Test
+    fun theHillsGoOnlyAsFastAsTheTrueOutlinesCome() {
+        val random = Random(TestSeed.value)
+        repeat(30) { run ->
+            val tl = EnterWorldTimeline()
+            tl.onEnter(waitForAi = true)
+            val load = random.nextFloat() * 25f
+            var t = 0f
+            var shown = 0f
+            while (t < 50f) {
+                if (tl.phase == Phase.ENTERING_BUILD && t >= load) tl.onWorldUploaded(tl.generation)
+                tl.tick(0.05f); t += 0.05f
+                val now = CocoonMotion.hillsLeft(tl.waySec, tl.worldOpacity) + tl.worldOpacity
+                val said = "seed ${TestSeed.value} run $run load $load at $t"
+                assertTrue("$said: $now after $shown", now >= shown - 1e-4f)
+                assertTrue("$said: less than the hills were", now >= CocoonMotion.hills(tl.waySec) - 1e-4f)
+                shown = now
+            }
+            assertEquals("hills left under clear outlines", 0f, CocoonMotion.hillsLeft(t, EnterWorldTimeline.INK_WAIT_MOST), 1e-6f)
+        }
+    }
+
+    /** In the change from the own world to the answer's, the land never goes before the new land stands. */
+    @Test
+    fun inInkTheOldLandGivesWayOnlyAsTheNewOneStands() {
+        for (layer in PaintLayer.entries.filter { it != PaintLayer.SCULPTURE }) {
+            for (i in 0..100) {
+                val k = i / 100f
+                assertTrue("$layer at $k", InkHandover.leavingInk(layer, k) + InkHandover.arriving(layer, k) >= 1f - 1e-4f)
+            }
+        }
     }
 
     /** The way back at any moment of the way in, by key or by the crushed seal. */

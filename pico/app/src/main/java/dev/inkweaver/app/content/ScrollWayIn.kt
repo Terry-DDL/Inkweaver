@@ -50,6 +50,15 @@ internal object CocoonMotion {
     fun hills(s: Float): Float = HILLS_MOST *
         (0.6f * (1f - exp(-s.coerceAtLeast(0f) / 10f)) + 0.4f * (s / EnterWorldTimeline.LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
 
+    /**
+     * What is left of the hills in the paper once the true world stands [world] clear behind it. They go no faster
+     * than the true outlines come: they start to go so late that what they lose is never more than the outlines gain.
+     */
+    fun hillsLeft(s: Float, world: Float): Float {
+        val from = EnterWorldTimeline.INK_WAIT_MOST - HILLS_MOST
+        return hills(s) * (1f - ((world - from) / HILLS_MOST).coerceIn(0f, 1f))
+    }
+
     const val RING_ALPHA = 0.42f
     /** The rings come one after another. */
     fun ring(turn: Int, s: Float): Float = RING_ALPHA * smoothstep(turn * 0.5f, turn * 0.5f + 1f, s)
@@ -146,7 +155,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         // The bare paper gives way to the world: white over faint ink would hide it.
         veil?.show(CocoonMotion.veil(s) * (1f - world) * cover, centre)
         // The true outlines take the place of the guessed hills.
-        hills?.show(CocoonMotion.hills(s) * (1f - smoothstep(0f, 0.3f, world)) * cover, centre)
+        hills?.show(CocoonMotion.hillsLeft(s, world) * cover, centre)
         for ((i, ring) in rings.withIndex()) {
             ring.show(CocoonMotion.ring(i, s) * (1f - 0.3f * world) * cover)
             if (ring.shown) PaintedBatchRenderer.setTransform(

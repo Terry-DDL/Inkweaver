@@ -254,8 +254,8 @@ internal class PaperDeskProp {
     /** [backed] is false while the sheet is on its way: what backs it would hide it as it sinks. */
     fun setVisible(show: Boolean, opacity: Float = 1f, backed: Boolean = true) {
         backing?.enabled = backed
-        // Desk and frame are gone when the world behind the sheet is half clear, and come back the same way.
-        val eff = if (show) smoothstep(0.5f, 0.92f, opacity) else 0f
+        // Desk and frame go as the timeline says, and come back the same way.
+        val eff = if (show) opacity else 0f
         val vis = eff > 0.02f
         if (vis != visibleNow || vis) {
             visibleNow = vis

@@ -43,7 +43,7 @@ class EnterWorldTimeline {
         /** A world that was never seen in ink, for the answer came first, takes longer to come through the paper. */
         const val UNSEEN_INK_SECONDS = 3f
         /** How clear the own world gets while the answer is awaited. */
-        const val INK_WAIT_MOST = 0.6f
+        const val INK_WAIT_MOST = 0.75f
         /** The longest usual wait for the answer. */
         const val LONGEST_WAIT_SECONDS = 45f
         /** Seconds after the seal when desk, frame and sheet are half gone, also with no world behind them yet. */
@@ -54,7 +54,7 @@ class EnterWorldTimeline {
 
         /** The own world [s] seconds after it stood: a first showing, then evenly clearer to the end of the longest wait. */
         fun inkWaiting(s: Float): Float = INK_WAIT_MOST * smoothstep(0f, 1f, s) *
-            (0.25f * (1f - kotlin.math.exp(-s.coerceAtLeast(0f) / 4f)) + 0.75f * (s / LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
+            (0.5f * (1f - kotlin.math.exp(-s.coerceAtLeast(0f) / 3f)) + 0.5f * (s / LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
         /** The calm sweeping pigment wave of one coloured world turning into another (IW-82). */
         const val COLOUR_HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.COLOUR_HANDOVER_SECONDS
         const val RETURN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_SECONDS
@@ -316,8 +316,8 @@ class EnterWorldTimeline {
                 paperOpacity = deskLeft(waySec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
-                // Uploaded. A world that waits for the answer is kept unseen; a ready one shows after the first turns.
-                if (waitForAi || waySec >= OPEN_SECONDS) {
+                // Uploaded, and unseen through the first turns: until then an answer can still take its place.
+                if (waySec >= OPEN_SECONDS) {
                     mountedElapsedSec = 0f
                     inkHold = if (waitForAi) INK_HOLD_SECONDS else UNSEEN_INK_SECONDS
                     phase = Phase.SWELL_AND_HOLD
