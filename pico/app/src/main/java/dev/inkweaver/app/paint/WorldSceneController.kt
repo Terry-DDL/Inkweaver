@@ -251,6 +251,8 @@ class WorldSceneController {
     private var lastBloomProgress = -1f
     private var lastWorldOpacity = -1f
     private var lastHandover = 0f
+    private var lastOpening = 1f
+    private var lastOpenSolid = 1f
     private var lastGather = 0f
     private var colourChange = false
     private var lastHead: FloatArray? = null
@@ -393,6 +395,8 @@ class WorldSceneController {
         worldGather: Float = 0f,
         // The frame loop places the sculpture after both the transition and the motion have advanced.
         deferPlacement: Boolean = false,
+        opening: Float = 1f,
+        openSolid: Float = 1f,
     ) {
         if (!environment.isReady) return
         val w = worldOpacity.coerceIn(0f, 1f)
@@ -420,23 +424,27 @@ class WorldSceneController {
         }
 
         if (h == 0f) standing?.swell(swellScaleZ)
-        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover) {
+        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover && opening == lastOpening && openSolid == lastOpenSolid) {
             if (!deferPlacement) standing?.placeSculpture()
             return
         }
-        lastBloomProgress = p; lastWorldOpacity = w; lastHandover = h
+        lastBloomProgress = p; lastWorldOpacity = w; lastHandover = h; lastOpening = opening; lastOpenSolid = openSolid
         colourChange = inColour && h > 0f
 
-        environment.apply(p, w, standing?.ground, h, next?.ground, inColour)
+        if (opening < 1f) {
+            // Opening: all colours at once, part after part.
+            environment.apply(1f, openSolid * Metamorphosis.openGround(opening), standing?.ground, skyW = openSolid * Metamorphosis.openSky(opening))
+            standing?.apply(1f, openSolid, opening)
+        } else {
+            environment.apply(p, w, standing?.ground, h, next?.ground, inColour)
+        }
+        // A change of worlds that nobody sees never comes here; a seen one is in colour.
         if (h == 0f) {
-            standing?.apply(p, w)
-        } else if (inColour) {
+            if (opening >= 1f) standing?.apply(p, w)
+        } else {
             standing?.let { old -> next?.standWhere(old) }
             standing?.leaveInColour(h, p, w)
             next?.arriveInColour(h, p, w)
-        } else {
-            standing?.leave(h, w, swellScaleZ)
-            next?.arrive(h, w, swellScaleZ)
         }
 
         if (!deferPlacement) {
@@ -446,7 +454,7 @@ class WorldSceneController {
         val (drawnTris, drawnCalls) = computeDrawnStats()
         if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
         if (drawnCalls > activePeakDrawCalls) activePeakDrawCalls = drawnCalls
-        if (p >= 0.995f && w >= 0.995f) { activeSteadyTris = drawnTris; activeDrawCalls = drawnCalls }
+        if (p >= 0.995f && w >= 0.995f && opening >= 1f) { activeSteadyTris = drawnTris; activeDrawCalls = drawnCalls }
     }
 
     fun computeDrawnStats(): Pair<Int, Int> {

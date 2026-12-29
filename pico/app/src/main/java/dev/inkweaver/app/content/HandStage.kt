@@ -243,7 +243,7 @@ internal class HandStage(context: Context) : AutoCloseable {
             val inHand = drawn?.brush ?: brushIn(holder, long)
             flight.at(homeSeen ?: inHand, inHand)
         }
-        entity.frame(live, led, inAir)
+        entity.frame(live, led, inAir, scene.eyes)
     }
 
     /** A tracked hand's brush, held where the fingers pinch it. */

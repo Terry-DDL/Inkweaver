@@ -67,6 +67,9 @@ internal data class TransitionFrame(
     val returnFade: Float = 1f,
     /** Seconds since the seal was crushed; below zero on any other way. */
     val returnSec: Float = -1f,
+    /** [EnterWorldTimeline.opening] and [EnterWorldTimeline.openSolid]. */
+    val opening: Float = 1f,
+    val openSolid: Float = 1f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -128,6 +131,8 @@ internal class TransitionDriver(
         revealSec = timeline.revealSec,
         returnFade = timeline.returnFade,
         returnSec = timeline.returnSec,
+        opening = timeline.opening,
+        openSolid = timeline.openSolid,
     )
 
     suspend fun CoroutineScope.runEnter(
