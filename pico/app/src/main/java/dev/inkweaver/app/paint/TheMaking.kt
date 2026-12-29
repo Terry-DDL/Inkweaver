@@ -49,10 +49,13 @@ internal class InkShape {
 internal class InkPiece(
     name: String, shape: InkShape, order: DrawOrderGroup, at: Int, parent: Entity,
     picture: TextureResource? = null, sampler: MaterialTextureSampler? = null,
+    /** Seen whatever stands nearer: words that must not be covered. */
+    onTop: Boolean = false,
 ) {
     private val mesh: MeshResource = PaintedBatchRenderer.uploadMesh(shape.data(), "inkweaver_$name")
     private val material: UnlitMaterial =
         PaintedBatchRenderer.makeMaterial(picture, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
+            .apply { if (onTop) setDepthTest(false) }
     private var opacity = 0f
     private val placement = MountedTransform()
     val triangles = shape.triangles

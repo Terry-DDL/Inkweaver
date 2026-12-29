@@ -38,12 +38,13 @@ internal enum class StoneLand { MEADOW, SAND, SEABED }
 
 /** The light of the world the stone floats in. */
 internal enum class StoneHour {
-    DAY, DUSK, NIGHT;
+    DAY, DUSK, NIGHT, STORM;
 
     companion object {
         fun of(palette: MoodPalette) = when {
             WorldLight.isNight(palette) -> NIGHT
             WorldLight.isDusk(palette) || palette.mood == Mood.DAWN -> DUSK
+            WorldLight.isStorm(palette) -> STORM
             else -> DAY
         }
     }
@@ -124,6 +125,7 @@ internal object StoneShapes {
         StoneLand.SEABED -> Pigments(0x27444f, 0x7f9d9c, 0xa9b9a0, 0x1c4440, 0x2f6456, 0x508670)
     }
 
+    private const val STORM_GREY = 0.42f
     /** From upper left, a little towards the person. */
     private val KEY = P3(-0.5f, 0.74f, 0.45f).unit()!!
     /** Behind and to the right: where the cold rim of the night comes from. */
@@ -132,6 +134,16 @@ internal object StoneShapes {
     /** The colour [c] of a place that looks along [n], as it is seen in the light of [hour]. */
     private fun atHour(c: FloatArray, n: P3, hour: StoneHour): FloatArray = when (hour) {
         StoneHour.DAY -> c
+        // Under a shut sky: the colours go grey and cool, and what the sun made pale loses the most.
+        StoneHour.STORM -> {
+            val grey = c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f
+            val dim = 0.72f - 0.14f * grey
+            floatArrayOf(
+                Painter.mix(c[0], grey, STORM_GREY) * dim * 0.93f,
+                Painter.mix(c[1], grey, STORM_GREY) * dim,
+                Painter.mix(c[2], grey, STORM_GREY) * dim * 1.1f,
+            )
+        }
         StoneHour.DUSK -> {
             val side = (-n.x).coerceAtLeast(0f) + 0.4f * n.y.coerceAtLeast(0f)
             floatArrayOf(c[0] * (0.92f + 0.3f * side), c[1] * (0.82f + 0.14f * side), c[2] * (0.8f + 0.02f * side))
@@ -347,7 +359,7 @@ internal object StoneShapes {
     /** A little mist under the rock: soft flat clouds that are nothing at their rims. */
     fun mist(hour: StoneHour = StoneHour.DAY): StoneMesh {
         val b = Build()
-        val white = Painter.rgb(if (hour == StoneHour.NIGHT) 0x56688c else if (hour == StoneHour.DUSK) 0xf2ddd0 else 0xf4f7fa)
+        val white = Painter.rgb(if (hour == StoneHour.NIGHT) 0x56688c else if (hour == StoneHour.STORM) 0x8d969e else if (hour == StoneHour.DUSK) 0xf2ddd0 else 0xf4f7fa)
         val sides = 20
         for (cloud in MIST) {
             val (x, y, z, wide) = cloud

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.form
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,6 +14,7 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.paint.EnvironmentOrder
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
+import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.WorldTextures
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -83,11 +85,11 @@ class ChoiceSigns(parent: Entity) {
     private fun rebuild() {
         clearMeshes()
         layout.places.forEachIndexed { index, place ->
-            glyphs += InkPiece("choice_sign_$index", signGlyph(place), order, EnvironmentOrder.MAKING + 2, holder)
+            glyphs += InkPiece("choice_sign_$index", signGlyph(place), order, EnvironmentOrder.MAKING + 2, holder, onTop = true)
             labels += labelOf(place)
         }
         if (layout.arc.isNotEmpty()) {
-            arc = InkPiece("choice_arc", signArc(layout), order, EnvironmentOrder.MAKING + 1, holder)
+            arc = InkPiece("choice_arc", signArc(layout), order, EnvironmentOrder.MAKING + 1, holder, onTop = true)
         }
     }
 
@@ -100,12 +102,12 @@ class ChoiceSigns(parent: Entity) {
         val width = bitmap.width
         val height = bitmap.height
         val texture = try {
-            WorldTextures.uploadBitmap(bitmap, "inkweaver_choice_word_${serial++}")
+            WorldTextures.uploadBitmap(bitmap, "inkweaver_choice_word_${serial++}", premultiplied = false)
         } catch (_: Throwable) {
             null
         } ?: return null
         textures += texture
-        return InkPiece("choice_word_${place.word}", signWord(place, width, height), order, EnvironmentOrder.MAKING + 3, holder, texture, sampler)
+        return InkPiece("choice_word_${place.word}", signWord(place, width, height), order, EnvironmentOrder.MAKING + 3, holder, texture, sampler, onTop = true)
     }
 
     private fun apply() {
@@ -143,23 +145,38 @@ class ChoiceSigns(parent: Entity) {
     }
 
     private companion object {
-        const val REST_DIM = 0.82f
-        const val ARC_DIM = 0.85f
+        const val REST_DIM = 0.94f
+        const val ARC_DIM = 0.9f
     }
 }
 
-/** The font of the words; its own measure says how wide a word is. */
+/**
+ * The words: ink with a soft pale halo of its own shape, so that they read before a bright sky, a cloud, grass and the
+ * night alike. The font's own measure says how wide a word is.
+ */
 internal object ChoiceWordFont {
     private const val EM_PX = 96f
-    private const val PAD_PX = 8
+    /** Room on every side for the halo to thin out to nothing. */
+    private const val PAD_PX = 44
     private val paint by lazy {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = Color.rgb(238, 238, 232)
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SERIF, 300, false)
+            typeface = Typeface.create(Typeface.SERIF, 500, false)
             textSize = EM_PX
+            style = Paint.Style.FILL_AND_STROKE
+            strokeJoin = Paint.Join.ROUND
         }
     }
+
+    /** The halo from wide and faint to close and nearly solid, then the ink: stroke width, blur and colour. */
+    private val PASSES = listOf(
+        Pass(34f, 16f, Color.argb(190, 246, 240, 226)),
+        Pass(22f, 9f, Color.argb(225, 246, 240, 226)),
+        Pass(11f, 4f, Color.argb(235, 248, 243, 230)),
+        Pass(2.5f, 0f, Color.rgb(28, 24, 22)),
+    )
+
+    private class Pass(val width: Float, val blur: Float, val colour: Int)
 
     fun widthPerEm(word: String): Float = paint.measureText(word) / EM_PX
 
@@ -167,12 +184,20 @@ internal object ChoiceWordFont {
         val width = ceil(paint.measureText(word)).toInt().coerceAtLeast(8) + 2 * PAD_PX
         val height = (EM_PX * HEIGHT_PER_EM).toInt()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
         val y = height * 0.5f - (paint.ascent() + paint.descent()) * 0.5f
-        Canvas(bitmap).drawText(word, width * 0.5f, y, paint)
+        for (pass in PASSES) {
+            val brush = Paint(paint).apply {
+                color = pass.colour
+                strokeWidth = pass.width
+                maskFilter = if (pass.blur > 0f) BlurMaskFilter(pass.blur, BlurMaskFilter.Blur.NORMAL) else null
+            }
+            canvas.drawText(word, width * 0.5f, y, brush)
+        }
         return bitmap
     }
 
-    const val HEIGHT_PER_EM = 4f / 3f
+    const val HEIGHT_PER_EM = 2f
 }
 
 /*
@@ -215,18 +240,24 @@ private fun InkShape.standing(place: SignPlace): InkShape {
 
 private object SignInk {
         val WHITE = floatArrayOf(1f, 1f, 1f)
-        private val CORE = floatArrayOf(1f, 244f / 255f, 214f / 255f)
-        private val GLOW = floatArrayOf(1f, 214f / 255f, 130f / 255f)
-        private val ARC = floatArrayOf(230f / 255f, 220f / 255f, 190f / 255f)
+        /* Cinnabar and ink on the pale of rice paper; vertex colours are linear. */
+        private val CORE = linear(0xa32a1c)
+        private val INK = linear(0x2a2420)
+        private val PALE = linear(0xf6f0e2)
         private const val BRUSH = 0.62f
-        private const val GLOW_WIDTH = 2.4f
+        private const val CORE_WIDTH = 1.25f
+        /** The halo's layers, wide and faint first: how much wider than the stroke, and how solid. */
+        private val HALO = listOf(4.6f to 0.22f, 3.4f to 0.38f, 2.4f to 0.75f)
+        private const val ARC_HALO = 3.2f
+
+        private fun linear(rgb: Int) = Painter.rgb(rgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
 
         fun glyph(word: String, glyphH: Float): InkShape {
             val shape = InkShape()
             val half = glyphH * 0.5f
             val strokes = ChoiceStrokes.of(word).orEmpty()
-            for (stroke in strokes) ribbon(shape, stroke, half, GLOW, 0.42f, 0f, GLOW_WIDTH)
-            for (stroke in strokes) ribbon(shape, stroke, half, CORE, 1f, glyphH * 0.004f, 1f)
+            for ((wide, solid) in HALO) for (stroke in strokes) ribbon(shape, stroke, half, PALE, solid, 0f, wide)
+            for (stroke in strokes) ribbon(shape, stroke, half, CORE, 1f, glyphH * 0.004f, CORE_WIDTH)
             if (shape.positions.isEmpty()) shape.point(0f, 0f, 0f, CORE, 0f)
             return shape
         }
@@ -314,6 +345,11 @@ private object SignInk {
         }
 
         fun line(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
+            band(shape, samples, half * ARC_HALO, normal, PALE, 0.5f)
+            band(shape, samples, half * 0.8f, normal, INK, 0.85f)
+        }
+
+        private fun band(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV, rgb: FloatArray, alpha: Float) {
             val n = signNorm(normal)
             val ids = ArrayList<Int>(samples.size * 2)
             for (i in samples.indices) {
@@ -322,8 +358,8 @@ private object SignInk {
                 val tangent = signNorm(next - prev)
                 val side = signNorm(signCross(n, tangent)) * half
                 val a = samples[i]
-                ids += shape.point(a.x + side.x, a.y + side.y, a.z + side.z, ARC, 0.85f)
-                ids += shape.point(a.x - side.x, a.y - side.y, a.z - side.z, ARC, 0.85f)
+                ids += shape.point(a.x + side.x, a.y + side.y, a.z + side.z, rgb, alpha)
+                ids += shape.point(a.x - side.x, a.y - side.y, a.z - side.z, rgb, alpha)
             }
             for (i in 0 until samples.size - 1) {
                 val l = i * 2
