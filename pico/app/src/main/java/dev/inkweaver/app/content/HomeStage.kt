@@ -1216,7 +1216,7 @@ fun HomeStage(
             // They go with the desk.
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
-            paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
+            paperProxy.update(proxyActive, frame, timeline.phase)
             paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
@@ -1224,7 +1224,7 @@ fun HomeStage(
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
-                    deferPlacement = true,
+                    deferPlacement = true, opening = frame.opening, openSolid = frame.openSolid,
                 )
                 worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

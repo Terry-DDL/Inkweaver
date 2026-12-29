@@ -29,7 +29,7 @@ class EnterWorldTimelineTest {
             assertEquals(EnterWorldTimeline.deskLeft(tl.waySec), tl.paperOpacity, 1e-6f)
             assertEquals(1f, tl.windOpacity, 0f)
             assertTrue(tl.onWorldUploaded(gen))
-            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - load) + EnterWorldTimeline.UNSEEN_INK_SECONDS + 0.2f)
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - load) + EnterWorldTimeline.BLOOM_SECONDS + 0.2f)
             assertEquals(1f, tl.worldOpacity, 0f)
             assertEquals(0f, tl.paperOpacity, 0f)
         }
@@ -59,7 +59,7 @@ class EnterWorldTimelineTest {
     @Test
     fun aDrawnOwnWorldIsNotGivenUp() {
         val tl = EnterWorldTimeline()
-        tl.onEnter(waitForAi = true)
+        tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.6f)
         assertTrue(tl.worldOpacity > EnterWorldTimeline.SEEN_OPACITY)
@@ -67,24 +67,42 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun aReadyWorldComesUpInInkAfterTheFirstTurnsThenBlooms() {
+    fun aReadyWorldOpensInItsColoursAfterTheFirstTurns() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, EnterWorldTimeline.OPEN_SECONDS - 0.2f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
         assertEquals(0f, tl.worldOpacity, 0f)
-        advance(tl, 1.0f)
-        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
-        assertTrue(tl.worldOpacity in 0.1f..0.6f)
-        assertEquals(0f, tl.bloomProgress, 0f)
-        advance(tl, EnterWorldTimeline.UNSEEN_INK_SECONDS - 0.8f + 0.5f * EnterWorldTimeline.BLOOM_SECONDS)
+        advance(tl, 0.2f + 0.5f * EnterWorldTimeline.BLOOM_SECONDS)
         assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
-        assertEquals(0.5f, tl.bloomProgress, 0.06f)
+        assertEquals(0.5f, tl.opening, 0.06f)
+        assertEquals(tl.opening, tl.bloomProgress, 0f)
+        assertEquals(0.5f, tl.worldOpacity, 0.1f)
         assertTrue(tl.windOpacity in 0.1f..0.9f)
         advance(tl, 0.5f * EnterWorldTimeline.BLOOM_SECONDS + 0.2f)
         assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
+        assertEquals(1f, tl.opening, 0f)
         assertEquals(0f, tl.windOpacity, 0f)
+    }
+
+    @Test
+    fun theWayBackFromAWorldStillOpeningFadesWhatIsOpenWithoutACut() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter()
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.5f * EnterWorldTimeline.BLOOM_SECONDS)
+        val opening = tl.opening
+        tl.onReturn()
+        var solid = tl.openSolid
+        while (tl.phase == EnterWorldTimeline.Phase.RETURNING) {
+            tl.tick(EnterWorldTimeline.MAX_RETURN_STEP_SECONDS)
+            if (tl.phase != EnterWorldTimeline.Phase.RETURNING) break
+            assertEquals("nothing more opens", opening, tl.opening, 0f)
+            assertTrue(tl.openSolid <= solid && solid - tl.openSolid < 0.08f)
+            solid = tl.openSolid
+        }
+        assertEquals(1f, tl.opening, 0f); assertEquals(1f, tl.openSolid, 0f)
     }
 
     @Test
@@ -110,7 +128,7 @@ class EnterWorldTimelineTest {
         tl.onEnter()
         val gen2 = tl.generation
         assertTrue(tl.onWorldUploaded(gen2))
-        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.UNSEEN_INK_SECONDS + 0.4f * EnterWorldTimeline.BLOOM_SECONDS)
+        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 0.4f * EnterWorldTimeline.BLOOM_SECONDS)
         assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
         assertTrue(tl.bloomProgress in 0.35f..0.45f)
 
@@ -137,7 +155,7 @@ class EnterWorldTimelineTest {
     private fun steady() = EnterWorldTimeline().also {
         it.onEnter()
         it.onWorldUploaded(it.generation)
-        advance(it, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.UNSEEN_INK_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
+        advance(it, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
         assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase)
     }
 
@@ -160,7 +178,7 @@ class EnterWorldTimelineTest {
     fun aChangeStartsOnlyFromAStandingWorldOfTheSameEntry() {
         val tl = EnterWorldTimeline()
         assertFalse(tl.onChange(tl.generation)); tl.onEnter(); assertFalse(tl.onChange(tl.generation))
-        tl.onWorldUploaded(tl.generation); advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 3f); assertFalse("still blooming", tl.onChange(tl.generation))
+        tl.onWorldUploaded(tl.generation); advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 1.5f); assertFalse("still blooming", tl.onChange(tl.generation))
         advance(tl, EnterWorldTimeline.BLOOM_SECONDS + 1f); assertFalse("another entry", tl.onChange(tl.generation - 1))
         assertTrue(tl.onChange(tl.generation)); assertFalse("twice", tl.onChange(tl.generation))
     }
