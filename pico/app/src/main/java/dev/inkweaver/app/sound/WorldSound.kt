@@ -39,9 +39,12 @@ class WorldSound internal constructor(
     private val random: Random = Random.Default,
     private val musicTable: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val newWayIn: Boolean = SoundTuning.NEW_WAY_IN,
 ) {
     private companion object {
-        val STRIKES = listOf(SoundEvent.SEAL_STRIKE)
+        val STRIKES = listOf(SoundEvent.SEAL_STRIKE, SoundEvent.WAY_SEAL)
+        /** The long sounds of the way in: they end when the world opens or the way is given up. */
+        val WAY_LONG = listOf(SoundEvent.WAY_PAPER, SoundEvent.WAY_WAIT)
     }
 
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
@@ -99,6 +102,10 @@ class WorldSound internal constructor(
     /** Seconds until the middle layer comes in, and until the next single sound; null while neither is due. */
     private var middleDueSec: Float? = null
     private var rareDueSec: Float? = null
+    /** Seconds until the things close by, and the wide bed, of a world that just opened are heard. */
+    private var nearDueSec: Float? = null
+    private var farDueSec: Float? = null
+    private var noteRingsSec = 0f
     /** Seconds after Return until the finished one-shots are closed; null while there is nothing to clear. */
     private var clearAfterReturnSec: Float? = null
     private val pointEntities = HashMap<PointFile, SoundEntityHandle>()
@@ -275,12 +282,30 @@ class WorldSound internal constructor(
         music.setMood(plan.mood)
         music.setPlace(MusicPlace.WORLD)
         if (!foreground) return
-        // The bed and the things come first; the middle layer a little after, as the colours reach the near ground.
-        startMissingWorldLoops(plan, middleAfterSec = SoundTuning.MIDDLE_DELAY_SEC)
-        rareDueSec = SoundTuning.RARE_FIRST_SEC + random.nextFloat() * SoundTuning.RARE_SPREAD_SEC
-        // One string at the first colour, then the wave.
-        play(SoundEvent.GUQIN_PLUCK)
-        play(SoundEvent.BLOOM)
+        if (newWayIn) {
+            // One string at the first colour, left to ring; then the world from near to far.
+            fadeEvent(SoundEvent.WAY_PAPER, SoundTuning.WAY_PAPER_FADE_MS)
+            fadeEvent(SoundEvent.WAY_WAIT, SoundTuning.WAY_WAIT_FADE_MS)
+            play(SoundEvent.WAY_NOTE)
+            noteRingsSec = SoundTuning.WAY_NOTE_RINGS_SEC
+            nearDueSec = SoundTuning.WORLD_NEAR_SEC
+            middleDueSec = SoundTuning.WORLD_NEAR_SEC
+            rareDueSec = SoundTuning.WORLD_VOICE_SEC
+            farDueSec = SoundTuning.WORLD_FAR_SEC
+        } else {
+            // The bed and the things come first; the middle layer a little after, as the colours reach the near ground.
+            startMissingWorldLoops(plan, middleAfterSec = SoundTuning.MIDDLE_DELAY_SEC)
+            rareDueSec = SoundTuning.RARE_FIRST_SEC + random.nextFloat() * SoundTuning.RARE_SPREAD_SEC
+            // One string at the first colour, then the wave.
+            play(SoundEvent.GUQIN_PLUCK)
+            play(SoundEvent.BLOOM)
+        }
+    }
+
+    private fun fadeEvent(event: SoundEvent, durationMs: Long) {
+        val controller = eventControllers.remove(event) ?: return
+        val label = "ev_${event.name.lowercase()}"
+        if (controller.isPlaying) fadeOutAndQueue(label, event, controller, durationMs) else stopAndClose(label, controller)
     }
 
     /**
@@ -368,6 +393,7 @@ class WorldSound internal constructor(
         activePlan = null
         middleDueSec = null
         rareDueSec = null
+        forgetOpening()
         music.setPlace(MusicPlace.DESK)
         activeMiddle?.let {
             activeMiddle = null
@@ -395,7 +421,7 @@ class WorldSound internal constructor(
             )
         }
         stopAllMotions()
-        stopAllEvents(keep = SoundEvent.SEAL_STRIKE)
+        stopAllEvents(keep = SoundTuning.heard(SoundEvent.SEAL_STRIKE, newWayIn))
         play(SoundEvent.RETURN)
         // Once the longest fade of the world is over, nothing of it stays open.
         clearAfterReturnSec = SoundTuning.AMBIENT_FADE_OUT_MS / 1000f
@@ -404,11 +430,12 @@ class WorldSound internal constructor(
     /** Plays any one-shot [SoundEvent] through `ChannelAudioComponent`. An event never overlaps itself. */
     fun play(event: SoundEvent) {
         if (released) return
-        if (event in STRIKES) {
-            pendingStrikes[event] = nanoTime()
+        val heard = SoundTuning.heard(event, newWayIn) ?: return
+        if (heard in STRIKES) {
+            pendingStrikes[heard] = nanoTime()
             flushStrikes()
         } else if (foreground && loaded) {
-            playOneShot(event)
+            playOneShot(heard)
         }
     }
 
@@ -437,6 +464,7 @@ class WorldSound internal constructor(
             backend.attachToStage(it)
         }
         val label = "ev_${event.name.lowercase()}"
+        cancelFadingFor(event)
         var controller = eventControllers[event]
         if (controller != null && controllerVariant[event] != variant) {
             eventControllers.remove(event)
@@ -513,7 +541,7 @@ class WorldSound internal constructor(
      */
     private fun playRare(plan: SoundPlan) {
         // The phrases that come now and then fall silent while a piece of another key plays.
-        val phraseOk = music.audiblePiece?.sameKeyAsGuqin != false
+        val phraseOk = noteRingsSec <= 0f && music.audiblePiece?.sameKeyAsGuqin != false
         val event = plan.rare.filter { phraseOk || it != SoundEvent.GUQIN_PHRASE }.randomOrNull(random) ?: return
         if (activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) return
         val angle = random.nextFloat() * 2f * PI.toFloat()
@@ -573,6 +601,7 @@ class WorldSound internal constructor(
         val dt = dtSec.coerceAtLeast(0f)
         flushStrikes()
         music.tick(dt)
+        noteRingsSec = (noteRingsSec - dt).coerceAtLeast(0f)
         var i = fadingOut.size - 1
         while (i >= 0) {
             val f = fadingOut[i]
@@ -582,6 +611,20 @@ class WorldSound internal constructor(
                 stopAndClose(f.label, f.controller)
             }
             i--
+        }
+        nearDueSec?.let {
+            nearDueSec = it - dt
+            if (it - dt <= 0f && foreground) {
+                nearDueSec = null
+                activePlan?.points?.filter { p -> p.file !in activePoints }?.forEach { p -> startPoint(p, SoundTuning.POINT_FADE_IN_MS) }
+            }
+        }
+        farDueSec?.let {
+            farDueSec = it - dt
+            if (it - dt <= 0f && foreground) {
+                farDueSec = null
+                if (activeAmbient == null) activePlan?.let { plan -> startAmbient(plan.ambient, SoundTuning.AMBIENT_FADE_IN_MS) }
+            }
         }
         middleDueSec?.let {
             middleDueSec = it - dt
@@ -656,9 +699,18 @@ class WorldSound internal constructor(
         activePlan = null
         middleDueSec = null
         rareDueSec = null
+        forgetOpening()
         music.setPlace(MusicPlace.DESK)
         retireWorldLoops()
         stopAllMotions()
+        // A way in that was given up takes its paper with it; the blow of the seal stays.
+        for (event in WAY_LONG) fadeEvent(event, 0L)
+    }
+
+    private fun forgetOpening() {
+        nearDueSec = null
+        farDueSec = null
+        noteRingsSec = 0f
     }
 
     /** Releases every controller, resource, and sound entity exactly once. Idempotent. */
@@ -692,6 +744,8 @@ class WorldSound internal constructor(
     }
 
     private fun startMissingWorldLoops(plan: SoundPlan, middleAfterSec: Float = 0f) {
+        nearDueSec = null
+        farDueSec = null
         if (activeAmbient == null) startAmbient(plan.ambient, SoundTuning.AMBIENT_FADE_IN_MS)
         if (activeMiddle == null) {
             if (middleAfterSec > 0f) {

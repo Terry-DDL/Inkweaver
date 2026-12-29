@@ -49,6 +49,16 @@ enum class SoundEvent(vararg val files: String) {
     /** A seamless continuation for winding that outlasts the opening cue. */
     PAPER_WIND_TAIL("audio/paper_wind_tail.wav"),
 
+    /**
+     * The way in as the growing sheet is seen (IW-401), made by `tools/sound/way_in.py`: the seal's thud; rods and
+     * paper in two ears, on the picture's own clock from the seal; the breath of the wait; one string at the first
+     * colour. [SoundTuning.heard] puts them in the place of the older cues.
+     */
+    WAY_SEAL("audio/way_seal.wav"),
+    WAY_PAPER("audio/way_paper.wav"),
+    WAY_WAIT("audio/way_wait.wav"),
+    WAY_NOTE("audio/way_note.wav"),
+
     /** The way back: the large sheet unwinds, its turns coming further apart. */
     PAPER_UNWIND("audio/paper_unwind.wav"),
 

@@ -18,7 +18,7 @@ import wave
 LOOPS = {'meadow.wav', 'lake.wav', 'snow.wav', 'sand.wav', 'deep_water.wav',
          'chimes.wav', 'sea.wav', 'waves.wav', 'storm.wav', 'rain.wav', 'night.wav', 'night_air.wav', 'snowfall.wav',
          'leaves.wav', 'reeds.wav', 'paper_wind_tail.wav'}
-EFFECTS_LIMIT = 16 * 1024 * 1024
+EFFECTS_LIMIT = 18 * 1024 * 1024
 MUSIC_LIMIT = 12 * 1024 * 1024
 
 
@@ -44,7 +44,8 @@ def check(path):
     if music:
         assert channels in (1, 2) and rate in (32000, 44100), f'{path} has an unsupported music format'
     else:
-        assert channels == 1, f'{path} is not mono'
+        # The rods and the paper of the way in move between the two ears.
+        assert channels == (2 if name == 'way_paper.wav' else 1), f'{path} has the wrong number of channels'
     buf = [sample / 32768.0 for sample in samples]
     n = len(buf)
     peak = max(abs(s) for s in buf)
@@ -91,6 +92,6 @@ if __name__ == '__main__':
             effects_bytes += os.path.getsize(path)
     print(f'effects {effects_bytes / 2**20:.2f} MiB, music {music_bytes / 2**20:.2f} MiB')
     if effects_bytes > EFFECTS_LIMIT or music_bytes > MUSIC_LIMIT:
-        print('  WARN: over budget (16 MiB effects, 12 MiB music)'); all_ok = False
+        print('  WARN: over budget (18 MiB effects, 12 MiB music)'); all_ok = False
     print('ALL OK' if all_ok else 'PROBLEMS FOUND')
     sys.exit(0 if all_ok else 1)

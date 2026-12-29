@@ -38,7 +38,8 @@ enum class MusicPiece(val file: String, val lengthSec: Float, val sameKeyAsGuqin
 object MusicPlan {
     val PIECES: Map<MusicPlace, MusicPiece> = mapOf(
         MusicPlace.DESK to MusicPiece.LOTUS_POND,
-        MusicPlace.WAIT to MusicPiece.LOTUS_POND,
+        // The wait is nearly silent: the desk's piece sinks away (it is paused, and goes on at the desk again).
+        MusicPlace.WAIT to if (SoundTuning.NEW_WAY_IN) MusicPiece.STAND_IN else MusicPiece.LOTUS_POND,
         MusicPlace.WORLD to MusicPiece.STAND_IN,
     )
 

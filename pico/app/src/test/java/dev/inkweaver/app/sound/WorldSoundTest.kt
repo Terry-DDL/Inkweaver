@@ -33,10 +33,117 @@ class WorldSoundTest {
         assertEquals(distInKit, distInStage, 1e-5f)
     }
 
+    /** The calls of HomeStage and TransitionDriver as they stand, at 20 frames a second. */
+    private class Way(val fake: FakeSoundBackend = FakeSoundBackend(), newWayIn: Boolean = true) {
+        val sound = WorldSound(Vec3(0f, 0f, -7f), fake, kotlin.random.Random(5), newWayIn = newWayIn).also { it.preloadNow() }
+        var sec = 0f
+        private var tail = false
+        private var bloomedAt: Float? = null
+        private var sun = false
+        val plan = SoundPlan(
+            AmbientLoop.LAKE, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.45f)),
+            MiddleLoop.REEDS, listOf(SoundEvent.GUQIN_PHRASE, SoundEvent.FAR_BIRD),
+        )
+
+        fun seal() {
+            sound.play(SoundEvent.SEAL_STRIKE)
+            sound.onEnter()
+            sound.play(SoundEvent.PAPER_WIND)
+        }
+
+        /** Runs until [until] seconds after the seal; the answer comes at [answer]. */
+        fun run(until: Float, answer: Float, each: () -> Unit = {}) {
+            while (sec < until - 1e-4f) {
+                sec += 0.05f
+                if (sec >= 2f) sound.setPlan(plan)
+                if (!tail && bloomedAt == null && sec >= 6.2f) { tail = true; sound.play(SoundEvent.PAPER_WIND_TAIL) }
+                if (bloomedAt == null && sec >= answer - 1e-4f) {
+                    bloomedAt = sec
+                    sound.onBloom()
+                    sound.play(SoundEvent.COLOUR_COMES)
+                }
+                if (!sun && bloomedAt?.let { sec - it >= 2.46f } == true) { sun = true; sound.play(SoundEvent.SUN) }
+                sound.tick(0.05f)
+                each()
+            }
+        }
+
+        /** Players of [name] that sound now; an event's player is labelled with the number of its variant. */
+        fun sounding(name: String) = fake.controllers.count { it.label.removeSuffix("_0") == name && it.isPlaying }
+    }
+
+    @Test
+    fun theWayInIsHeardInOrderWheneverTheAnswerComes() {
+        for (answer in listOf(3f, 12f, 45f)) {
+            val way = Way()
+            way.seal()
+            val first = HashMap<String, Float>()
+            way.run(answer + 8f, answer) {
+                for (c in way.fake.controllers) if (c.isPlaying) first.putIfAbsent(c.label.removeSuffix("_0"), way.sec)
+                for (c in way.fake.controllers.groupBy { it.label }) assertTrue("${c.key} doubled", c.value.count { it.isPlaying } <= 1)
+            }
+            // Apart from the voice out there, nothing but the four sounds of the way.
+            val events = way.fake.eventsPlayed - "ev_far_bird"
+            val wait = if (answer > 6.2f) listOf("ev_way_wait") else emptyList()
+            assertEquals("answer at $answer", listOf("ev_way_seal", "ev_way_paper") + wait + "ev_way_note", events)
+            assertEquals(answer, first.getValue("ev_way_note"), 0.1f)
+            // The paper and the breath have given way; the string rings on.
+            assertEquals(0, way.sounding("ev_way_paper"))
+            assertEquals(0, way.sounding("ev_way_wait"))
+            // Near, then a voice out there, then the wide bed.
+            val near = first.getValue("mid_reeds")
+            val voice = first.keys.filter { it.startsWith("rare") || it.contains("far_bird") }.minOf { first.getValue(it) }
+            val far = first.getValue("amb_lake")
+            assertTrue("near $near voice $voice far $far", near - answer >= 0.8f && near < voice && voice < far)
+            assertTrue("a second string over the first", first.keys.none { "guqin" in it })
+            way.sound.release()
+            way.fake.assertEverythingClosedOnce()
+        }
+    }
+
+    @Test
+    fun returnMidwayLeavesNothingOfTheWayIn() {
+        for (at in listOf(0.4f, 3f, 6.5f, 12f, 13f, 15.5f)) {
+            val way = Way()
+            way.seal()
+            way.run(at, answer = 12f)
+            way.sound.onReturn()
+            way.sound.play(SoundEvent.PAPER_UNWIND)
+            way.run(at + 4f, answer = 999f)
+            for (label in listOf("ev_way_paper", "ev_way_wait", "ev_way_note", "amb_lake", "mid_reeds", "pt_water")) {
+                // The breath is asked for by the driver only while the way goes on; a test past that time asks too.
+                if (label == "ev_way_wait" && at < 6.2f) continue
+                assertEquals("$label after return at $at", 0, way.sounding(label))
+            }
+            way.sound.release()
+            way.fake.assertEverythingClosedOnce()
+        }
+    }
+
+    @Test
+    fun aWayInThatFailsTakesItsPaperWithIt() {
+        val way = Way()
+        way.seal()
+        way.run(3f, answer = 999f)
+        way.sound.silenceWorld()
+        assertEquals(0, way.sounding("ev_way_paper"))
+    }
+
+    @Test
+    fun theOldSoundsComeBackWithTheSwitch() {
+        val way = Way(newWayIn = false)
+        way.seal()
+        way.run(3.5f, answer = 3f)
+        assertEquals(
+            listOf("ev_seal_strike", "ev_enter", "ev_paper_wind", "ev_guqin_pluck", "ev_bloom", "ev_colour_comes"),
+            way.fake.eventsPlayed,
+        )
+    }
+
     @Test
     fun enterBloomReturnFollowsRightOrder() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
         assertTrue(sound.isLoaded)
         val initialResources = sound.openResourceCount
@@ -93,7 +200,7 @@ class WorldSoundTest {
     @Test
     fun theMiddleLayerFollowsAndSingleSoundsComeAndGo() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake, kotlin.random.Random(3))
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(3), newWayIn = false)
         sound.preloadNow()
         val plan = SoundPlan(
             AmbientLoop.STORM, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.4f)),
@@ -151,7 +258,7 @@ class WorldSoundTest {
     @Test
     fun aCallOfSeveralPartsStaysWithinThePlayersAndEndsOnReturn() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5))
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
         sound.preloadNow()
         sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList(), traits = VoiceTraits(SubjectMaterial.WOOD, LifeTemper(fear = 0.9f, curiosity = 0.1f))))
         sound.onBloom()
@@ -174,7 +281,7 @@ class WorldSoundTest {
     @Test
     fun brushNeverOverlapsItself() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         sound.play(SoundEvent.BRUSH)
@@ -197,7 +304,7 @@ class WorldSoundTest {
     @Test
     fun handoverWithSameLoopContinuesWithoutBreak() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         val first = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.RUSTLE, 1f, 0f, 3f, 0.3f)))
@@ -228,7 +335,7 @@ class WorldSoundTest {
     @Test
     fun handoverLandToSeaCrossFadesLoopsAndPoints() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         val land = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.RUSTLE, 0f, 0f, 2f, 0.3f)))
@@ -265,7 +372,7 @@ class WorldSoundTest {
     @Test
     fun handoverToSilenceFadesOutOldLoop() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         sound.onEnter()
@@ -285,7 +392,7 @@ class WorldSoundTest {
     @Test
     fun rapidBackToBackHandoverKeepsOneControllerPerResource() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         val meadowPlan = SoundPlan(AmbientLoop.MEADOW, emptyList())
@@ -311,7 +418,7 @@ class WorldSoundTest {
     @Test
     fun returnAndResetInEveryPhaseLeaveNothingBehind() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
         val plan = SoundPlan(AmbientLoop.LAKE, listOf(PointSound(PointFile.WATER, 0f, 0f, 3f, 0.4f)))
 
@@ -350,7 +457,7 @@ class WorldSoundTest {
     @Test
     fun missingOrBrokenFileLogsOnceAndDoesNotBreakOtherSounds() {
         val fake = FakeSoundBackend(failingPaths = setOf("audio/meadow.wav", "audio/brush_1.wav"))
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         // Should have warning lines for the failed meadow ambient, meadow point, and brush_1.
@@ -378,7 +485,7 @@ class WorldSoundTest {
     @Test
     fun backgroundSilencesAndForegroundResumes() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
 
         sound.onEnter()
@@ -415,7 +522,7 @@ class WorldSoundTest {
     @Test
     fun fiveCyclesStayFlatAndReleaseClosesEverythingExactlyOnce() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         sound.preloadNow()
         val resCount = sound.openResourceCount
 
@@ -448,7 +555,7 @@ class WorldSoundTest {
     @Test
     fun lateLoadAfterBloomStartsActiveWorldLoops() {
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         val plan = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.45f)))
 
         // World blooms before files finish loading.
@@ -475,7 +582,7 @@ class WorldSoundTest {
         fake: FakeSoundBackend,
         table: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
         seed: Int = 1,
-    ) = WorldSound(originOffset, fake, kotlin.random.Random(seed), table).also { it.preloadNow() }
+    ) = WorldSound(originOffset, fake, kotlin.random.Random(seed), table, newWayIn = false).also { it.preloadNow() }
 
     private fun musicPlan(mood: dev.inkweaver.app.form.Mood = dev.inkweaver.app.form.Mood.NOON, rare: List<SoundEvent> = emptyList()) =
         SoundPlan(AmbientLoop.MEADOW, emptyList(), MiddleLoop.NONE, rare, mood = mood)
@@ -520,13 +627,15 @@ class WorldSoundTest {
         ticks(sound, fake, 12f)
         val desk = fake.controllerFor("mus_lotus_pond_0")
         assertEquals(1, desk.playCount)
-        // Enter: the same piece goes on, thinner.
+        // Enter: the desk's piece sinks away and is paused; the wait has no music.
         sound.onEnter()
         sound.setPaperOpen(false)
         sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM, listOf(SoundEvent.GUQIN_PHRASE)))
         ticks(sound, fake, 3f)
         assertEquals(1, desk.playCount)
-        assertEquals(SoundTuning.MUSIC_DESK_LEVEL * SoundTuning.MUSIC_WAIT_FACTOR, desk.fades.last().first, 1e-6f)
+        assertEquals(0f, desk.fades.last().first, 1e-6f)
+        assertFalse(desk.isPlaying)
+        assertEquals(null, sound.activeMusicPiece)
         // Colour: the desk piece goes out first, then silence, then the world's piece (here the stand-in).
         sound.onBloom()
         // The fake never finishes a sound by itself: end the one-shots of the change.
@@ -539,7 +648,7 @@ class WorldSoundTest {
             if (sound.activeMusicPiece == MusicPiece.STAND_IN) standIn++
             phrases = fake.infos.count { it.startsWith("sound_motion label=music_guqin_phrase") }
         }
-        assertEquals("never two pieces at once", 1, most)
+        assertTrue("never two pieces at once", most <= 1)
         assertTrue("the stand-in never sounded", standIn > 0)
         assertTrue("the stand-in made $phrases phrases in 150 s", phrases in 2..8)
         assertEquals("the rare phrases keep quiet over the music", 0, fake.infos.count { it.startsWith("sound_motion label=rare_guqin_phrase") })
@@ -650,7 +759,7 @@ class WorldSoundTest {
             }
         })
         var now = 0L
-        val sound = WorldSound(originOffset, fake, nanoTime = { now })
+        val sound = WorldSound(originOffset, fake, nanoTime = { now }, newWayIn = false)
         sound.play(SoundEvent.SEAL_STRIKE)
         val preload = async { sound.preload() }
         try {
@@ -690,7 +799,7 @@ class WorldSoundTest {
                 check(finishLoad.await(5, TimeUnit.SECONDS))
             }
         })
-        val sound = WorldSound(originOffset, fake)
+        val sound = WorldSound(originOffset, fake, newWayIn = false)
         val preload = async { sound.preload() }
         try {
             withTimeout(5000) { finishing.await() }
@@ -771,8 +880,6 @@ class WorldSoundTest {
         sound.setPaperOpen(true)
         ticks(sound, fake, 4f)
         repeat(10) { visit ->
-            sound.onEnter()
-            sound.setPaperOpen(false)
             // The last visit starts the fade out while the two loop players overlap.
             if (visit == 9) {
                 val lead = fake.controllers.single { it.label.startsWith("mus_") && it.isPlaying }
@@ -780,6 +887,8 @@ class WorldSoundTest {
                 ticks(sound, fake, 1f)
                 assertEquals(2, sound.musicPlayerCount)
             }
+            sound.onEnter()
+            sound.setPaperOpen(false)
             ticks(sound, fake, 0.6f)
             sound.setPlan(musicPlan())
             sound.onBloom()
@@ -818,7 +927,7 @@ class WorldSoundTest {
         val seed = System.nanoTime().toInt()
         val random = kotlin.random.Random(seed)
         val fake = FakeSoundBackend()
-        val sound = WorldSound(originOffset, fake, random)
+        val sound = WorldSound(originOffset, fake, random, newWayIn = false)
         sound.preloadNow()
         repeat(2) { world ->
             sound.onEnter()
