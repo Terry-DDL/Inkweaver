@@ -65,7 +65,6 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
      */
     suspend fun addRanges() {
         uploadLand()
-        Log.i("InkweaverLand", "the land arrives")
         whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
             for ((part, bands) in land) for ((band, painted) in bands) {
                 val soaked = PaperPlaceTones.arrival(part, band, time)
@@ -111,6 +110,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     fun open() {
         if (opened) return
         opened = true
+        Log.i("InkweaverLand", "the land arrives")
         showAll()
     }
 
