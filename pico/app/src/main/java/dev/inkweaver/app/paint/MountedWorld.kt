@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.HandThing
+import dev.inkweaver.app.touch.corners
 import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.touch.ThingAir
 import dev.inkweaver.app.form.Face
@@ -30,6 +32,10 @@ import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.TouchReaction
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
+import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.Choice
+import dev.inkweaver.app.form.choicesOf
+import dev.inkweaver.app.form.choicesOfRules
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -607,6 +613,54 @@ internal class MountedWorld(
     }
     // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
     private val gaitOfBeing = prepared.design?.let(CreatureLife::lineGait) ?: dev.inkweaver.app.form.Gait.WALK
+
+    private val subjectBox = ActBox.around(
+        prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 }.mapNotNull { ActBox.of(it.batch.positions) },
+    )
+    private val subjectChoices: List<Choice> by lazy {
+        val design = prepared.design ?: return@lazy emptyList()
+        if (scenerySubject || life == null) return@lazy emptyList()
+        choicesOf(design, creatureMoves && CreatureLife.isAlive(design)).filter { c -> c.rule?.let(acts::canChoose) ?: true }
+    }
+
+    /** What the hand may rest on in this world: the being, those drawn beside it, and scenery with rules of its own. */
+    fun handThings(): List<HandThing> {
+        val things = ArrayList<HandThing>()
+        subjectBox?.takeIf { subjectChoices.isNotEmpty() }?.let { b ->
+            val moves = creatureMoves && life != null
+            things += HandThing(
+                this,
+                corners(
+                    b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ,
+                    (if (moves) life!!.offsetX else 0f) + (thing?.x ?: 0f),
+                    (if (moves) life!!.offsetY else 0f) + (thing?.y ?: 0f) + lift,
+                    (if (moves) life!!.offsetZ else 0f) + (thing?.z ?: 0f),
+                    if (moves) life!!.yaw else subjectTurn, life?.scale ?: 1f,
+                ),
+                subjectChoices, ::choose,
+            )
+        }
+        others.mapNotNullTo(things) { it.handThing() }
+        things += scenery
+        return things
+    }
+
+    /** It does not move about, so it is measured once. */
+    private val scenery: List<HandThing> by lazy {
+        acts.sceneryThings().mapNotNull { (item, rules, b) ->
+            val choices = choicesOfRules(rules).ifEmpty { return@mapNotNull null }
+            HandThing(item, corners(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ), choices) { c ->
+                c.rule?.let { acts.chooseScenery(item, it) }
+            }
+        }
+    }
+
+    private fun choose(choice: Choice) {
+        val rule = choice.rule
+        val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
+        life?.choose(step)
+        if (rule != null) acts.chooseSubject(rule)
+    }
 
     /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
     fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }

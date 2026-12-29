@@ -535,6 +535,14 @@ internal class CreatureLife(
         player.play(listOf(step), lastHeadX, lastHeadZ)
     }
 
+    /** What the person chose from its signs; null only ends what it is doing. */
+    fun choose(step: LifeStep?) {
+        endHold()
+        run = null
+        player.leadEnd()
+        player.choose(listOfNotNull(step), lastHeadX, lastHeadZ)
+    }
+
     /** Whoever touches it has seen it. */
     private fun endHold() { seenSec = max(seenSec, HOLD_SEC + HEAD_FIRST_SEC) }
 

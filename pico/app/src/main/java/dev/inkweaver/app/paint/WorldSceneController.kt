@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.HandThing
 import android.content.Context
 import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
@@ -222,6 +224,18 @@ class WorldSceneController {
     /** Calls the standing being over to the person; taken only when it is free to answer. */
     fun beckon() {
         if (worldStands()) standing?.beckon()
+    }
+
+    /** What the hand may rest on in the standing world, its corners in stage metres. */
+    internal fun handThings(): List<HandThing> {
+        val world = standing?.takeIf { worldStands() } ?: return emptyList()
+        return world.handThings().mapNotNull { thing ->
+            val staged = thing.corners.map { c ->
+                val at = world.root.convertPositionTo(Vector3(c.x, c.y, c.z), null) ?: return@mapNotNull null
+                P3(at.x, at.y, at.z)
+            }
+            HandThing(thing.key, staged, thing.choices, thing.play)
+        }
     }
 
     fun debugNames(): String =

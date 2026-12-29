@@ -1,9 +1,14 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.HandThing
+import dev.inkweaver.app.touch.corners
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.Choice
+import dev.inkweaver.app.form.choicesOf
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeVoice
@@ -97,6 +102,27 @@ internal class SubjectStage(
     fun keepClearOf(others: List<FloatArray>) {
         while (obstacles.size > fixed) obstacles.removeAt(obstacles.size - 1)
         for (o in others) obstacles.add(Obstacle(o[0] - prepared.homeX, o[1] - prepared.homeZ, o[2]))
+    }
+
+    /** Its box at rest about its own middle, for the resting hand. */
+    private val box = ActBox.around(prepared.batches.toList().mapNotNull { ActBox.of(batches[it].batch.positions) })
+    private val choices = choicesOf(prepared.design, life.canMove && CreatureLife.isAlive(prepared.design))
+        .filter { c -> c.rule?.let(acts::canChoose) ?: true }
+
+    fun handThing(): HandThing? {
+        val b = box?.takeIf { choices.isNotEmpty() } ?: return null
+        val corners = corners(
+            b.minX - prepared.midX, b.minY, b.minZ - prepared.midZ, b.maxX - prepared.midX, b.maxY, b.maxZ - prepared.midZ,
+            x, life.offsetY, z, life.yaw, life.scale,
+        )
+        return HandThing(this, corners, choices, ::choose)
+    }
+
+    private fun choose(choice: Choice) {
+        val rule = choice.rule
+        val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
+        life.choose(step)
+        if (rule != null) acts.chooseSubject(rule)
     }
 
     /** A tap at a point of this world. */

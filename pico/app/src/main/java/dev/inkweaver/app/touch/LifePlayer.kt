@@ -543,6 +543,16 @@ class LifePlayer(
         startList(steps, headX, headZ)
     }
 
+    /** The person chose [steps]: whatever it was doing ends, its pose easing on into the first of them. */
+    fun choose(steps: List<LifeStep>, headX: Float, headZ: Float) {
+        endShow(); stopIdle(); stopRun()
+        lookIn = 0f; answerSec = 0f
+        activeSteps = emptyList(); stepIdx = -1
+        // It begins inside the next frame, where its call and its effect are read.
+        chosen = steps
+    }
+    private var chosen: List<LifeStep>? = null
+
     /** How near its middle it comes of its own accord: feet and head are both in a level view there. */
     fun comeDist(headX: Float, headZ: Float): Float = maxOf(viewDist(headX, headZ), SEEN_WHOLE)
 
@@ -714,6 +724,7 @@ class LifePlayer(
         effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
         callNow = false; worldFx = null
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
+        chosen = null
         pointStill = POINT_QUIET; felt = FELT_OVER; feltX = Float.NaN; fond = 0
         idling = false; idleIn = IDLE_FIRST; runSec = -1f; runIn = RUN_FIRST; flyIn = FLY_FIRST; boundPhase = 0f; boundFront = 0f; boundRear = 0f
         leapSec = -1f; leapRest = 0f; leapt = false; diving = false; shifting = 0f
@@ -746,6 +757,7 @@ class LifePlayer(
         worldFx = null
         if (dt <= 0f) return
         clockSec += dt
+        chosen?.let { chosen = null; startList(it, headX, headZ) }
         val dist = hypot(headX - atX, headZ - atZ)
         sense(dt, dist, headX, headZ)
         stage(dt, headX, headZ)

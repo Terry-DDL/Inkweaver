@@ -113,15 +113,17 @@ internal class ActStage(
 
         /** Body words become the closest movement of the item; rules that leave a touch unanswered get the shape's answer. */
         private fun usable(asked: List<ActRule>, box: ActBox): List<ActRule> {
-            val own = asked.mapNotNull { r ->
-                if (r.kind != ActKind.STEP) r else {
-                    val word = r.step ?: return@mapNotNull null
-                    val kind = ActParser.onPart(word)
-                    if (kind != null) r.copy(kind = kind, amount = ActParser.range(kind).third, step = null)
-                    else r.takeIf { word in WORLD_WORDS }
-                }
-            }
+            val own = ofItem(asked)
             return if (own.any { it.on == ActWhen.TOUCH }) own else own + ShapeActs.forBox(box)
+        }
+    }
+
+    private fun ofItem(asked: List<ActRule>): List<ActRule> = asked.mapNotNull { r ->
+        if (r.kind != ActKind.STEP) r else {
+            val word = r.step ?: return@mapNotNull null
+            val kind = ActParser.onPart(word)
+            if (kind != null) r.copy(kind = kind, amount = ActParser.range(kind).third, step = null)
+            else r.takeIf { word in WORLD_WORDS }
         }
     }
 
@@ -220,6 +222,40 @@ internal class ActStage(
             actors.remove(oldest)?.let { rest(oldest, it) }
         }
         actor.player.touch("")
+    }
+
+    /** The rule of the subject's plan that was made from [rule]; a plan renumbers only what a rule comes after. */
+    private fun planned(rule: ActRule) = plan?.rules?.indexOfFirst { it.copy(after = rule.after) == rule } ?: -1
+
+    /** Whether choosing [rule] of the subject would show anything. */
+    fun canChoose(rule: ActRule) = rule.kind == ActKind.STEP && rule.step != null || planned(rule) >= 0
+
+    /** Plays one rule of the subject; a step of the body is left to the caller. */
+    fun chooseSubject(rule: ActRule) {
+        if (rule.kind == ActKind.STEP && rule.step !in WORLD_WORDS) return
+        planned(rule).takeIf { it >= 0 }?.let { player?.choose(it) }
+    }
+
+    /** The scenery that has rules of its own, each with those rules and its box in the world's metres. */
+    fun sceneryThings(): List<Triple<ActItem, List<ActRule>, ActBox>> = prepared.items.mapNotNull { item ->
+        val own = ofItem(prepared.kindRules[item.item.kind].orEmpty())
+        if (own.isEmpty()) return@mapNotNull null
+        Triple(item, own, boxOf(item) ?: return@mapNotNull null)
+    }
+
+    fun chooseScenery(item: ActItem, rule: ActRule) {
+        val actor = actorFor(item) ?: return
+        actor.rules.indexOf(rule).takeIf { it >= 0 }?.let(actor.player::choose)
+    }
+
+    private fun actorFor(item: ActItem): Actor? {
+        val actor = actors.remove(item) ?: retiring.remove(item) ?: itemActor(item) ?: return null
+        actors[item] = actor
+        while (actors.size > MAX_ACTORS) {
+            val oldest = actors.keys.first()
+            actors.remove(oldest)?.let { rest(oldest, it) }
+        }
+        return actor
     }
 
     /** Left alone, the subject now and then does one thing of its own (IW-95). */
@@ -658,13 +694,10 @@ internal class ActStage(
         dirty.clear()
     }
 
+    private fun boxOf(item: ActItem): ActBox? = ActBox.around(item.spans.mapNotNull { ActBox.of(batches[it.batch].batch.positions, it.from, it.to) })
+
     private fun itemActor(item: ActItem): Actor? {
-        val boxes = item.spans.mapNotNull { ActBox.of(batches[it.batch].batch.positions, it.from, it.to) }
-        if (boxes.isEmpty()) return null
-        val box = ActBox(
-            boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ },
-            boxes.maxOf { it.maxX }, boxes.maxOf { it.maxY }, boxes.maxOf { it.maxZ },
-        )
+        val box = boxOf(item) ?: return null
         return Actor(item, -1, -1, box, prepared.kindRules[item.item.kind].orEmpty())
     }
 
@@ -680,7 +713,7 @@ internal class ActStage(
         if (i < 0) return
         val step = rule.step
         if (rule.kind == ActKind.STEP && step != null && step !in WORLD_WORDS) {
-            playStep(LifeStep(step, far = if (step in FAR_WORDS) 2f else 0f, speed = rule.speed, strength = 0.7f, secs = maxOf(0.6f, rule.secs)))
+            playStep(stepOf(rule)!!)
             return
         }
         val c = if (rule.kind == ActKind.STEP && step == LifeAction.MIST) p.top(i) else p.centre(i)
@@ -723,8 +756,13 @@ internal class ActStage(
             LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
             LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS,
         )
-        val FAR_WORDS = setOf(LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.CIRCLE)
     }
+}
+
+/** The step of the body that a rule of kind STEP asks for. */
+internal fun stepOf(rule: ActRule): LifeStep? = rule.step?.let {
+    val far = it == LifeAction.COME || it == LifeAction.PASS_BY || it == LifeAction.LEAVE || it == LifeAction.CIRCLE
+    LifeStep(it, far = if (far) 2f else 0f, speed = rule.speed, strength = 0.7f, secs = maxOf(0.6f, rule.secs))
 }
 
 /** Remembers one value, and says whether the next one differs from it. The first one always does. */

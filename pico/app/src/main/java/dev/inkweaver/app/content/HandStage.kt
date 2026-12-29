@@ -1,5 +1,29 @@
 package dev.inkweaver.app.content
 
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Quat
+import dev.inkweaver.app.form.ChoiceSignLayout
+import dev.inkweaver.app.form.SignLayout
+import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.signQuat
+import dev.inkweaver.app.touch.signUnder
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Choice
+import dev.inkweaver.app.form.ChoiceSigns
+import dev.inkweaver.app.form.ChoiceWordFont
+import dev.inkweaver.app.form.area
+import dev.inkweaver.app.form.signOrder
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.TouchColliders
+import dev.inkweaver.app.touch.HandRest
+import dev.inkweaver.app.touch.HandThing
+import dev.inkweaver.app.touch.Seen
+import dev.inkweaver.app.touch.SignRoom
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchShape
+import dev.inkweaver.app.touch.TouchTarget
+import dev.inkweaver.app.touch.meets
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -96,6 +120,9 @@ internal class HandStage(context: Context) : AutoCloseable {
     private val flight = BrushFlight()
     private var lastMs = 0L
     private var lastRay: HandRay? = null
+    /** Where the person now points: a tracked hand's ray, else the pointer's. */
+    var ray: HandRay? = null
+        private set
     private var dozing = true
     private val ledShape = LedShape()
     private var homeSeen: BrushAt? = null
@@ -167,6 +194,7 @@ internal class HandStage(context: Context) : AutoCloseable {
 
     fun frame(nowMs: Long, scene: HandScene) {
         val live = source?.frame(nowMs) ?: Hands()
+        ray = (live.right?.aim ?: live.left?.aim) ?: aim()
         val seen = live.left != null || live.right != null
         if (seen != tracked) {
             tracked = seen
@@ -320,5 +348,102 @@ internal class HandStage(context: Context) : AutoCloseable {
 
         fun activityOf(context: Context): Activity? =
             generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
+    }
+}
+
+/**
+ * The signs of what the thing under a resting hand can do (IW-344), and the unseen pane over it that hears the click.
+ * All places are the hands' own metres; [parent] is where those are drawn. [frame] once per frame.
+ */
+internal class RestChoose(parent: Entity) : AutoCloseable {
+    private val signs = ChoiceSigns(parent)
+    /** One unseen pane to each sign, so that the thing itself is still clicked as before. */
+    private val panes = TouchColliders.mount(parent, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
+    private val rest = HandRest()
+    private var out: Out? = null
+
+    /** What is shown, as it stood when its signs came. */
+    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom)
+
+    val showing: Boolean get() = out != null
+
+    fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
+
+    fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
+        val under = if (ray == null) null else things
+            .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
+            .minByOrNull { it.first }?.second
+        val among = ray != null && out?.room?.holds(ray) == true
+        val key = rest.step(nowMs, under?.key, among, blocked)
+        val shown = things.firstOrNull { it.key == key }
+        val had = out
+        if (shown == null) {
+            if (had != null) away()
+        } else if (had == null || had.thing.key != shown.key) {
+            val seen = Seen.of(shown.corners, eye).within(eye, SIGNS_FAR_M)
+            // The same numbers the signs are placed by.
+            val words = signOrder(shown.choices).map { it.word }
+            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
+            out = Out(shown, layout, SignRoom(eye, seen, layout))
+            signs.show(layout)
+            layPanes(layout)
+            Log.i(TAG, "signs ${words.joinToString()}")
+        } else {
+            had.thing = shown
+        }
+        val now = out
+        val on = if (ray == null || now == null) -1 else ray.signUnder(now.layout)
+        signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
+        signs.advance(dt)
+    }
+
+    /** A click on a pane: the sign there is taken. */
+    fun tap(entity: Entity?) {
+        val o = out ?: return
+        val choice = signOrder(o.thing.choices).getOrNull(panes.entities.indexOf(entity)) ?: return
+        Log.i(TAG, "sign taken: ${choice.word}")
+        o.thing.play(choice)
+        rest.took()
+        away()
+    }
+
+    fun clear() {
+        rest.clear()
+        away()
+    }
+
+    private fun away() {
+        out = null
+        signs.hide()
+        panes.setEnabled(false)
+    }
+
+    private fun layPanes(layout: SignLayout) {
+        for ((i, entity) in panes.entities.withIndex()) {
+            val sign = layout.places.getOrNull(i)
+            entity.enabled = sign != null
+            if (sign == null) continue
+            val area = sign.area()
+            val q = signQuat(sign.right, sign.up, sign.normal)
+            val middle = sign.center + sign.up * ((area.top + area.bottom) / 2f)
+            PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(area.halfW * 2f, area.top - area.bottom, PANE_THICK_M))
+            entity.components[TransformComponent::class.java]?.setQuaternion(Quat(q[0], q[1], q[2], q[3]))
+        }
+    }
+
+    override fun close() {
+        signs.release()
+        panes.release()
+    }
+
+    private fun P3.vector() = Vector3(x, y, z)
+
+    private fun P3.sign() = SignV(x, y, z)
+
+    private companion object {
+        const val TAG = "InkweaverHands"
+        const val PANE_THICK_M = 0.02f
+        /** A little farther than the being usually stands. */
+        const val SIGNS_FAR_M = 6f
     }
 }
