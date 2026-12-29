@@ -105,7 +105,7 @@ class HandRestTest {
             val eye = P3(0f, 1.6f, 0f)
             val top = P3(random.nextFloat() * 4f - 2f, 0.4f + random.nextFloat() * 1.8f, -3f - random.nextFloat() * 3f)
             val seen = Seen(top, 0f, 0.2f + random.nextFloat())
-            val layout = ChoiceSignLayout.places(words.shuffled(random).take(1 + random.nextInt(3)), SignV(top.x, top.y, top.z), seen.halfWidth, SignV(eye.x, eye.y, eye.z))
+            val layout = ChoiceSignLayout.places(words.shuffled(random).take(1 + random.nextInt(3)), SignV(top.x, top.y, top.z), seen.halfWidth, SignV(eye.x, eye.y, eye.z), { it.length * 0.5f })
             val room = SignRoom(eye, seen, layout)
             for ((i, sign) in layout.places.withIndex()) {
                 val ray = HandRay(eye, (P3(sign.center.x, sign.center.y, sign.center.z) - eye).unit()!!)

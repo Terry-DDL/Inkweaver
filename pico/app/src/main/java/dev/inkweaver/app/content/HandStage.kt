@@ -11,6 +11,9 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
+import dev.inkweaver.app.form.ChoiceWordFont
+import dev.inkweaver.app.form.area
+import dev.inkweaver.app.form.signOrder
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.TouchColliders
 import dev.inkweaver.app.touch.HandRest
@@ -379,11 +382,12 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
         } else if (had == null || had.thing.key != shown.key) {
             val seen = Seen.of(shown.corners, eye).within(eye, SIGNS_FAR_M)
             // The same numbers the signs are placed by.
-            val layout = ChoiceSignLayout.places(shown.choices.map { it.word }, seen.top.sign(), seen.halfWidth, eye.sign())
+            val words = signOrder(shown.choices).map { it.word }
+            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
             out = Out(shown, layout, SignRoom(eye, seen, layout))
-            signs.show(shown.choices, seen.top.vector(), seen.halfWidth, eye.vector())
+            signs.show(layout)
             layPanes(layout)
-            Log.i(TAG, "signs ${shown.choices.joinToString { it.word }}")
+            Log.i(TAG, "signs ${words.joinToString()}")
         } else {
             had.thing = shown
         }
@@ -396,7 +400,7 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
     /** A click on a pane: the sign there is taken. */
     fun tap(entity: Entity?) {
         val o = out ?: return
-        val choice = o.thing.choices.getOrNull(panes.entities.indexOf(entity)) ?: return
+        val choice = signOrder(o.thing.choices).getOrNull(panes.entities.indexOf(entity)) ?: return
         Log.i(TAG, "sign taken: ${choice.word}")
         o.thing.play(choice)
         rest.took()
@@ -419,10 +423,10 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
             val sign = layout.places.getOrNull(i)
             entity.enabled = sign != null
             if (sign == null) continue
-            val high = sign.glyphH + sign.wordGap + sign.wordH
+            val area = sign.area()
             val q = signQuat(sign.right, sign.up, sign.normal)
-            val middle = sign.center - sign.up * ((sign.wordGap + sign.wordH) / 2f)
-            PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(sign.halfW * 2f, high, PANE_THICK_M))
+            val middle = sign.center + sign.up * ((area.top + area.bottom) / 2f)
+            PaintedBatchRenderer.setTransform(entity, pos = middle.toVector(), scale = Vector3(area.halfW * 2f, area.top - area.bottom, PANE_THICK_M))
             entity.components[TransformComponent::class.java]?.setQuaternion(Quat(q[0], q[1], q[2], q[3]))
         }
     }

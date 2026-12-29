@@ -60,22 +60,88 @@ class ChoiceSignsTest {
                 1.4f + random.nextFloat() * 4f,
             )
             for (words in bags) {
-                val layout = ChoiceSignLayout.places(words, above, 0.3f, eye)
+                val layout = signs(words, above, 0.3f, eye)
                 assertEquals(words.size, layout.places.size)
-                if (words.size < 2) assertTrue(layout.arc.isEmpty()) else assertEquals(24, layout.arc.size)
+                assertEquals(words.size - 1, layout.arc.size)
                 faceAndSeparate(layout, eye)
             }
         }
         val home = SignV(0f, 1f, 0f)
         val eye = SignV(0f, 1.4f, 2.5f)
-        assertTrue(ChoiceSignLayout.places(emptyList(), home, 0.3f, eye).places.isEmpty())
-        assertTrue(ChoiceSignLayout.places(listOf("", ""), home, 0.3f, eye).places.isEmpty())
-        assertEquals(3, ChoiceSignLayout.places(listOf("Fly", "Dive", "Hop", "Nod"), home, 0.3f, eye).places.size)
+        assertTrue(signs(emptyList(), home, 0.3f, eye).places.isEmpty())
+        assertTrue(signs(listOf("", ""), home, 0.3f, eye).places.isEmpty())
+        assertEquals(3, signs(listOf("Fly", "Dive", "Hop", "Nod"), home, 0.3f, eye).places.size)
     }
 
     @Test
+    fun whatIsShownStandsAtItsPlaceForOneTwoAndThreeSigns() {
+        val random = Random(seed.value + 346)
+        repeat(20) {
+            val eye = SignV(random.nextFloat() - 0.5f, 1f + random.nextFloat(), random.nextFloat() - 0.5f)
+            val top = eye + SignV(random.nextFloat() * 4f - 2f, random.nextFloat() * 3f - 1.5f, -2f - random.nextFloat() * 8f)
+            for (n in 1..3) {
+                val layout = signs(listOf("Come closer", "Shine", "Spin").take(n), top, random.nextFloat() * 2f, eye)
+                for (place in layout.places) {
+                    // The box the engine sorts by is about the origin: it has to reach as far as the sign stands.
+                    for (shape in listOf(signGlyph(place), signWord(place, 300, 128))) {
+                        val mid = shape.positions.fold(SignV(0f, 0f, 0f)) { a, p -> a + SignV(p.x, p.y, p.z) } *
+                            (1f / shape.positions.size)
+                        assertTrue("$n: ${place.word} is not where it stands", signLen(mid - place.center) < place.glyphH * 1.5f)
+                    }
+                    val quad = signWord(place, 300, 128).positions.map { SignV(it.x, it.y, it.z) }
+                    assertEquals("letters stretched", 300f / 128f, signLen(quad[1] - quad[0]) / signLen(quad[3] - quad[0]), 0.01f)
+                }
+                assertEquals(n == 1, signArc(layout).positions.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun theArcStopsShortOfEverySignAndTheMiddleStandsHigh() {
+        val random = Random(seed.value + 27)
+        repeat(20) {
+            val eye = SignV(0f, 1.4f, 0f)
+            val top = SignV(random.nextFloat() * 2f - 1f, 0.5f + random.nextFloat() * 1.4f, -3f - random.nextFloat() * 4f)
+            val layout = signs(listOf("Come closer", "Change color", "Spin"), top, random.nextFloat(), eye)
+            val g = layout.places[1].glyphH
+            assertTrue(layout.places[1].center.y - layout.places[0].center.y > g)
+            assertEquals(2, layout.arc.size)
+            for (at in layout.arc.flatten()) for (place in layout.places) {
+                val rel = at - place.center
+                val x = abs(signDot(rel, place.right))
+                val y = signDot(rel, place.up)
+                val crossed = x < place.halfW && y < place.glyphH * 0.5f && y > -(place.glyphH * 0.5f + place.wordGap + place.wordH)
+                assertTrue("the arc crosses ${place.word}", !crossed)
+            }
+        }
+    }
+
+    @Test
+    fun theSameAreaGrowsASignAndTakesItsClick() {
+        val layout = signs(listOf("Come closer", "Shine", "Spin"), SignV(0f, 1.2f, -3f), 0.3f, SignV(0f, 1.4f, 0f))
+        layout.places.forEachIndexed { i, place ->
+            val area = place.area()
+            val low = place.center + place.up * (area.bottom * 0.99f)
+            assertEquals(i, ChoiceSignLayout.resting(layout, low))
+            assertEquals(-1, ChoiceSignLayout.resting(layout, place.center + place.up * (area.bottom * 1.02f)))
+            assertEquals((place.glyphH * 0.5f) * ChoiceSignLayout.HOVER_SCALE, area.top, 1e-5f)
+        }
+    }
+
+    @Test
+    fun comeCloserStandsOnTheLeft() {
+        val bag = listOf("Spin", "Shine", "Come closer").map { Choice(it, rule = ActRule(ActWhen.entries.first(), ActKind.TURN)) }
+        assertEquals(listOf("Come closer", "Shine", "Spin"), signOrder(bag).map { it.word })
+    }
+
+    private fun perEm(word: String) = word.length * 0.5f
+
+    private fun signs(words: List<String>, top: SignV, halfWidth: Float, eye: SignV) =
+        ChoiceSignLayout.places(words, top, halfWidth, eye, ::perEm)
+
+    @Test
     fun theHandRestsOnTheSignUnderIt() {
-        val layout = ChoiceSignLayout.places(
+        val layout = signs(
             listOf("Come closer", "Shine", "Spin"),
             SignV(0.2f, 1.1f, -0.4f),
             0.3f,
@@ -91,14 +157,14 @@ class ChoiceSignsTest {
 
     @Test
     fun signsStayClearOfTheOutlineAndInsideTheWindow() {
-        val picture = ChoiceSignLayout.places(
+        val picture = signs(
             listOf("Come closer", "Shine", "Spin"),
             SignV(0f, 1.55f, 0f),
             0.42f,
             SignV(0f, 1.05f, 3.4f),
         )
         assertEquals(3, picture.places.size)
-        assertEquals(24, picture.arc.size)
+        assertEquals(2, picture.arc.size)
         val glyph = picture.places[0].glyphH
         assertTrue(abs(picture.places[0].center.y - 1.55f) < glyph * 0.35f)
         assertTrue(abs(picture.places[2].center.y - 1.55f) < glyph * 0.35f)
@@ -128,7 +194,7 @@ class ChoiceSignsTest {
             )
             val halfWidth = 0.2f + random.nextFloat() * 5.8f
             for (words in bags) {
-                val layout = ChoiceSignLayout.places(words, top, halfWidth, eye)
+                val layout = signs(words, top, halfWidth, eye)
                 assertEquals(words.size, layout.places.size)
                 val clear = clearanceRequired(top, halfWidth, eye, words)
                 holdWindow(layout, top, halfWidth, eye, clear)
@@ -222,7 +288,7 @@ class ChoiceSignsTest {
         val glyphDeg = Math.toDegrees((2.0 * atan((place.glyphH * 0.5f / dist).toDouble())))
         val wordDeg = Math.toDegrees((2.0 * atan((place.wordH * 0.5f / dist).toDouble())))
         assertEquals(4.5, glyphDeg, 0.45)
-        assertEquals(2.0, wordDeg, 0.35)
+        assertEquals(1.8, wordDeg, 0.35)
     }
 
     /** True only when a free cell is obvious. Wider and taller cases may cross the outline. */
@@ -233,9 +299,9 @@ class ChoiceSignsTest {
         val topElev = Math.toDegrees(atan2(delta.y.toDouble(), horiz.toDouble()))
         val hSign = horiz / 1.08
         val sil = Math.toDegrees(atan2(halfWidth.toDouble(), hSign.toDouble()))
-        val ratio = words.maxOf { ChoiceSignLayout.wordWidthOverHeight(it).toDouble() }
+        val ratio = words.maxOf { perEm(it).toDouble() }
         val angHalf = Math.toDegrees(atan(ratio * tan(Math.toRadians(1.0))))
-        val span = words.sumOf { ChoiceSignLayout.wordWidthOverHeight(it).toDouble() } + words.size
+        val span = words.sumOf { perEm(it).toDouble() } + words.size
         val canBeside = sil + angHalf < 26.0 && topElev < 12.0
         val canAbove = topElev < 8.0 && span < 52.0 && angHalf < 14.0
         return canBeside || canAbove

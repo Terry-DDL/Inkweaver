@@ -7,8 +7,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
-import com.pico.spatial.core.ecs.TransformComponent
-import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.ecs.resource.TextureResource
@@ -16,8 +14,14 @@ import dev.inkweaver.app.paint.EnvironmentOrder
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
 import dev.inkweaver.app.paint.WorldTextures
+import java.util.Collections
 import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A point in the same space as the hand and the eye. */
@@ -66,108 +70,113 @@ internal data class SignPlace(
 
 internal data class SignLayout(
     val places: List<SignPlace>,
-    val arc: List<SignV>,
+    /** The arc between the signs, one run of points for each stretch; it stops short of every sign. */
+    val arc: List<List<SignV>>,
     val arcHalf: Float,
     val normal: SignV = SignV(0f, 0f, 1f),
 )
 
+/** Where a sign hears the hand and the click: its picture and word at the size they have when grown. */
+internal class SignArea(val halfW: Float, val bottom: Float, val top: Float)
+
+internal fun SignPlace.area(): SignArea {
+    val k = ChoiceSignLayout.HOVER_SCALE
+    return SignArea(halfW * k, -(glyphH * 0.5f + wordGap + wordH) * k, glyphH * 0.5f * k)
+}
+
+/** The order the signs stand in, left to right: the call to come is on the left, the others keep their places. */
+internal fun signOrder(choices: List<Choice>): List<Choice> {
+    val shown = choices.take(3).toMutableList()
+    val come = shown.indexOfFirst { it.word == "Come closer" }
+    if (come > 0) Collections.swap(shown, come, 0)
+    return shown
+}
+
 /**
- * Up to three signs clear of [top]. A sign is about 4.5 degrees tall and its word about 2,
- * whatever the distance. [halfWidth] is the thing's half width as the eye sees it.
- * None at all when [words] is empty. More than three keeps the first three.
+ * Up to three signs as in the approved picture: the outer two beside the crown [top], the middle one high between
+ * them, a circle's arc through all three. A sign is about 4.5 degrees tall and its word's letters about 1.8,
+ * whatever the distance. [halfWidth] is the thing's half width as the eye sees it, [perEm] how wide a word is in
+ * its own letter heights. None at all when [words] is empty. More than three keeps the first three.
  *
- * A wide crown can fill the whole 30 degree window. Those signs stay inside the window
- * and may cross the outline. There is no nearer place that is also outside that silhouette.
+ * A wide crown can fill the whole window. Those signs stay inside it and may cross the outline.
  */
 internal object ChoiceSignLayout {
     const val SIGN_DEGREES = 4.5f
-    const val WORD_DEGREES = 2f
+    const val WORD_DEGREES = 1.8f
     const val HOVER_SCALE = 1.2f
-    private const val WORD_GAP_OF_WORD = 0.28f
-    private const val HAND_MARGIN_OF_GLYPH = 0.15f
+    private const val WORD_GAP_OF_WORD = 0.33f
     private const val PLANE_SLACK = 0.5f
+    /* Measured on the approved picture, in sign heights and as parts of the half span. */
+    private const val SPREAD = 4.8f
+    private const val SPREAD_TWO = 4f
+    private const val RISE_OF_SPREAD = 0.52f
+    private const val LEAST_RISE = 0.35f
+    private const val CLEAR = 1.15f
+    private const val MARGIN = 0.2f
+    private const val UP_DEGREES = 24f
+    private const val SIDE_DEGREES = 28.5f
+    private const val ARC_HALF = 0.014f
+    private const val ARC_STEPS = 48
 
-    fun places(words: List<String>, top: SignV, halfWidth: Float, eye: SignV): SignLayout {
+    fun places(words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float): SignLayout {
         val shown = words.take(3).filter { it.isNotEmpty() }
         if (shown.isEmpty() || halfWidth.isNaN()) return SignLayout(emptyList(), emptyList(), 0f, SignV(0f, 0f, 1f))
-        val width = halfWidth.coerceAtLeast(0f)
         val look = lookOf(top, eye)
         val h = (look.reach / pull()).coerceAtLeast(0.08f)
         val n = shown.size
-        val ratios = FloatArray(n) { wordWidthOverHeight(shown[it]) }
-        val glyph = FloatArray(n) { sized(h, SIGN_DEGREES) }
-        val wordH = FloatArray(n) { sized(h, WORD_DEGREES) }
-        val gap = FloatArray(n) { wordH[it] * WORD_GAP_OF_WORD }
-        var rowX = FloatArray(n)
-        var rowY = FloatArray(n)
-        var halfSpan = 0f
-        var yOuter = top.y
-        var bow = 0f
-        repeat(4) {
-            val box = FloatArray(n) { max(glyph[it] * 0.5f, wordH[it] * ratios[it] * 0.5f) }
-            val row = rowOf(n, box, glyph, wordH, gap, width, h, look.reach, top.y, eye.y)
-            rowX = row.x
-            rowY = row.y
-            halfSpan = row.halfSpan
-            yOuter = row.yOuter
-            bow = row.bow
-            for (i in 0 until n) {
-                val d = signLen(at(look, eye, h, rowX[i], rowY[i]) - eye).coerceAtLeast(0.08f)
-                glyph[i] = sized(d, SIGN_DEGREES)
-                wordH[i] = sized(d, WORD_DEGREES)
-                gap[i] = wordH[i] * WORD_GAP_OF_WORD
-            }
-        }
-        val box = FloatArray(n) { max(glyph[it] * 0.5f, wordH[it] * ratios[it] * 0.5f) }
-        val row = rowOf(n, box, glyph, wordH, gap, width, h, look.reach, top.y, eye.y)
-        rowX = row.x
-        rowY = row.y
-        halfSpan = row.halfSpan
-        yOuter = row.yOuter
-        bow = row.bow
-        for (pass in 0 until 4) {
-            var moved = false
-            for (i in 0 until n) {
-                val center = at(look, eye, h, rowX[i], rowY[i])
-                val d = signLen(center - eye).coerceAtLeast(0.08f)
-                val g = sized(d, SIGN_DEGREES)
-                val w = sized(d, WORD_DEGREES)
-                val half = max(g * 0.5f, w * ratios[i] * 0.5f)
-                val turned = frameOf(signNorm(eye - center))
-                val peak = peak(
-                    center,
-                    turned,
-                    half,
-                    g * 0.5f,
-                    -(g * 0.5f + w * WORD_GAP_OF_WORD + w),
-                    eye,
-                    look,
-                )
-                if (peak.up > 24.6f) {
-                    rowY[i] -= h * tanDeg(peak.up - 24.2f)
-                    moved = true
+        // A sign off the middle is farther from the eye than the plane, and so larger: the room for it is
+        // measured with the farthest one.
+        var far = h
+        var g = 0f
+        var halves = FloatArray(n)
+        var stack = 0f
+        var xs = FloatArray(n)
+        var ys = FloatArray(n)
+        var span = 0f
+        var yOuter = 0f
+        var rise = 0f
+        repeat(3) {
+            g = sized(far, SIGN_DEGREES)
+            val em = sized(far, WORD_DEGREES)
+            halves = FloatArray(n) { max(g, em * perEm(shown[it])) * 0.5f }
+            stack = g * 0.5f + em * (WORD_GAP_OF_WORD + 1f)
+            // The sign plane is nearer than the crown, so the crown is taken as the eye sees it on that plane.
+            val depth = if (look.reach < 1e-3f) 1f else (h / look.reach).coerceIn(0.05f, 1f)
+            val crown = maxOf(top.y, eye.y + (top.y - eye.y) * depth)
+            val width = halfWidth.coerceAtLeast(0f) * depth
+            val highest = eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f
+            val above = crown + stack + g * MARGIN
+            val maxX = (h * tanDeg(SIDE_DEGREES) - halves.max()).coerceAtLeast(0f)
+            val outer = if (n == 3) max(halves[0], halves[2]) else halves.max()
+            val beside = width + outer + g * MARGIN
+            if (n == 1) {
+                val clears = above <= highest
+                xs = floatArrayOf(if (clears) 0f else minOf(beside, maxX))
+                ys = floatArrayOf(if (clears) above else minOf(top.y, highest))
+            } else {
+                val usual = minOf((if (n == 3) SPREAD else SPREAD_TWO) * g, maxX)
+                val full = usual * RISE_OF_SPREAD * if (n == 3) 1f else 0.6f
+                if (beside <= maxX) {
+                    span = maxOf(usual, beside)
+                    yOuter = minOf(top.y, highest - if (n == 3) full else 0f)
+                    rise = full
+                } else {
+                    span = usual
+                    yOuter = minOf(above, highest - if (n == 3) full * LEAST_RISE else 0f)
+                    rise = if (n == 3) minOf(full, highest - yOuter) else full
                 }
-                val limit = h * tanDeg(29f)
-                val reach = kotlin.math.abs(rowX[i]) + half
-                if (peak.side > 29.5f && reach > limit && kotlin.math.abs(rowX[i]) > 1e-4f) {
-                    rowX[i] *= ((limit - half).coerceAtLeast(0f) / kotlin.math.abs(rowX[i]))
-                    moved = true
-                }
+                if (n == 3) rise = (minOf(highest, maxOf(yOuter + rise, above + g * MARGIN)) - yOuter).coerceAtLeast(0f)
+                xs = if (n == 3) floatArrayOf(-span, 0f, span) else floatArrayOf(-span, span)
+                ys = FloatArray(n) { if (n == 3 && it == 1) yOuter + rise else yOuter }
             }
-            if (!moved) break
-        }
-        spread(n, rowX, rowY, ratios, look, eye, h)
-        if (n >= 2) {
-            yOuter = if (n == 3) minOf(rowY[0], rowY[2]) else minOf(rowY[0], rowY[1])
-            val crest = if (n == 3) rowY[1] else yOuter + bow
-            bow = (crest - yOuter).coerceAtLeast(0f)
-            halfSpan = maxOf(kotlin.math.abs(rowX[0]), kotlin.math.abs(rowX[n - 1])).coerceAtLeast(1e-4f)
+            far = (0 until n).maxOf { signLen(at(look, eye, h, xs[it], ys[it]) - eye) }.coerceAtLeast(h)
         }
         val places = shown.mapIndexed { i, word ->
-            val center = at(look, eye, h, rowX[i], rowY[i])
+            val center = at(look, eye, h, xs[i], ys[i])
             val d = signLen(center - eye).coerceAtLeast(0.08f)
-            val g = sized(d, SIGN_DEGREES)
-            val w = sized(d, WORD_DEGREES)
+            val glyph = sized(d, SIGN_DEGREES)
+            val letters = sized(d, WORD_DEGREES)
+            val wide = letters * perEm(word)
             val turned = frameOf(signNorm(eye - center))
             SignPlace(
                 word = word,
@@ -175,23 +184,36 @@ internal object ChoiceSignLayout {
                 right = turned.right,
                 up = turned.up,
                 normal = turned.normal,
-                glyphH = g,
-                halfW = max(g, w * ratios[i]) * 0.5f,
-                wordHalf = w * ratios[i] * 0.5f,
-                wordH = w,
-                wordGap = w * WORD_GAP_OF_WORD,
+                glyphH = glyph,
+                halfW = max(glyph, wide) * 0.5f,
+                wordHalf = wide * 0.5f,
+                wordH = letters,
+                wordGap = letters * WORD_GAP_OF_WORD,
             )
         }
-        val arc = if (places.size < 2 || halfSpan < 1e-4f) emptyList() else {
-            List(24) { s ->
-                val t = s / 23f
-                val x = -halfSpan + 2f * halfSpan * t
-                val q = x / halfSpan
-                at(look, eye, h, x, yOuter + bow * (1f - q * q))
-            }
+        val arc = if (n < 2 || span < 1e-4f || rise < 1e-4f) emptyList() else {
+            // The circle through the two ends and the top; y is measured from the ends.
+            val centre = (rise * rise - span * span) / (2f * rise)
+            val radius = rise - centre
+            val reach = asin((span / radius).coerceIn(0f, 1f)).let { if (centre > 0f) PI.toFloat() - it else it }
+            val stops = if (n == 3) floatArrayOf(-reach, 0f, reach) else floatArrayOf(-reach, reach)
+            (0 until stops.size - 1).map { part ->
+                (0..ARC_STEPS).mapNotNull { s ->
+                    val a = stops[part] + (stops[part + 1] - stops[part]) * s / ARC_STEPS
+                    val x = radius * sin(a)
+                    val y = yOuter + centre + radius * cos(a)
+                    val free = (0 until n).none { i ->
+                        val dx = x - xs[i]
+                        val dy = y - ys[i]
+                        hypot(dx, dy) < CLEAR * g ||
+                            (kotlin.math.abs(dx) < halves[i] + g * 0.3f && dy < g * 0.8f && dy > -(stack + g * 0.3f))
+                    }
+                    if (free) at(look, eye, h, x, y) else null
+                }
+            }.filter { it.size >= 2 }
         }
-        val mid = places[places.size / 2].center
-        return SignLayout(places, arc, places[places.size / 2].glyphH * 0.05f, signNorm(eye - mid))
+        val mid = places[places.size / 2]
+        return SignLayout(places, arc, mid.glyphH * ARC_HALF, signNorm(eye - mid.center))
     }
 
     /** Index of the sign under [at], or -1. Left to right, the order of the words. */
@@ -207,10 +229,8 @@ internal object ChoiceSignLayout {
             if (offPlane > reach) continue
             val x = signDot(rel, sign.right)
             val y = signDot(rel, sign.up)
-            val margin = HAND_MARGIN_OF_GLYPH * sign.glyphH
-            val bottom = -(sign.glyphH * 0.5f + sign.wordGap + sign.wordH)
-            val top = sign.glyphH * 0.5f
-            if (kotlin.math.abs(x) <= sign.halfW + margin && y <= top + margin && y >= bottom - margin) {
+            val area = sign.area()
+            if (kotlin.math.abs(x) <= area.halfW && y <= area.top && y >= area.bottom) {
                 val dist = x * x + y * y
                 if (dist < bestDist) {
                     bestDist = dist
@@ -219,22 +239,6 @@ internal object ChoiceSignLayout {
             }
         }
         return best
-    }
-
-    /** Width of the quiet serif line divided by its height. Ratios follow the inscription measure. */
-    fun wordWidthOverHeight(word: String): Float {
-        var units = 0f
-        for (c in word) units += charRatio(c) * WIDTH_SAFETY
-        if (units <= 0f) return 0f
-        return units / CAP_OF_FONT * QUAD_SLACK
-    }
-
-    private fun charRatio(c: Char): Float = when {
-        c == ' ' -> 0.28f
-        c in "WMQG@%" -> 0.84f
-        c.isUpperCase() || c.isDigit() -> 0.68f
-        c in "ilIjtfr1.,:;'!|()- " -> 0.32f
-        else -> 0.50f
     }
 
     private fun tanHalf(degrees: Float): Float = kotlin.math.tan(degrees * 0.5f * PI.toFloat() / 180f).toFloat()
@@ -258,16 +262,6 @@ internal object ChoiceSignLayout {
 
     private data class Look(val ahead: SignV, val right: SignV, val reach: Float)
 
-    private data class Row(
-        val x: FloatArray,
-        val y: FloatArray,
-        val halfSpan: Float,
-        val yOuter: Float,
-        val bow: Float,
-    )
-
-    private data class Peak(val up: Float, val side: Float)
-
     private fun lookOf(top: SignV, eye: SignV): Look {
         val flat = SignV(top.x - eye.x, 0f, top.z - eye.z)
         val reach = signLen(flat)
@@ -280,200 +274,6 @@ internal object ChoiceSignLayout {
 
     private fun at(look: Look, eye: SignV, h: Float, x: Float, y: Float) =
         eye + look.ahead * h + look.right * x + SignV(0f, y - eye.y, 0f)
-
-    /** Push neighbors apart in the shared view until their quads miss, staying inside the window. */
-    private fun spread(
-        n: Int,
-        rowX: FloatArray,
-        rowY: FloatArray,
-        ratios: FloatArray,
-        look: Look,
-        eye: SignV,
-        h: Float,
-    ) {
-        if (n < 2) return
-        val cap = eye.y + h * tanDeg(22.2f)
-        val edge = h * tanDeg(29f)
-        for (pass in 0 until 6) {
-            val centers = Array(n) { at(look, eye, h, rowX[it], rowY[it]) }
-            var sum = SignV(0f, 0f, 0f)
-            for (c in centers) sum += c
-            val centroid = sum * (1f / n)
-            val view = signNorm(centroid - eye)
-            var right = signCross(SignV(0f, 1f, 0f), view)
-            if (signLen(right) < 1e-4f) right = SignV(1f, 0f, 0f)
-            right = signNorm(right)
-            val up = signNorm(signCross(view, right))
-            val minU = FloatArray(n) { Float.MAX_VALUE }
-            val maxU = FloatArray(n) { -Float.MAX_VALUE }
-            val minV = FloatArray(n) { Float.MAX_VALUE }
-            val maxV = FloatArray(n) { -Float.MAX_VALUE }
-            for (i in 0 until n) {
-                val d = signLen(centers[i] - eye).coerceAtLeast(0.08f)
-                val g = sized(d, SIGN_DEGREES)
-                val w = sized(d, WORD_DEGREES)
-                val half = max(g, w * ratios[i]) * 0.5f
-                val bot = -(g * 0.5f + w * WORD_GAP_OF_WORD + w)
-                val turned = frameOf(signNorm(eye - centers[i]))
-                for (x in floatArrayOf(-half, half)) {
-                    for (y in floatArrayOf(bot, g * 0.5f)) {
-                        val rel = centers[i] + turned.right * x + turned.up * y - eye
-                        val depth = signDot(rel, view).coerceAtLeast(1e-3f)
-                        val flat = rel - view * signDot(rel, view)
-                        val u = signDot(flat, right) / depth
-                        val v = signDot(flat, up) / depth
-                        if (u < minU[i]) minU[i] = u
-                        if (u > maxU[i]) maxU[i] = u
-                        if (v < minV[i]) minV[i] = v
-                        if (v > maxV[i]) maxV[i] = v
-                    }
-                }
-            }
-            var moved = false
-            for (i in 0 until n) {
-                for (j in i + 1 until n) {
-                    val overlapU = minOf(maxU[i], maxU[j]) - maxOf(minU[i], minU[j])
-                    val overlapV = minOf(maxV[i], maxV[j]) - maxOf(minV[i], minV[j])
-                    if (overlapU <= 0.003f || overlapV <= 0.003f) continue
-                    val pushX = (overlapU + 0.006f) * h
-                    val pushY = (overlapV + 0.006f) * h
-                    val outer = if (kotlin.math.abs(rowX[i]) >= kotlin.math.abs(rowX[j])) i else j
-                    val higher = if (rowY[i] >= rowY[j]) i else j
-                    val canSlide = kotlin.math.abs(rowX[outer]) > 1e-3f &&
-                        kotlin.math.abs(rowX[outer]) + pushX < edge
-                    if (overlapU <= overlapV && canSlide) {
-                        val sign = if (rowX[outer] >= 0f) 1f else -1f
-                        rowX[outer] += sign * pushX
-                    } else if (rowY[higher] + pushY <= cap + 1e-3f) {
-                        rowY[higher] += pushY
-                    } else if (canSlide) {
-                        val sign = if (rowX[outer] >= 0f) 1f else -1f
-                        rowX[outer] += sign * pushX
-                    }
-                    moved = true
-                }
-            }
-            if (!moved) break
-        }
-    }
-
-    /** Outers at the crown and clear of it, or the whole row above it when the sides are full. */
-    private fun rowOf(
-        n: Int,
-        box: FloatArray,
-        glyph: FloatArray,
-        wordH: FloatArray,
-        gap: FloatArray,
-        width: Float,
-        h: Float,
-        reach: Float,
-        topY: Float,
-        eyeY: Float,
-    ): Row {
-        val glyphRef = glyph.max()
-        val gapM = max(0.22f * glyphRef, 0.02f * h)
-        val outerBox = if (n == 1) box[0] else max(box[0], box[n - 1])
-        val cap = FloatArray(n) { eyeY + h * tanDeg(22.2f) }
-        fun stack(i: Int) = glyph[i] * 0.5f + gap[i] + wordH[i]
-        // The sign plane is nearer than the crown, so a word that sits on top.y still
-        // crosses the crown in the picture when the crown is below the eye.
-        val depth = if (reach < 1e-3f) 1f else (h / reach).coerceIn(0.05f, 1f)
-        val crown = maxOf(topY, eyeY + (topY - eyeY) * depth)
-        val yAbove = FloatArray(n) { minOf(crown + stack(it) + 0.08f * glyph[it], cap[it]) }
-        val ySide = FloatArray(n) { minOf(topY, cap[it]) }
-        val spanSign = width + 1.5f * glyphRef
-        val spanAngle = h * tanDeg(12f)
-        val spanClear = width + outerBox
-        val spanNeigh = when (n) {
-            2 -> (box[0] + box[1] + gapM) * 0.5f
-            3 -> max(box[0], box[2]) + box[1] + gapM
-            else -> 0f
-        }
-        val maxEdge = h * tanDeg(29f)
-        val maxHs = (maxEdge - outerBox).coerceAtLeast(0f)
-        val middleClears = n < 3 || yAbove[1] >= crown + stack(1) - 1e-3f
-        val besideFits = n == 1 || (spanClear <= maxHs + 1e-3f && spanNeigh <= maxHs + 1e-3f)
-        if (n == 1) {
-            val aboveOk = yAbove[0] >= crown + stack(0) - 1e-3f && box[0] <= maxEdge
-            if (aboveOk) return Row(floatArrayOf(0f), yAbove, 0f, yAbove[0], 0f)
-            val want = maxOf(spanClear, spanSign, spanAngle)
-            val x = if (want <= maxHs) want else maxHs
-            return Row(floatArrayOf(x), floatArrayOf(ySide[0]), kotlin.math.abs(x), ySide[0], 0f)
-        }
-        if (besideFits && middleClears) {
-            val hs = minOf(maxOf(spanSign, spanAngle, spanClear, spanNeigh), maxHs)
-            if (n == 2) {
-                val y = floatArrayOf(ySide[0], ySide[1])
-                val yO = minOf(y[0], y[1])
-                val bowRoom = minOf(cap[0], cap[1]) - yO
-                val b = minOf(glyphRef * 0.45f, bowRoom.coerceAtLeast(0f))
-                return Row(floatArrayOf(-hs, hs), y, hs, yO, b)
-            }
-            val y = floatArrayOf(ySide[0], 0f, ySide[2])
-            y[1] = minOf(cap[1], maxOf(yAbove[1], maxOf(y[0], y[2]) + glyphRef * 0.45f))
-            val yO = minOf(y[0], y[2])
-            return Row(floatArrayOf(-hs, 0f, hs), y, hs, yO, (y[1] - yO).coerceAtLeast(0f))
-        }
-        val aboveOk = (0 until n).all { yAbove[it] >= crown + stack(it) - 1e-3f }
-        if (n == 2) {
-            val hs = minOf(maxOf(spanNeigh, spanAngle), maxHs)
-            val y = FloatArray(2) { if (aboveOk) yAbove[it] else minOf(ySide[it], cap[it]) }
-            val yO = minOf(y[0], y[1])
-            val bowRoom = minOf(cap[0], cap[1]) - yO
-            val b = if (aboveOk) minOf(glyphRef * 0.25f, bowRoom.coerceAtLeast(0f)) else 0f
-            return Row(floatArrayOf(-hs, hs), y, hs.coerceAtLeast(1e-4f), yO, b)
-        }
-        val y = FloatArray(3)
-        val hs = if (aboveOk) {
-            y[0] = yAbove[0]
-            y[2] = yAbove[2]
-            y[1] = minOf(cap[1], yAbove[1] + glyphRef * 0.25f)
-            minOf(maxOf(spanNeigh, spanAngle), maxHs)
-        } else if (spanClear <= maxHs) {
-            y[0] = ySide[0]
-            y[2] = ySide[2]
-            y[1] = minOf(cap[1], maxOf(ySide[1], yAbove[1]))
-            minOf(maxOf(spanClear, spanNeigh, spanAngle), maxHs)
-        } else {
-            val packed = minOf(maxOf(spanNeigh, h * tanDeg(8f)), maxHs)
-            y[0] = minOf(cap[0], eyeY + h * tanDeg(18f))
-            y[2] = minOf(cap[2], y[0])
-            y[1] = minOf(cap[1], y[0] + glyphRef * 0.2f)
-            packed
-        }
-        val yO = minOf(y[0], y[2])
-        return Row(floatArrayOf(-hs, 0f, hs), y, hs.coerceAtLeast(1e-4f), yO, (y[1] - yO).coerceAtLeast(0f))
-    }
-
-    private fun peak(
-        center: SignV,
-        turned: Frame,
-        halfW: Float,
-        top: Float,
-        bottom: Float,
-        eye: SignV,
-        look: Look,
-    ): Peak {
-        var up = -90f
-        var side = 0f
-        for (x in floatArrayOf(-halfW, halfW)) {
-            for (y in floatArrayOf(bottom, top)) {
-                val rel = center + turned.right * x + turned.up * y - eye
-                val forward = signDot(rel, look.ahead).coerceAtLeast(1e-4f)
-                val lateral = kotlin.math.abs(signDot(rel, look.right))
-                val sideDeg = kotlin.math.atan2(lateral, forward) * 180f / PI.toFloat()
-                val worldH = sqrt(rel.x * rel.x + rel.z * rel.z).coerceAtLeast(1e-4f)
-                val upDeg = kotlin.math.atan2(rel.y, worldH) * 180f / PI.toFloat()
-                if (upDeg > up) up = upDeg
-                if (sideDeg > side) side = sideDeg
-            }
-        }
-        return Peak(up, side)
-    }
-
-    private const val WIDTH_SAFETY = 1.04f
-    private const val CAP_OF_FONT = 0.70f
-    private const val QUAD_SLACK = 1.12f
 }
 
 /** x, y, z, w. Columns of the matrix are right, up and the normal toward the eye. */
@@ -542,14 +342,7 @@ class ChoiceSigns(parent: Entity) {
     private var hover = -1
     private var serial = 0
 
-    fun show(choices: List<Choice>, top: Vector3, halfWidth: Float, eye: Vector3) {
-        val words = choices.take(3).map { it.word }
-        val next = ChoiceSignLayout.places(
-            words,
-            SignV(top.x, top.y, top.z),
-            halfWidth,
-            SignV(eye.x, eye.y, eye.z),
-        )
+    internal fun show(next: SignLayout) {
         if (next.places.isEmpty()) {
             hide()
             return
@@ -579,7 +372,7 @@ class ChoiceSigns(parent: Entity) {
     /** Moves the fade. In takes [ChoiceSignFade.IN_SEC], out takes [ChoiceSignFade.OUT_SEC]. */
     fun advance(dt: Float) {
         val next = ChoiceSignFade.step(alpha, hiding, dt)
-        if (next == alpha && next > 0f) return
+        if (next == alpha) return
         alpha = next
         apply()
     }
@@ -592,53 +385,29 @@ class ChoiceSigns(parent: Entity) {
     private fun rebuild() {
         clearMeshes()
         layout.places.forEachIndexed { index, place ->
-            glyphs += InkPiece(
-                "choice_sign_$index",
-                glyphShape(place.word, place.glyphH),
-                order,
-                EnvironmentOrder.MAKING + 2,
-                holder,
-            )
-            labelOf(place.word, place)?.let { labels += it }
+            glyphs += InkPiece("choice_sign_$index", signGlyph(place), order, EnvironmentOrder.MAKING + 2, holder)
+            labelOf(place)?.let { labels += it }
         }
-        if (layout.arc.size >= 2) {
-            arc = InkPiece(
-                "choice_arc",
-                arcShape(layout.arc, layout.arcHalf, layout.normal),
-                order,
-                EnvironmentOrder.MAKING + 1,
-                holder,
-            )
+        if (layout.arc.isNotEmpty()) {
+            arc = InkPiece("choice_arc", signArc(layout), order, EnvironmentOrder.MAKING + 1, holder)
         }
     }
 
-    private fun labelOf(word: String, place: SignPlace): InkPiece? {
+    private fun labelOf(place: SignPlace): InkPiece? {
         val bitmap = try {
-            wordBitmap(word)
+            ChoiceWordFont.bitmap(place.word)
         } catch (_: Throwable) {
             null
         } ?: return null
+        val width = bitmap.width
+        val height = bitmap.height
         val texture = try {
             WorldTextures.uploadBitmap(bitmap, "inkweaver_choice_word_${serial++}")
         } catch (_: Throwable) {
             null
         } ?: return null
         textures += texture
-        val shape = InkShape()
-        val hw = place.wordHalf.coerceAtLeast(place.wordH * 0.2f)
-        val top = -(place.glyphH * 0.5f + place.wordGap)
-        val bot = top - place.wordH
-        val z = place.glyphH * 0.02f
-        fun put(x: Float, y: Float, u: Float, v: Float) {
-            shape.point(x, y, z, WHITE, 1f)
-            shape.uvs += Vector2(u, v)
-        }
-        put(-hw, bot, 0f, 0f)
-        put(hw, bot, 1f, 0f)
-        put(hw, top, 1f, 1f)
-        put(-hw, top, 0f, 1f)
-        shape.quad(0, 1, 2, 3)
-        return InkPiece("choice_word_$word", shape, order, EnvironmentOrder.MAKING + 3, holder, texture, sampler)
+        return InkPiece("choice_word_${place.word}", signWord(place, width, height), order, EnvironmentOrder.MAKING + 3, holder, texture, sampler)
     }
 
     private fun apply() {
@@ -646,23 +415,13 @@ class ChoiceSigns(parent: Entity) {
         layout.places.forEachIndexed { i, place ->
             val on = i == hover && hover >= 0
             val scale = if (on) ChoiceSignLayout.HOVER_SCALE else 1f
-            val bright = if (on) 1f else REST_DIM
-            val shown = fade * bright
-            glyphs.getOrNull(i)?.let { piece ->
-                piece.show(shown, place.center.toVector(), Vector3(scale, scale, scale))
-                turn(piece, place)
-            }
-            labels.getOrNull(i)?.let { piece ->
-                piece.show(shown, place.center.toVector(), Vector3(scale, scale, scale))
-                turn(piece, place)
-            }
+            val shown = fade * if (on) 1f else REST_DIM
+            // The points are already in place, so a sign grows about its own middle by moving the origin.
+            val from = (place.center * (1f - scale)).toVector()
+            glyphs.getOrNull(i)?.show(shown, from, Vector3(scale, scale, scale))
+            labels.getOrNull(i)?.show(shown, from, Vector3(scale, scale, scale))
         }
         arc?.show(fade * ARC_DIM)
-    }
-
-    private fun turn(piece: InkPiece, place: SignPlace) {
-        val q = signQuat(place.right, place.up, place.normal)
-        piece.entity.components[TransformComponent::class.java]?.setQuaternion(Quat(q[0], q[1], q[2], q[3]))
     }
 
     private fun clearMeshes() {
@@ -686,33 +445,85 @@ class ChoiceSigns(parent: Entity) {
     }
 
     private companion object {
-        val WHITE = floatArrayOf(1f, 1f, 1f)
-        val CORE = floatArrayOf(1f, 244f / 255f, 214f / 255f)
-        val GLOW = floatArrayOf(1f, 214f / 255f, 130f / 255f)
-        val ARC = floatArrayOf(230f / 255f, 220f / 255f, 190f / 255f)
-        const val BRUSH = 0.62f
-        const val GLOW_WIDTH = 2.4f
-        const val REST_DIM = 0.78f
-        const val ARC_DIM = 0.9f
+        const val REST_DIM = 0.82f
+        const val ARC_DIM = 0.85f
+    }
+}
 
-        fun wordBitmap(word: String): Bitmap {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(238, 238, 232)
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-                textSize = 96f
-            }
-            val measured = paint.measureText(word).coerceAtLeast(8f)
-            val width = (measured * 1.08f).toInt().coerceAtLeast(8)
-            val height = 128
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val y = height * 0.5f - (paint.ascent() + paint.descent()) * 0.5f
-            canvas.drawText(word, width * 0.5f, y, paint)
-            return bitmap
+/** The font of the words; its own measure says how wide a word is. */
+internal object ChoiceWordFont {
+    private const val EM_PX = 96f
+    private const val PAD_PX = 8
+    private val paint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.rgb(238, 238, 232)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, 300, false)
+            textSize = EM_PX
         }
+    }
 
-        fun glyphShape(word: String, glyphH: Float): InkShape {
+    fun widthPerEm(word: String): Float = paint.measureText(word) / EM_PX
+
+    fun bitmap(word: String): Bitmap {
+        val width = ceil(paint.measureText(word)).toInt().coerceAtLeast(8) + 2 * PAD_PX
+        val height = (EM_PX * HEIGHT_PER_EM).toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val y = height * 0.5f - (paint.ascent() + paint.descent()) * 0.5f
+        Canvas(bitmap).drawText(word, width * 0.5f, y, paint)
+        return bitmap
+    }
+
+    const val HEIGHT_PER_EM = 4f / 3f
+}
+
+/*
+ * What is shown. Every point is given where it is seen, not about the sign's own middle: the engine sorts
+ * see-through meshes by their boxes, which are centred on the origin, and a box away from it was painted over.
+ */
+internal fun signGlyph(place: SignPlace): InkShape = SignInk.glyph(place.word, place.glyphH).standing(place)
+
+/** The word's picture, [width] by [height] pixels, with its letters as wide as they are tall in it. */
+internal fun signWord(place: SignPlace, width: Int, height: Int): InkShape {
+    val shape = InkShape()
+    val high = place.wordH * ChoiceWordFont.HEIGHT_PER_EM
+    val half = high * width / height * 0.5f
+    val middle = -(place.glyphH * 0.5f + place.wordGap + place.wordH * 0.5f)
+    fun put(x: Float, y: Float, u: Float, v: Float) {
+        shape.point(x, y, place.glyphH * 0.02f, SignInk.WHITE, 1f)
+        shape.uvs += Vector2(u, v)
+    }
+    put(-half, middle - high * 0.5f, 0f, 0f)
+    put(half, middle - high * 0.5f, 1f, 0f)
+    put(half, middle + high * 0.5f, 1f, 1f)
+    put(-half, middle + high * 0.5f, 0f, 1f)
+    shape.quad(0, 1, 2, 3)
+    return shape.standing(place)
+}
+
+internal fun signArc(layout: SignLayout): InkShape {
+    val shape = InkShape()
+    for (run in layout.arc) SignInk.line(shape, run, layout.arcHalf, layout.normal)
+    return shape
+}
+
+private fun InkShape.standing(place: SignPlace): InkShape {
+    for (i in positions.indices) {
+        val p = positions[i]
+        positions[i] = (place.center + place.right * p.x + place.up * p.y + place.normal * p.z).toVector()
+    }
+    return this
+}
+
+private object SignInk {
+        val WHITE = floatArrayOf(1f, 1f, 1f)
+        private val CORE = floatArrayOf(1f, 244f / 255f, 214f / 255f)
+        private val GLOW = floatArrayOf(1f, 214f / 255f, 130f / 255f)
+        private val ARC = floatArrayOf(230f / 255f, 220f / 255f, 190f / 255f)
+        private const val BRUSH = 0.62f
+        private const val GLOW_WIDTH = 2.4f
+
+        fun glyph(word: String, glyphH: Float): InkShape {
             val shape = InkShape()
             val half = glyphH * 0.5f
             val strokes = ChoiceStrokes.of(word).orEmpty()
@@ -804,8 +615,7 @@ class ChoiceSigns(parent: Entity) {
             }
         }
 
-        fun arcShape(samples: List<SignV>, half: Float, normal: SignV): InkShape {
-            val shape = InkShape()
+        fun line(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
             val n = signNorm(normal)
             val ids = ArrayList<Int>(samples.size * 2)
             for (i in samples.indices) {
@@ -821,10 +631,8 @@ class ChoiceSigns(parent: Entity) {
                 val l = i * 2
                 shape.quad(ids[l], ids[l + 1], ids[l + 3], ids[l + 2])
             }
-            return shape
         }
 
         fun nearly(ax: Float, ay: Float, bx: Float, by: Float) =
             (ax - bx) * (ax - bx) + (ay - by) * (ay - by) < 1e-8f
-    }
 }
