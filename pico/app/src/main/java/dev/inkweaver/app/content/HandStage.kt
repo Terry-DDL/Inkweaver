@@ -311,9 +311,29 @@ internal class HandStage(context: Context) : AutoCloseable {
                 joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
                 palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
             )
-            // At the desk the hairs go out to the sheet itself: from either eye they then lie where the ink lands.
-            val reach = if (out != Brush.DESK) 1f else (line.length() - PEN_LIFT_M) / (tip - eyes).length()
-            return sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+            // At the desk the hairs go out along the sight to just before the point. They stay the same size on the screen.
+            val reach = if (out != Brush.DESK) 1f else (line.length() - HAIR_BEFORE_M) / (tip - eyes).length()
+            val grown = sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+            return if (out == Brush.DESK) hairsBefore(grown, eyes, long) else grown
+        }
+
+        /**
+         * The grip draws the shaft a little deep, which carries the hairs off the sight line. Move the whole hand
+         * until the rendered hairs are back where the joints put them, the shaft still just as deep in the hand.
+         * A few steps, because moving the pinch turns that depth a little.
+         */
+        private fun hairsBefore(pose: HandPose, eyes: P3, long: Float): HandPose {
+            val goal = HandModel.brushTip(pose, long)
+            var parked = pose
+            repeat(4) {
+                val nominal = HandModel.brushTip(parked, long)
+                val away = (parked.pinchPoint - eyes).unit() ?: return parked
+                val rendered = nominal + away * (GRIP_DEEP_M * ledSize)
+                val shift = goal - rendered
+                if (shift.length() <= 0.0002f) return parked
+                parked = parked.copy(joints = parked.joints.map { it + shift })
+            }
+            return parked
         }
 
         /**
@@ -357,8 +377,8 @@ internal class HandStage(context: Context) : AutoCloseable {
         /** A seal is 5.5 cm wide; a finger finds it within a little more. */
         const val SEAL_REACH_M = 0.09f
         const val LIFT_M = 0.12f
-        /** The drawing hand's hairs stay this far before the sheet, whose panel paints over what is nearer to it than about 0.3 m. */
-        const val PEN_LIFT_M = 0.35f
+        /** The rendered hairs sit this far before the point, on the line of sight, while the desk brush draws. */
+        const val HAIR_BEFORE_M = 0.0025f
         /** The led hand and its brush, as large on the screen as in the approved picture; a tracked hand is as it is. */
         const val LED_SIZE = 1.7f
         /** The led hand is no farther from the eyes than this. */
