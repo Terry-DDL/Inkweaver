@@ -223,11 +223,10 @@ internal class DeskSeals {
         glowInk.setOpacity(arrived * (0.78f + 0.22f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
     }
 
-    fun bowl(): Entity {
+    /** The celadon water bowl, painted with the desk's [skin]. */
+    fun bowl(skin: UnlitMaterial): Entity {
         val group = Entity().apply { setName("InkWaterBowl") }
-        add(group, "BowlFoot", PaperDeskProp.buildDiscY(0.022f, 0.008f, 0x6d7f86, 0x9fb0b4, segs = 24), Vector3(0f, 0.004f, 0f))
-        add(group, "BowlWall", PaperDeskProp.buildDiscY(0.038f, 0.022f, 0xaebdbd, 0xe7ebe4, segs = 24), Vector3(0f, 0.019f, 0f))
-        add(group, "BowlWater", PaperDeskProp.buildDiscY(0.031f, 0.002f, 0x3f6f7a, 0x8fbcc0, segs = 24), Vector3(0f, 0.031f, 0f))
+        add(group, "Bowl", DeskCraft.bowl(DeskLayout.BOWL_X), Vector3(0f, 0f, 0f), material = skin)
         return group
     }
 
