@@ -30,6 +30,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.geometry.PaperPoint
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.BrushFlight
 import dev.inkweaver.app.touch.Follow
@@ -78,10 +79,25 @@ internal class HandScene(
     val takes: Boolean = false,
     /** The brush the hand should hold now. */
     val brush: Brush? = null,
+    /** The hands are not wanted: they fade, and nothing is done with them. */
+    val away: Boolean = false,
     /** Where each brush lies when no hand has it. */
     val deskBrush: BrushAt? = null,
     val stoneBrush: BrushAt? = null,
 )
+
+/** Where on the canvas, [widthPx] by [heightPx], the ink of the paper's point [x], [y] is seen: by the canvas's own mapping. */
+internal fun inkSpot(x: Float, y: Float, widthPx: Float, heightPx: Float): PaperSpot {
+    val at = FreeInkCanvasMetrics(widthPx, heightPx).paperToCanvas(PaperPoint(x, y))
+    return PaperSpot(at.x / widthPx, at.y / heightPx)
+}
+
+/** How much of the hands is there: gone quickly, back softly. */
+internal fun handShare(was: Float, away: Boolean, dt: Float): Float =
+    (if (away) was - dt / HAND_GOES_S else was + dt / HAND_COMES_S).coerceIn(0f, 1f)
+
+private const val HAND_GOES_S = 0.4f
+private const val HAND_COMES_S = 1f
 
 /** The hands of the stage: the tracked ones, or the one a pointer leads, and what they hold. [frame] once per frame. */
 internal class HandStage(context: Context) : AutoCloseable {
@@ -115,6 +131,8 @@ internal class HandStage(context: Context) : AutoCloseable {
     var pointed: P3? = null
         private set
     private var sealLetGoMs = -1_000L
+    private var share = 1f
+    private var away = false
     /** The pointer's hand is turned palm up until then: it calls. */
     private var upUntil = 0L
     private val flight = BrushFlight()
@@ -180,6 +198,7 @@ internal class HandStage(context: Context) : AutoCloseable {
      * calls it, as a palm held up does, and is not a touch.
      */
     fun tapped(at: P3, nowMs: Long): Boolean {
+        if (away) return false
         val onBeing = being?.near(at, TAP_MARGIN_M) == true
         val twice = taps.tapped(onBeing, nowMs) == Tap.CALL
         if (twice) {
@@ -191,7 +210,19 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 
     fun frame(nowMs: Long, scene: HandScene) {
+        val dt = if (lastMs == 0L) 0f else ((nowMs - lastMs) / 1000f).coerceIn(0f, 0.1f)
+        lastMs = nowMs
+        away = scene.away
+        share = handShare(share, away, dt)
+        entity.root.there(share)
         val live = source?.frame(nowMs) ?: Hands()
+        // What was last drawn stays as it is while it fades.
+        if (away) {
+            letGo()
+            wasCalling = false
+            ray = null
+            return
+        }
         ray = (live.right?.aim ?: live.left?.aim) ?: aim()
         val seen = live.left != null || live.right != null
         if (seen != tracked) {
@@ -226,8 +257,6 @@ internal class HandStage(context: Context) : AutoCloseable {
         calling = called && !wasCalling
         wasCalling = called
 
-        val dt = if (lastMs == 0L) 0f else ((nowMs - lastMs) / 1000f).coerceIn(0f, 0.1f)
-        lastMs = nowMs
         // A brush that is out goes home before another one comes.
         if (brushHome) scene.brush?.let { out = it }
         val home = if (out == Brush.DESK) scene.deskBrush else scene.stoneBrush
@@ -285,7 +314,7 @@ internal class HandStage(context: Context) : AutoCloseable {
             val target = scene.pen ?: ray?.let { it.origin + it.direction * scene.far(it) } ?: return null
             val line = target - eyes
             val sight = line.unit() ?: return null
-            // Before the thing along the line of sight: a sheet's panel covers what is within a few centimetres of it.
+            // Before the thing along the line of sight.
             val tip = follow.to(eyes + sight * minOf(HAND_M, line.length() - LIFT_M).coerceAtLeast(0.3f), dt)
             val view = (tip - eyes).unit() ?: return null
             val right = P3(-view.z, 0f, view.x).unit() ?: return null
