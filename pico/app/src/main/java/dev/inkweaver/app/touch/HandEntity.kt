@@ -27,14 +27,14 @@ internal class HandEntity : AutoCloseable {
     private var closed = false
 
     /** Returns the poses displayed, including the pointer fallback when neither tracked hand is present. */
-    fun frame(hands: Hands, pointer: HandPose? = null, brushSide: HandSide? = null, brushLong: Float = 1f): Hands {
+    fun frame(hands: Hands, pointer: HandPose? = null, held: BrushAt? = null): Hands {
         check(!closed)
         val shown = if (hands.left == null && hands.right == null && pointer != null) {
             if (pointer.side == HandSide.LEFT) Hands(left = pointer) else Hands(right = pointer)
         } else hands
         left.show(shown.left, leftSkin::mesh)
         right.show(shown.right, rightSkin::mesh)
-        brush.show(brushSide?.let(shown::get)) { HandModel.brush(it, brushLong) }
+        brush.show(held)
         return shown
     }
 
@@ -61,25 +61,37 @@ internal class HandEntity : AutoCloseable {
         culling = MaterialCullingMode.BACK, depthWrite = true,
     ).also { seeThrough = it }
 
+    /** A part of the stage whose shape is made anew as it moves. */
     private inner class Part(private val name: String) {
+        private var brushLast: BrushAt? = null
         private var entity: ModelEntity? = null
         private var mesh: MeshResource? = null
         private var last: HandPose? = null
 
         fun show(pose: HandPose?, geometry: (HandPose) -> PaintedBatch) {
-            if (pose == null) {
-                entity?.components?.get(ModelComponent::class.java)?.isVisible = false
-                last = null
-                return
-            }
+            if (pose == null) return hide()
             if (last?.side == pose.side && last?.joints == pose.joints) return
-            val batch = geometry(pose)
-            val pivot = pose[HandJoint.WRIST]
+            if (put(geometry(pose), pose[HandJoint.WRIST])) last = pose
+        }
+
+        fun show(brush: BrushAt?) {
+            if (brush == null) return hide()
+            if (brush == brushLast) return
+            if (put(HandModel.brushAlong(brush.center, brush.axis, brush.across, brush.wide), brush.center)) brushLast = brush
+        }
+
+        private fun hide() {
+            entity?.components?.get(ModelComponent::class.java)?.isVisible = false
+            last = null
+            brushLast = null
+        }
+
+        private fun put(batch: PaintedBatch, pivot: P3): Boolean {
             center(batch, pivot)
             val existing = mesh
             val model = if (existing == null) {
                 // Wrist-local bounds cover the sleeve, extended fingers and brush as the joint angles change.
-                val bounds = BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))
+                val bounds = BoundingBox(Vector3.ZERO, Vector3(2.5f, 2.5f, 2.5f))
                 val prepared = PreparedBatchModels(batch, bounds, order = 0, isDynamic = true)
                 val upload = PaintedBatchRenderer.uploadBatchRawMesh(prepared, isInk = false, "inkweaver_$name")
                 mesh = upload
@@ -92,20 +104,20 @@ internal class HandEntity : AutoCloseable {
                 val moved = existing.updateRawMeshVertexBuffer(0) { it.asFloatBuffer().put(batch.positions); true }
                 val shaded = existing.updateRawMeshVertexBuffer(2) { it.asFloatBuffer().put(batch.colors); true }
                 if (!moved || !shaded) {
-                    entity?.components?.get(ModelComponent::class.java)?.isVisible = false
-                    last = null
-                    return
+                    hide()
+                    return false
                 }
                 requireNotNull(entity)
             }
             PaintedBatchRenderer.setTransform(model, pos = Vector3(pivot.x, pivot.y, pivot.z))
             model.components[ModelComponent::class.java]?.isVisible = true
-            last = pose
+            return true
         }
 
         fun release() {
             entity = null
             last = null
+            brushLast = null
             mesh?.close()
             mesh = null
         }

@@ -15,6 +15,9 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.BrushAt
+import dev.inkweaver.app.touch.HandModel
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
 import kotlin.math.PI
@@ -28,7 +31,7 @@ import kotlin.math.sin
  * and a bamboo calligraphy brush resting on the rest — all grounded on the wood with shadows.
  */
 internal class PaperDeskProp {
-    private val drawOrder = DrawOrderGroup.create()
+    val drawOrder = DrawOrderGroup.create()
     private val root = Entity().apply { setName("InkPaperDeskProp") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
@@ -53,6 +56,15 @@ internal class PaperDeskProp {
     private class Shared(val mesh: MeshResource, val material: UnlitMaterial)
 
     private fun group(name: String) = Entity().apply { setName(name) }.also { root.addChild(it) }
+
+    /** Where the desk's brush lies, in the home's metres; null before the desk is there. */
+    var brushRest: BrushAt? = null
+        private set
+
+    /** The resting brush is here, or a hand has it. */
+    fun brushThere(there: Boolean) {
+        root.getChildren().forEach { if (it.getName().startsWith("RestingBrush") || it.getName() == "BrushShadow") it.enabled = there }
+    }
 
     fun attachTo(addEntity: (Entity) -> Unit) {
         val w = ContractToWorldTransform.PAPER_PANEL_WIDTH_M
@@ -114,6 +126,10 @@ internal class PaperDeskProp {
         addPart("RestingBrushShaft", buildCylinderX(0.110f, 0.0056f, 0x6c4c26, 0xb68b4e, segs = 16), Vector3(brushCenterX, brushY, brushZ))
         addPart("RestingBrushFerrule", buildCylinderX(0.012f, 0.0063f, 0x191614, 0x352f2a, segs = 16), Vector3(brushCenterX + 0.112f, brushY, brushZ))
         addPart("RestingBrushTip", buildConeX(0.028f, 0.0064f, 0x0d0b0a, 0x26211d, segs = 14, pointRight = true), Vector3(brushCenterX + 0.124f, brushY, brushZ))
+
+        // A hand can take it up: the flying brush is held here, its handle to its hairs along x.
+        val wide = 0.262f / (HandModel.BRUSH_END + HandModel.BRUSH_TIP)
+        brushRest = BrushAt(P3(c.x + brushCenterX - 0.11f + HandModel.BRUSH_END * wide, c.y + brushY, c.z + brushZ), P3(1f, 0f, 0f), wide)
 
         addTable(w, c.y)
         addScrolls()

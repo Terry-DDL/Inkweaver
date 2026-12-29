@@ -259,4 +259,48 @@ class HandActsTest {
             assertTrue("seed $seed: a tap", press.claim(PressFor.TAP))
         }
     }
+
+    @Test
+    fun aHandThatClosesOnASealOutOfReachStillHasIt() {
+        val seed = System.nanoTime()
+        val random = Random(seed)
+        repeat(60) {
+            val eyes = P3(random.nextFloat() - 0.5f, 1.2f + random.nextFloat() * 0.6f, random.nextFloat() - 0.5f)
+            // The stone floats a good way off and below; the hand is an arm's bend from the eyes.
+            val seal = eyes + P3(random.nextFloat() - 0.5f, -0.3f - random.nextFloat() * 0.4f, -1f - random.nextFloat() * 0.4f)
+            val sight = seal - eyes
+            val before = eyes + sight * (0.3f + random.nextFloat() * 0.3f) * (1f / sight.length())
+            assertTrue("seed $seed: in front of it", fistReaches(before, eyes, seal, 0.14f))
+            assertTrue("seed $seed: at it", fistReaches(seal + P3(0.05f, 0f, 0f), eyes, seal, 0.14f))
+            val aside = P3(-sight.z, 0f, sight.x) * (1f / sight.length())
+            assertFalse("seed $seed: beside it", fistReaches(before + aside * 0.3f, eyes, seal, 0.14f))
+            assertFalse("seed $seed: behind the back", fistReaches(eyes - sight * 0.4f, eyes, seal, 0.14f))
+        }
+    }
+
+    @Test
+    fun theThumbIsSeenBeforeTheShaftAndTheArmComesFromTheRight() {
+        val seed = System.nanoTime()
+        val random = Random(seed)
+        fun any() = P3(random.nextFloat() - 0.5f, random.nextFloat() - 0.5f, random.nextFloat() - 0.5f)
+        var tried = 0
+        while (tried < 60) {
+            val pose = HandPose.fromPointer(HandRay(any(), any().unit()!!), 0.5f, pressed = true) ?: continue
+            val axis = (HandModel.brushTip(pose) - pose.pinchPoint).unit()!!
+            // The brush hangs hair down before the person, who looks at it from the side.
+            if (axis.y > -0.5f) continue
+            tried++
+            val level = P3(-axis.z, 0f, axis.x).unit() ?: P3(1f, 0f, 0f)
+            val sight = level * if (random.nextBoolean()) 1f else -1f
+            val eyes = pose.pinchPoint + sight * 0.7f
+            val turned = HandModel.fingersOver(pose, eyes)
+            val grip = turned.pinchPoint
+            assertTrue("seed $seed: the brush stays", (HandModel.brushTip(turned) - HandModel.brushTip(pose)).length() < 0.001f)
+            assertTrue("seed $seed: the thumb before it", (turned[HandJoint.THUMB_DISTAL] - grip).dot(sight) > 0.006f)
+            val right = P3(sight.z, 0f, -sight.x)
+            // Across the shaft: along it, the arm is where the brush's own way puts it.
+            val arm = (turned[HandJoint.WRIST] - grip).let { it - axis * it.dot(axis) }
+            assertTrue("seed $seed: the arm from the right", arm.dot(right) > 0.03f)
+        }
+    }
 }

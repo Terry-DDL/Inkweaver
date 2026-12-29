@@ -606,7 +606,7 @@ internal class MountedWorld(
         life?.follow(gait, line, personX, personZ)
     }
     // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
-    private val gaitOfBeing = prepared.design?.nature?.gait ?: dev.inkweaver.app.form.Gait.WALK
+    private val gaitOfBeing = prepared.design?.let(CreatureLife::lineGait) ?: dev.inkweaver.app.form.Gait.WALK
 
     /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
     fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
