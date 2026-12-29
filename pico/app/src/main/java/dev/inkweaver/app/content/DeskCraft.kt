@@ -108,13 +108,15 @@ internal class Craft {
         }
     }
 
-    /** A flat or soft patch of shadow: rings round a middle, each with its own alpha. */
-    fun rings(cx: Float, cz: Float, rx: Float, rz: Float, sizes: FloatArray, alphas: FloatArray, square: Float = 3f) {
+    /** A flat or soft patch of shadow: rings round a middle, each with its own alpha, their x axis [turn]ed towards +z. */
+    fun rings(cx: Float, cz: Float, rx: Float, rz: Float, sizes: FloatArray, alphas: FloatArray, square: Float = 3f, turn: Float = 0f) {
         val dark = PaperPlaceTones.linear(0x040103)
         val base = positions.size
         for ((k, size) in sizes.withIndex()) for (i in 0 until SHADE_SEGS) {
             val a = i * TAU / SHADE_SEGS
-            positions += Vector3(cx + power(cos(a), square) * rx * size, k * 0.00002f, cz + power(sin(a), square) * rz * size)
+            val px = power(cos(a), square) * rx * size
+            val pz = power(sin(a), square) * rz * size
+            positions += Vector3(cx + px * cos(turn) - pz * sin(turn), k * 0.00002f, cz + px * sin(turn) + pz * cos(turn))
             uvs += Cell.WHITE.at(0.5f, 0.5f)
             colors += Color4(dark[0], dark[1], dark[2], alphas[k])
         }
@@ -584,18 +586,19 @@ internal object DeskCraft {
 
     /**
      * The soft shadow of a thing [halfX] by [halfZ] and [high]: dark and narrow at its foot, wide and pale farther off,
-     * to the right and towards the person, away from the window.
+     * to the right and towards the person, away from the window. A thing that lies askew gives its [turn] here: its
+     * foot turns with it, the window stays where it is.
      */
-    fun shadow(halfX: Float, halfZ: Float, high: Float, square: Float = 3f, strength: Float = 1f): PreparedMeshData = Craft().apply {
+    fun shadow(halfX: Float, halfZ: Float, high: Float, square: Float = 3f, strength: Float = 1f, turn: Float = 0f): PreparedMeshData = Craft().apply {
         val dx = high * 1.1f + 0.006f
         val dz = high * 0.7f + 0.004f
         rings(
             dx, dz, halfX + high * 0.35f, halfZ + high * 0.25f,
-            floatArrayOf(0f, 0.6f, 1.0f, 1.45f), floatArrayOf(0.60f * strength, 0.54f * strength, 0.30f * strength, 0f), square,
+            floatArrayOf(0f, 0.6f, 1.0f, 1.45f), floatArrayOf(0.60f * strength, 0.54f * strength, 0.30f * strength, 0f), square, turn,
         )
         rings(
             high * 0.10f + 0.001f, high * 0.08f + 0.001f, halfX, halfZ,
-            floatArrayOf(0f, 0.9f, 1.1f, 1.35f), floatArrayOf(0.90f * strength, 0.88f * strength, 0.55f * strength, 0f), square,
+            floatArrayOf(0f, 0.9f, 1.1f, 1.35f), floatArrayOf(0.90f * strength, 0.88f * strength, 0.55f * strength, 0f), square, turn,
         )
     }.mesh()
 
