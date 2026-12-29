@@ -3,8 +3,8 @@
 
     python3 tools/sound/way_mix.py ANSWER_SECONDS OUT_DIR
 
-Volumes, delays and fades are read from SoundTuning.kt, the files from the assets. The world shown is a lake with reeds
-and one far bird; point sounds, distance and direction are not modelled. The desk music is heard before the seal.
+Volumes, delays and fades are read from SoundTuning.kt, the files from the assets. The world shown is a meadow with leaves
+and one gust, as in the logged run of IW-401; point sounds, distance and direction are not modelled. The desk music is heard before the seal.
 """
 
 import array
@@ -67,9 +67,9 @@ def mix(answer):
     if answer > 6.2:
         lay(out, 6.2, 'way_wait', volume('WAY_WAIT'), out_at=answer, out_for=tune('WAY_WAIT_FADE_MS') / 1000)
     lay(out, answer, 'way_note', volume('WAY_NOTE'))
-    lay(out, answer + tune('WORLD_NEAR_SEC'), 'reeds', tune('MIDDLE_VOLUME'), tune('MIDDLE_FADE_IN_MS') / 1000, loop=True)
-    lay(out, answer + tune('WORLD_VOICE_SEC'), 'far_bird_1', volume('FAR_BIRD'))
-    lay(out, answer + tune('WORLD_FAR_SEC'), 'lake', tune('AMBIENT_VOLUME'), tune('AMBIENT_FADE_IN_MS') / 1000, loop=True)
+    lay(out, answer + tune('WORLD_NEAR_SEC'), 'leaves', tune('MIDDLE_VOLUME'), tune('MIDDLE_FADE_IN_MS') / 1000, loop=True)
+    lay(out, answer + tune('WORLD_VOICE_SEC'), 'gust_1', volume('GUST'))
+    lay(out, answer + tune('WORLD_FAR_SEC'), 'meadow', tune('AMBIENT_VOLUME'), tune('AMBIENT_FADE_IN_MS') / 1000, loop=True)
     return [[s * MASTER for s in ear] for ear in out]
 
 
