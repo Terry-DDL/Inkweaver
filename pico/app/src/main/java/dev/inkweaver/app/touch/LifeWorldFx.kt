@@ -278,17 +278,64 @@ class LifeWorldFx {
     }
 }
 
-internal data class GlowFront(val x: Float, val z: Float, val yawDeg: Float)
+internal class GlowFront {
+    var x = 0f
+    var z = 0f
+    var yawDeg = 0f
+}
 
-/** Place the whole upright quad beyond the box's support plane facing the viewer. */
-internal fun ActBox.glowFront(eyeX: Float, eyeZ: Float, x: Float = cx, z: Float = cz): GlowFront {
+/** Keep the quad outside the footprint, with room in front of a viewer facing the glow. */
+internal fun ActBox.placeGlowFront(eyeX: Float, eyeZ: Float, out: GlowFront, x: Float = cx, z: Float = cz) {
     val dx = eyeX - x
     val dz = eyeZ - z
     val distance = hypot(dx, dz)
-    val nx = if (distance > 1e-4f) dx / distance else 0f
-    val nz = if (distance > 1e-4f) dz / distance else 1f
-    val support = (size(0) * abs(nx) + size(2) * abs(nz)) * 0.5f
+    val viewX = if (distance > 0f) dx / distance else 0f
+    val viewZ = if (distance > 0f) dz / distance else 1f
+    val halfX = size(0) * 0.5f
+    val halfZ = size(2) * 0.5f
+    val centreX = cx - x
+    val centreZ = cz - z
+    val farSurface = halfX * abs(viewX) + halfZ * abs(viewZ) + centreX * viewX + centreZ * viewZ
     val clearance = (radius * 0.02f).coerceIn(0.002f, 0.03f)
-    val push = support + (cx - x) * nx + (cz - z) * nz + clearance
-    return GlowFront(x + nx * push, z + nz * push, atan2(nx, nz) * 180f / PI.toFloat())
+    // Reserve 6 cm along the sightline for near clipping and small head movements.
+    val nearRoom = 0.06f
+    val farRoom = distance - farSurface - clearance
+    var nx = viewX
+    var nz = viewZ
+    var push = farSurface + clearance
+    if (farRoom < 2f * nearRoom) {
+        // The normal at the nearest point of the box gives a plane that still fits beside a wide face.
+        val sideX = eyeX - eyeX.coerceIn(minX, maxX)
+        val sideZ = eyeZ - eyeZ.coerceIn(minZ, maxZ)
+        val sideDistance = hypot(sideX, sideZ)
+        if (sideDistance > 0f) {
+            val blend = smoothstep(nearRoom, 2f * nearRoom, farRoom)
+            nx = sideX / sideDistance * (1f - blend) + viewX * blend
+            nz = sideZ / sideDistance * (1f - blend) + viewZ * blend
+            val length = hypot(nx, nz)
+            nx /= length
+            nz /= length
+            val alignment = nx * viewX + nz * viewZ
+            val support = halfX * abs(nx) + halfZ * abs(nz) + centreX * nx + centreZ * nz
+            val surface = support / alignment
+            // Stay on the same sightline. Use the support plane itself once the gap runs out.
+            push = (distance - nearRoom).coerceIn(surface, surface + clearance / alignment)
+        } else {
+            // At contact and inside the footprint, pin the glow to the nearest face.
+            val faceX = if (eyeX <= cx) minX else maxX
+            val faceZ = if (eyeZ <= cz) minZ else maxZ
+            val useX = abs(faceX - eyeX) < abs(faceZ - eyeZ)
+            out.x = if (useX) faceX else eyeX
+            out.z = if (useX) eyeZ else faceZ
+            out.yawDeg = if (useX) {
+                if (eyeX <= cx) -90f else 90f
+            } else {
+                if (eyeZ <= cz) 180f else 0f
+            }
+            return
+        }
+    }
+    out.x = x + viewX * push
+    out.z = z + viewZ * push
+    out.yawDeg = atan2(nx, nz) * 180f / PI.toFloat()
 }

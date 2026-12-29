@@ -15,7 +15,8 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.touch.LifeWorldFx
-import dev.inkweaver.app.touch.glowFront
+import dev.inkweaver.app.touch.GlowFront
+import dev.inkweaver.app.touch.placeGlowFront
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -44,6 +45,7 @@ internal class LifeFxLayer(
     private var glowMat: UnlitMaterial? = null
     private var glowTris = 0
     private val glowHalos = ArrayList<Entity>(2)
+    private val glowFront = GlowFront()
     private var glowHaloMat: UnlitMaterial? = null
     private var glowCenter = Vector3(0f, 0.9f, 0f)
     private var glowRadius = 0.8f
@@ -196,16 +198,15 @@ internal class LifeFxLayer(
             glowHaloMat?.setOpacity(s * if (translucent) 0.38f else 0.42f)
             val pulse = 1f + 0.14f * s
             val eye = subjectViewer(person)
-            val front = glowBounds?.glowFront(
-                eye?.x ?: glowCenter.x, eye?.z ?: glowCenter.z + 1f, glowCenter.x, glowCenter.z,
-            )
+            val bounds = glowBounds
+            bounds?.placeGlowFront(eye?.x ?: glowCenter.x, eye?.z ?: glowCenter.z + 1f, glowFront, glowCenter.x, glowCenter.z)
             glowHalos.forEachIndexed { idx, ent ->
                 setEntVisible(ent, s > 0f)
                 val sc = glowRadius * (if (idx == 0) 0.90f else 1.32f) * pulse
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(front?.x ?: glowCenter.x, glowCenter.y, front?.z ?: glowCenter.z),
-                    eulerDeg = EulerAngles(0f, front?.yawDeg ?: 0f, idx * 14f),
+                    pos = if (bounds != null) Vector3(glowFront.x, glowCenter.y, glowFront.z) else glowCenter,
+                    eulerDeg = EulerAngles(0f, if (bounds != null) glowFront.yawDeg else 0f, idx * 14f),
                     scale = Vector3(sc, sc * 0.82f, 1f),
                 )
             }

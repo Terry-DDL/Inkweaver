@@ -19,11 +19,12 @@ import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.touch.ActPlayer
+import dev.inkweaver.app.touch.GlowFront
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.Proximity
 import dev.inkweaver.app.touch.ProximityState
 import dev.inkweaver.app.touch.SceneryWake
-import dev.inkweaver.app.touch.glowFront
+import dev.inkweaver.app.touch.placeGlowFront
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -57,6 +58,8 @@ internal class ActStage(
     }
 
     private class SubjectGlow(val rule: Int, val entity: Entity, val material: UnlitMaterial)
+
+    private val glowFront = GlowFront()
 
     /** A mesh of its own: a leaf that turns, a dark inside, light on the ground, a pane, the mouth under a lid. */
     private class Extra(val rule: Int, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity, val of: FlatMesh) {
@@ -431,7 +434,8 @@ internal class ActStage(
             if (!on) continue
             if (eye == null && head != null) eye = lifeFx.subjectViewer(head)
             val c = plan.centre(g.rule)
-            val front = bounds.glowFront(eye?.x ?: c[0], eye?.z ?: c[2] + 1f, x = c[0], z = c[2])
+            val front = glowFront
+            bounds.placeGlowFront(eye?.x ?: c[0], eye?.z ?: c[2] + 1f, front, x = c[0], z = c[2])
             val sc = (plan.size(g.rule) * 2.8f).coerceIn(0.55f, 1.55f) * (0.85f + 0.22f * maxOf(strength, pulse))
             PaintedBatchRenderer.setTransform(
                 g.entity,
@@ -626,7 +630,8 @@ internal class ActStage(
         }
         lamp.material.setOpacity(opacity)
         lamp.entity.components[ModelComponent::class.java]?.isVisible = true
-        val front = actor.box.glowFront(head?.get(0) ?: 0f, head?.get(2) ?: 0f)
+        val front = glowFront
+        actor.box.placeGlowFront(head?.get(0) ?: 0f, head?.get(2) ?: 0f, front)
         PaintedBatchRenderer.setTransform(
             lamp.entity,
             pos = Vector3(front.x, actor.box.cy, front.z),

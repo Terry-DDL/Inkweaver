@@ -1,7 +1,9 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.paint.ActBox
 import dev.inkweaver.app.sound.SoundEvent
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,6 +12,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LifeWorldFxTest {
+
+    @Test
+    fun offCentreEyeCanSeeShineBesideWideHouse() {
+        val house = ActBox(-1f, 0f, -1f, 1f, 2f, 1f)
+        val eyeX = 1.10f
+        val eyeZ = 0.40f
+        val front = GlowFront()
+        house.placeGlowFront(eyeX, eyeZ, front)
+        val depth = ((eyeX - front.x) * eyeX + (eyeZ - front.z) * eyeZ) / hypot(eyeX, eyeZ)
+        assertTrue("House halo depth was $depth m", depth >= 0.06f - 1e-5f)
+        assertTrue("House halo was at x=${front.x} m", front.x >= house.maxX - 1e-5f)
+    }
+
+    @Test
+    fun haloReachesTheSurfaceWhenTheGapRunsOutAndKeepsItsFarClearance() {
+        val box = ActBox(-1f, 0f, -1f, 1f, 2f, 1f)
+        val front = GlowFront()
+        box.placeGlowFront(8f, 0f, front)
+        assertEquals(1.02f, front.x, 1e-5f)
+        assertEquals(90f, front.yawDeg, 1e-5f)
+
+        box.placeGlowFront(1.02f, 0.4f, front)
+        assertEquals(1f, front.x, 1e-5f)
+        assertEquals(90f, front.yawDeg, 1e-5f)
+
+        box.placeGlowFront(1f, 0.4f, front)
+        assertEquals(1f, front.x, 1e-5f)
+        assertEquals(0.4f, front.z, 1e-5f)
+    }
 
     @Test
     fun allSevenEffectsStartAnimateAndFinish() {
