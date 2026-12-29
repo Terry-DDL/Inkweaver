@@ -166,6 +166,8 @@ internal class SharedEnvironment(
     /** The hills of the mounted world, and of the one that comes next (IW-53). */
     private var land: LandMeshes? = null
     private var nextLand: LandMeshes? = null
+    /** The upload that fills [nextLand], a mesh at a time. */
+    private var risingLand: LandMeshes.Upload? = null
     /** What the ground's meshes show: [land], or in the second half of a handover already [nextLand]. */
     private var shownLand: LandMeshes? = null
     private var hillHeight = 1f
@@ -323,7 +325,7 @@ internal class SharedEnvironment(
     /** Attaches pre-uploaded sky and ground textures immediately (owned by [SurfacePictures]), or queues bitmap uploads. */
     fun enqueuePictures(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
         dropNextLand()
-        prepared.land?.let { data -> queue += UploadTask("mesh_land") { nextLand = LandMeshes.upload(data) } }
+        prepared.land?.let { data -> queue += LandMeshes.Upload(data) { nextLand = it }.also { risingLand = it }.steps }
         val preSky = prepared.takeSkyTextures()
         val sc = preSky?.takeColor()
         val sm = preSky?.takeInk()
@@ -429,6 +431,8 @@ internal class SharedEnvironment(
         // The meshes on show must not be the ones that go.
         show(land)
         standHills(1f)
+        risingLand?.close()
+        risingLand = null
         nextLand?.close()
         nextLand = null
     }
