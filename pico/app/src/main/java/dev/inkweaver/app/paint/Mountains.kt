@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.WorldKind
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -29,49 +30,48 @@ internal class MountainMeshes {
  * Seeded real-rock Chinese landscape peaks (Zhangjiajie / Song *qinglü shanshui*):
  *
  * Four structural characters — fractured spire, stratified table massif, twin-peak saddle, and
- * overhanging leaning cliff — built from multi-scale clusters of angular jointed rock pillars,
- * deep narrow vertical clefts, uneven horizontal step ledges, broken craggy crowns, and leaning
- * slabs. Faceted vertical faces and horizontal ledge shelves separate cleanly under the world's
- * single low sun, painted in warm weathered ochre rock below with a delicate upper wash of
- * malachite and azurite, dark ink in the clefts, pale sunlit edges, moss on the horizontal ledges,
+ * overhanging leaning cliff — built from compact multi-scale clusters of slender jointed rock
+ * pillars, deep narrow vertical clefts, uneven horizontal step ledges, broken craggy crowns, and
+ * leaning rock slabs. Vertices stay smooth within each cliff tier and split cleanly at real
+ * geological discontinuities (vertical joint corners, deep clefts, horizontal ledge shelves, and
+ * broken crowns) so the world's single low sun carves sharp sunlit and shaded faces without boxy
+ * low-poly faceting. Painted in warm ochre mineral rock below with a delicate upper wash of
+ * malachite and azurite, dark ink in the clefts, pale sunlit edges, moss on the ledges, coherent
  * axe-cut (*fupi cun*) and hemp-fibre (*pima cun*) brush strokes, far-side aerial bluing, and
- * soft foot mist.
+ * delicate foot mist.
  */
 internal object Mountains {
     private const val TURN = 2f * PI.toFloat()
 
     enum class Character { NEEDLE, TABLE, SADDLE, LEANING_CLIFF }
 
-    // Warm mineral rock below, pale sunlit edges, deep cleft ink, moss on horizontal ledges,
-    // and mineral malachite / azurite reserved as an upper wash.
-    private val ROCK_OCHRE_WARM = Painter.rgb(0xc6a372)
-    private val ROCK_OCHRE_MID = Painter.rgb(0xa38258)
-    private val ROCK_STONE_COOL = Painter.rgb(0x888174)
-    private val ROCK_PALE_EDGE = Painter.rgb(0xe8dac0)
-    private val CLEFT_INK = Painter.rgb(0x1b2b34)
-    private val CLEFT_UMBER = Painter.rgb(0x352b22)
+    // Warm mineral sandstone/ochre below, pale dry-brush rock edges, deep ink clefts,
+    // lush ledge moss, and mineral malachite/azurite reserved for an upper wash.
+    private val ROCK_OCHRE_WARM = Painter.rgb(0xc89e66)
+    private val ROCK_OCHRE_MID = Painter.rgb(0xa07a4c)
+    private val ROCK_STONE_COOL = Painter.rgb(0x7c7467)
+    private val ROCK_PALE_EDGE = Painter.rgb(0xf0e3c6)
+    private val CLEFT_INK = Painter.rgb(0x13202a)
+    private val CLEFT_UMBER = Painter.rgb(0x2a2119)
 
-    private val MALACHITE_DEEP = Painter.rgb(0x266552)
-    private val MALACHITE = Painter.rgb(0x458b69)
-    private val AZURITE_DEEP = Painter.rgb(0x1f527c)
-    private val AZURITE = Painter.rgb(0x35729b)
+    private val MALACHITE_DEEP = Painter.rgb(0x215c49)
+    private val MALACHITE = Painter.rgb(0x3a8261)
+    private val AZURITE_DEEP = Painter.rgb(0x1a4c78)
+    private val AZURITE = Painter.rgb(0x2e6b96)
 
-    private val MOSS_DEEP = Painter.rgb(0x1e3f2d)
-    private val MOSS_LEDGE = Painter.rgb(0x3e683e)
-    private val MOSS_WARM = Painter.rgb(0x618348)
+    private val MOSS_DEEP = Painter.rgb(0x153722)
+    private val MOSS_LEDGE = Painter.rgb(0x2e6232)
+    private val MOSS_WARM = Painter.rgb(0x557e3e)
 
     // Atmospheric veil for the far side of each peak and its dissolving foot.
-    private val AIR_BLUE = Painter.rgb(0x8db2ca)
-    private val FOOT_MIST_TINT = Painter.rgb(0xd8ddd6)
+    private val AIR_BLUE = Painter.rgb(0x8eb6d4)
+    private val FOOT_MIST_TINT = Painter.rgb(0xd4dcd6)
 
-    private const val STROKE_LIFT = 0.0045f
+    private const val STROKE_LIFT = 0.0042f
 
-    private val INK_AXE = Painter.rgb(0x212f36)
-    private val INK_AXE_WARM = Painter.rgb(0x3d3227)
-    private val INK_HEMP = Painter.rgb(0x2a3b3e)
-    private val INK_CREST = Painter.rgb(0x16242d)
-    private val MOSS_DARK = Painter.rgb(0x143127)
-    private val MOSS_JADE = Painter.rgb(0x2b5a3c)
+    private val INK_AXE = Painter.rgb(0x14222c)
+    private val INK_AXE_WARM = Painter.rgb(0x261e17)
+    private val INK_HEMP = Painter.rgb(0x1f2f32)
     private val WATER_CORE = Painter.rgb(0xf6f3e8)
     private val WATER_EDGE = Painter.rgb(0xb8dcd6)
     private val WATER_THREAD = Painter.rgb(0x487c8e)
@@ -97,13 +97,14 @@ internal object Mountains {
         val tiltAngle: Float,
     )
 
-    /** One ring level of a sculpted pillar, tracking whether it forms a ledge crease or lip. */
+    /** One ring level of a sculpted pillar, tracking vertical tier groups and ledge shelves. */
     private class RingDef(
         val u: Float,
         val tierR: Float,
         val ledgeCrease: Float,
         val ledgeLip: Float,
         val shelfBand: Float,
+        val tierGroup: Int,
     )
 
     private class CragSpec(
@@ -141,10 +142,10 @@ internal object Mountains {
         val ledgeCrease: Float,
         val ledgeLip: Float,
         val shelfVal: Float,
-        val tierIdx: Int,
+        val creaseBreak: Boolean,
     )
 
-    /** Cached exact ring/azimuth grid of one pillar so strokes & waterfalls hug its flat triangles. */
+    /** Cached exact ring/azimuth grid of one pillar so strokes & waterfalls hug its exact triangles. */
     private class Skin(
         val spec: CragSpec,
         val ringDefs: List<RingDef>,
@@ -164,20 +165,20 @@ internal object Mountains {
         val crags = makeCrags(character, d, yaw, sideSign)
         if (drawn) crags.forEach { it.drawn = true }
 
-        // Multi-scale pillar cluster: 5 pillars at LOD 0, 4 at LOD 1, 3 at LOD 2, 2 at LOD 3 (keeps <= 520 tris).
+        // Multi-scale pillar cluster: 5 pillars at LOD 0, 4 at LOD 1, 3 at LOD 2, 2 at LOD 3 (<= 520 tris).
         val pillarCount = pick(crags.size, min(4, crags.size), min(3, crags.size), min(2, crags.size))
         val ringCounts = intArrayOf(
             pick(14, 10, 8, 6),
-            pick(12, 9, 7, 5),
-            pick(11, 8, 6, 5),
-            pick(9, 7, 5, 4),
-            pick(8, 6, 5, 4),
+            pick(11, 9, 7, 5),
+            pick(10, 8, 6, 5),
+            pick(8, 7, 5, 4),
+            pick(7, 6, 5, 4),
         )
         val sideCounts = intArrayOf(
-            pick(16, 12, 10, 10),
-            pick(14, 10, 8, 8),
-            pick(14, 10, 8, 8),
-            pick(12, 8, 8, 6),
+            pick(18, 14, 12, 10),
+            pick(14, 12, 10, 8),
+            pick(12, 10, 8, 8),
+            pick(12, 10, 8, 6),
             pick(10, 8, 6, 6),
         )
 
@@ -186,28 +187,32 @@ internal object Mountains {
             val rDefs = buildRingDefs(spec, ringCounts[idx.coerceAtMost(ringCounts.lastIndex)])
             val sides = sideCounts[idx.coerceAtMost(sideCounts.lastIndex)]
             val grid = Array(rDefs.size) { r ->
-                Array(sides) { s -> evalCrag(spec, rDefs[r], s * TURN / sides, r) }
+                Array(sides) { s -> evalCrag(spec, rDefs[r], s * TURN / sides) }
             }
             Skin(spec, rDefs, sides, grid)
         }
 
-        // 1. Solid faceted jointed rock pillars (split hard edges across vertical ridges, clefts & ledge shelves).
-        // Contours.of automatically welds coincident positions, so outlines stay watertight while normals stay crisp.
-        solid(dark = -0.02f, line = pick(0.38f, 0.34f, 0.28f, 0f)) {
-            for (skin in skins) buildFacetedCragMesh(skin, peakH = 1f)
+        // 1. Solid sculpted jointed rock pillars with selective geological creasing (smooth within
+        // each cliff plane, hard crease breaks at vertical joints/corners, horizontal ledges & crowns).
+        solid(dark = -0.02f, line = pick(0.40f, 0.36f, 0.30f, 0f)) {
+            for (skin in skins) buildSculptedCragMesh(skin, peakH = 1f)
         }
 
-        // 2. Painter's cunfa strokes (axe-cut strokes on steep cliff faces, hemp-fibre strokes on gentler slopes)
-        // laid directly onto the triangulated rock faces inside solid(line = 0f): zero extra draw calls,
-        // one-sided outward facing, no contour bloat, never mistaken for a two-sided waterfall.
-        val strokeCount = pick(100, 52, 22, 0)
-        if (strokeCount > 0) {
-            solid(dark = 0.08f, line = 0f) {
+        // 2. Coherent Chinese painter's cunfa strokes & ledge moss tufts on the exact rock triangles:
+        //    - Axe-cut strokes (fupi cun) in crisp diagonal sheaves on steep cliff faces
+        //    - Hemp-fibre strokes (pima cun) in long flowing bundles on gentler lower slopes
+        //    - Compact moss cushions hugging the uneven horizontal ledge lips
+        // Emitted into solid(line = 0f): 0 extra draw calls, no contour bloat, never mistaken for a waterfall.
+        val cunfaBudget = pick(3, 2, 1, 0)
+        if (cunfaBudget > 0) {
+            solid(dark = 0.14f, line = 0f) {
                 val sd = Dice(abs(mixSeed % 2_000_000_000L) + 193L)
                 for ((idx, skin) in skins.withIndex()) {
-                    val share = when (idx) { 0 -> 0.36f; 1 -> 0.24f; 2 -> 0.20f; 3 -> 0.12f; else -> 0.08f }
-                    val n = max(3, (strokeCount * share).toInt())
-                    addCunfaStrokes(skin, n, sd)
+                    val axeSheaves = when (idx) { 0 -> cunfaBudget * 3; 1 -> cunfaBudget * 2; 2 -> cunfaBudget * 2; else -> cunfaBudget }
+                    val hempBundles = when (idx) { 0 -> cunfaBudget * 2; 1 -> cunfaBudget; 2 -> cunfaBudget * 2; else -> cunfaBudget }
+                    addAxeCutSheaves(skin, axeSheaves, sd)
+                    addHempFibreBundles(skin, hempBundles, sd)
+                    if (cunfaBudget >= 2 && idx < 4) addLedgeMossTufts(skin, if (idx < 2) 5 else 3, sd)
                 }
             }
         }
@@ -217,7 +222,7 @@ internal object Mountains {
             return@with
         }
 
-        // Non-drawn landscape mountain: optional waterfall, shoulder pine, crest accents, and soft mist.
+        // Non-drawn landscape mountain: optional waterfall, shoulder pine, and soft valley mist.
         val featureChoice = Math.floorMod(seed + variant * 3L, 5L).toInt()
         val hasWaterfall = level < 3 && (featureChoice == 1 || featureChoice == 3)
         val hasPine = level < 3 && (featureChoice == 0 || featureChoice == 2 || featureChoice == 4)
@@ -237,7 +242,7 @@ internal object Mountains {
         addMistBank(b, d, sideSign, level)
     }
 
-    /** The extra features of a drawn peak: optional waterfall and soft foot/cleft mist. */
+    /** The extra features of a drawn peak: optional waterfall and delicate foot/cleft mist. */
     private fun ItemBuilder.paintDrawn(
         b: ItemBuilder, crags: List<CragSpec>, skins: List<Skin>, waterfall: Boolean, mixSeed: Long,
         side: Float, d: Dice,
@@ -308,34 +313,33 @@ internal object Mountains {
     }
 
     /**
-     * Builds a multi-scale geological cluster of 5 jointed pillars & leaning slabs inside the
-     * peak's footprint: large primary split columns, middle flanking pillar & terraced shoulder,
-     * and a smaller leaning rock slab. Uneven heights and uneven ledge elevations prevent any
-     * repetitive row of equal shapes.
+     * Compact multi-scale rock massif staying faithfully inside the drawn peak's silhouette
+     * envelope: slender soaring split spires at top, uneven stepped middle shoulders, and a
+     * smaller leaning slab at the flank — preserving sky breathing space between neighbouring peaks.
      */
     private fun makeCrags(character: Character, d: Dice, yaw: Float, side: Float): List<CragSpec> {
         fun makeJoints(count: Int, deepBase: Float): List<Joint> = List(count) { i ->
-            val a = i * TURN / count + d.range(-0.34f, 0.34f)
+            val a = i * TURN / count + d.range(-0.32f, 0.32f)
             Joint(
                 angle = a,
-                drift = d.range(-0.18f, 0.18f),
-                depth = deepBase * d.range(0.75f, 1.30f),
-                halfWidth = d.range(0.18f, 0.30f),
-                startU = d.range(0.0f, 0.14f),
+                drift = d.range(-0.14f, 0.14f),
+                depth = deepBase * d.range(0.80f, 1.25f),
+                halfWidth = d.range(0.14f, 0.22f),
+                startU = d.range(0.0f, 0.10f),
             )
         }
 
         fun makeLedges(count: Int, stepScale: Float): List<Ledge> {
             val us = FloatArray(count) { i ->
-                val base = (i + 1f) / (count + 1.15f)
-                (base + d.range(-0.075f, 0.075f)).coerceIn(0.14f, 0.78f)
+                val base = (i + 0.9f) / (count + 1.05f)
+                (base + d.range(-0.07f, 0.07f)).coerceIn(0.16f, 0.78f)
             }
             us.sort()
             return List(count) { i ->
                 Ledge(
                     u = us[i],
-                    stepOut = stepScale * d.range(0.70f, 1.30f),
-                    tilt = d.range(0.012f, 0.036f),
+                    stepOut = stepScale * d.range(0.75f, 1.28f),
+                    tilt = d.range(0.014f, 0.036f),
                     tiltAngle = d.range(0f, TURN),
                 )
             }
@@ -345,260 +349,260 @@ internal object Mountains {
 
         return when (character) {
             Character.NEEDLE -> listOf(
-                // P0: Primary fractured spire pillar (tallest, broken stepped crown, deep vertical clefts).
+                // P0: Soaring slender fractured spire (tallest, jagged broken crown, deep vertical clefts).
                 CragSpec(
                     character = Character.NEEDLE,
-                    ox = -side * d.range(0.08f, 0.16f), oz = d.range(0.02f, 0.12f),
-                    height = 1.0f, radiusX = d.range(0.30f, 0.38f), radiusZ = d.range(0.28f, 0.36f),
-                    topRatio = d.range(0.24f, 0.34f), ridgeLen = d.range(0.08f, 0.15f), yaw = yaw,
-                    leanDir = side * d.range(0.15f, 0.70f), leanAmt = d.range(0.04f, 0.10f),
+                    ox = -side * d.range(0.05f, 0.11f), oz = d.range(0.03f, 0.11f),
+                    height = 1.0f, radiusX = d.range(0.28f, 0.34f), radiusZ = d.range(0.25f, 0.31f),
+                    topRatio = d.range(0.12f, 0.18f), ridgeLen = d.range(0.06f, 0.11f), yaw = yaw,
+                    leanDir = side * d.range(0.15f, 0.65f), leanAmt = d.range(0.04f, 0.09f),
                     saddleDip = 0f, crownTiltX = d.range(-0.06f, 0.06f), crownTiltZ = d.range(-0.04f, 0.04f),
-                    facets = 6, facetSharpness = 0.78f,
-                    joints = makeJoints(3, 0.25f), ledges = makeLedges(3, 0.17f),
+                    facets = 6, facetSharpness = 0.68f,
+                    joints = makeJoints(3, 0.32f), ledges = makeLedges(3, 0.14f),
                     noiseSeed = seedInt(), farBias = 0f,
                 ),
-                // P1: Split twin pinnacle standing closely behind/beside P0 across a narrow vertical chasm.
+                // P1: Split twin pinnacle standing right behind/beside P0 across a narrow dark cleft.
                 CragSpec(
                     character = Character.NEEDLE,
-                    ox = side * d.range(0.14f, 0.24f), oz = -d.range(0.08f, 0.20f),
-                    height = d.range(0.78f, 0.90f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.24f, 0.32f),
-                    topRatio = d.range(0.22f, 0.32f), ridgeLen = d.range(0.06f, 0.12f), yaw = yaw + d.range(-0.45f, 0.45f),
-                    leanDir = -side * d.range(0.2f, 0.8f), leanAmt = d.range(0.05f, 0.11f),
-                    saddleDip = 0f, crownTiltX = d.range(-0.07f, 0.07f), crownTiltZ = d.range(-0.04f, 0.04f),
-                    facets = 5, facetSharpness = 0.82f,
-                    joints = makeJoints(3, 0.24f), ledges = makeLedges(2, 0.19f),
-                    noiseSeed = seedInt(), farBias = 0.32f,
+                    ox = side * d.range(0.11f, 0.18f), oz = -d.range(0.08f, 0.18f),
+                    height = d.range(0.74f, 0.86f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.20f, 0.26f),
+                    topRatio = d.range(0.11f, 0.17f), ridgeLen = d.range(0.05f, 0.09f), yaw = yaw + d.range(-0.4f, 0.4f),
+                    leanDir = -side * d.range(0.2f, 0.7f), leanAmt = d.range(0.05f, 0.10f),
+                    saddleDip = 0f, crownTiltX = d.range(-0.06f, 0.06f), crownTiltZ = d.range(-0.04f, 0.04f),
+                    facets = 5, facetSharpness = 0.72f,
+                    joints = makeJoints(3, 0.30f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.42f,
                 ),
-                // P2: Guest vertical pillar on the opposite flank at middle height.
+                // P2: Flanking guest crag at middle height (leaves clear sky beside P0's upper spire).
+                CragSpec(
+                    character = Character.NEEDLE,
+                    ox = side * d.range(0.28f, 0.38f), oz = d.range(0.04f, 0.14f),
+                    height = d.range(0.48f, 0.62f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.20f, 0.26f),
+                    topRatio = d.range(0.20f, 0.30f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw - side * 0.35f,
+                    leanDir = side * 0.35f, leanAmt = d.range(0.04f, 0.08f),
+                    saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = d.range(-0.03f, 0.03f),
+                    facets = 5, facetSharpness = 0.68f,
+                    joints = makeJoints(2, 0.28f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.16f,
+                ),
+                // P3: Low terraced mossy shoulder buttress on the opposite flank.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = side * d.range(0.38f, 0.50f), oz = d.range(0.04f, 0.18f),
-                    height = d.range(0.56f, 0.70f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.24f, 0.32f),
-                    topRatio = d.range(0.36f, 0.48f), ridgeLen = d.range(0.08f, 0.14f), yaw = yaw - side * 0.35f,
-                    leanDir = side * 0.3f, leanAmt = d.range(0.03f, 0.08f),
-                    saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = d.range(-0.04f, 0.04f),
-                    facets = 6, facetSharpness = 0.76f,
-                    joints = makeJoints(2, 0.22f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.12f,
-                ),
-                // P3: Stepped mossy shoulder buttress on the lower flank.
-                CragSpec(
-                    character = Character.TABLE,
-                    ox = -side * d.range(0.36f, 0.48f), oz = d.range(0.10f, 0.24f),
-                    height = d.range(0.36f, 0.48f), radiusX = d.range(0.32f, 0.40f), radiusZ = d.range(0.26f, 0.34f),
-                    topRatio = d.range(0.46f, 0.58f), ridgeLen = d.range(0.12f, 0.20f), yaw = yaw + side * 0.42f,
+                    ox = -side * d.range(0.28f, 0.38f), oz = d.range(0.08f, 0.18f),
+                    height = d.range(0.32f, 0.44f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.22f, 0.28f),
+                    topRatio = d.range(0.34f, 0.44f), ridgeLen = d.range(0.09f, 0.14f), yaw = yaw + side * 0.40f,
                     leanDir = 0f, leanAmt = 0.02f,
                     saddleDip = 0f, crownTiltX = d.range(-0.04f, 0.04f), crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 5, facetSharpness = 0.72f,
-                    joints = makeJoints(2, 0.20f), ledges = makeLedges(2, 0.16f),
-                    noiseSeed = seedInt(), farBias = 0.05f,
+                    facets = 5, facetSharpness = 0.65f,
+                    joints = makeJoints(2, 0.24f), ledges = makeLedges(2, 0.14f),
+                    noiseSeed = seedInt(), farBias = 0.06f,
                 ),
-                // P4: Leaning rock slab jutting sharply out of the flank.
+                // P4: Small dramatic leaning slab jutting from the far side.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = -side * d.range(0.18f, 0.30f), oz = -d.range(0.18f, 0.30f),
-                    height = d.range(0.34f, 0.48f), radiusX = d.range(0.20f, 0.28f), radiusZ = d.range(0.18f, 0.24f),
-                    topRatio = d.range(0.32f, 0.44f), ridgeLen = d.range(0.06f, 0.12f), yaw = yaw - side * 0.5f,
+                    ox = -side * d.range(0.16f, 0.26f), oz = -d.range(0.16f, 0.24f),
+                    height = d.range(0.28f, 0.40f), radiusX = d.range(0.16f, 0.22f), radiusZ = d.range(0.14f, 0.20f),
+                    topRatio = d.range(0.22f, 0.32f), ridgeLen = d.range(0.05f, 0.09f), yaw = yaw - side * 0.45f,
                     leanDir = if (side > 0f) PI.toFloat() - 0.35f else 0.35f, leanAmt = d.range(0.16f, 0.24f),
                     saddleDip = 0f, crownTiltX = side * 0.07f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 5, facetSharpness = 0.85f,
-                    joints = makeJoints(2, 0.22f), ledges = makeLedges(1, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.42f,
+                    facets = 5, facetSharpness = 0.76f,
+                    joints = makeJoints(2, 0.26f), ledges = makeLedges(1, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.50f,
                 ),
             )
             Character.TABLE -> listOf(
-                // P0: Broad fractured mesa cliff with stepped caprock ledges and deep vertical fissures.
+                // P0: Fractured stratified mesa tower with broken stepped caprock and deep vertical clefts.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = -side * d.range(0.08f, 0.16f), oz = d.range(0.02f, 0.10f),
-                    height = 1.0f, radiusX = d.range(0.46f, 0.56f), radiusZ = d.range(0.34f, 0.42f),
-                    topRatio = d.range(0.54f, 0.66f), ridgeLen = d.range(0.24f, 0.34f), yaw = yaw,
+                    ox = -side * d.range(0.06f, 0.13f), oz = d.range(0.02f, 0.09f),
+                    height = 1.0f, radiusX = d.range(0.38f, 0.46f), radiusZ = d.range(0.28f, 0.35f),
+                    topRatio = d.range(0.36f, 0.48f), ridgeLen = d.range(0.16f, 0.24f), yaw = yaw,
                     leanDir = side * 0.2f, leanAmt = d.range(0.03f, 0.07f),
                     saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 6, facetSharpness = 0.80f,
-                    joints = makeJoints(4, 0.26f), ledges = makeLedges(3, 0.16f),
+                    facets = 6, facetSharpness = 0.72f,
+                    joints = makeJoints(4, 0.32f), ledges = makeLedges(3, 0.14f),
                     noiseSeed = seedInt(), farBias = 0f,
                 ),
-                // P1: Offset rear cliff wall creating a deep shadowed chasm behind P0.
+                // P1: Offset rear cliff tower across a deep shadowed chasm.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = side * d.range(0.16f, 0.28f), oz = -d.range(0.14f, 0.24f),
-                    height = d.range(0.80f, 0.90f), radiusX = d.range(0.36f, 0.44f), radiusZ = d.range(0.28f, 0.36f),
-                    topRatio = d.range(0.48f, 0.60f), ridgeLen = d.range(0.18f, 0.26f), yaw = yaw + side * 0.22f,
+                    ox = side * d.range(0.14f, 0.22f), oz = -d.range(0.12f, 0.20f),
+                    height = d.range(0.76f, 0.88f), radiusX = d.range(0.28f, 0.36f), radiusZ = d.range(0.22f, 0.28f),
+                    topRatio = d.range(0.32f, 0.44f), ridgeLen = d.range(0.12f, 0.18f), yaw = yaw + side * 0.20f,
                     leanDir = 0f, leanAmt = 0.03f,
                     saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = d.range(-0.04f, 0.04f),
-                    facets = 6, facetSharpness = 0.78f,
-                    joints = makeJoints(3, 0.24f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.38f,
+                    facets = 6, facetSharpness = 0.70f,
+                    joints = makeJoints(3, 0.28f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.46f,
                 ),
-                // P2: Tall fractured sentinel pinnacle standing off the cliff corner.
+                // P2: Slender sentinel spire standing off the mesa flank.
                 CragSpec(
                     character = Character.NEEDLE,
-                    ox = side * d.range(0.46f, 0.56f), oz = d.range(0.06f, 0.18f),
-                    height = d.range(0.64f, 0.78f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.20f, 0.26f),
-                    topRatio = d.range(0.26f, 0.38f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw - side * 0.4f,
+                    ox = side * d.range(0.36f, 0.46f), oz = d.range(0.05f, 0.14f),
+                    height = d.range(0.56f, 0.70f), radiusX = d.range(0.18f, 0.24f), radiusZ = d.range(0.16f, 0.22f),
+                    topRatio = d.range(0.14f, 0.22f), ridgeLen = d.range(0.05f, 0.08f), yaw = yaw - side * 0.38f,
                     leanDir = side * 0.45f, leanAmt = d.range(0.06f, 0.12f),
                     saddleDip = 0f, crownTiltX = d.range(-0.06f, 0.06f), crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 5, facetSharpness = 0.84f,
-                    joints = makeJoints(2, 0.24f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.14f,
+                    facets = 5, facetSharpness = 0.74f,
+                    joints = makeJoints(2, 0.28f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.18f,
                 ),
-                // P3: Broad lower mossy terrace block.
+                // P3: Low terraced mossy bench.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = -side * d.range(0.42f, 0.52f), oz = d.range(0.12f, 0.24f),
-                    height = d.range(0.40f, 0.52f), radiusX = d.range(0.30f, 0.38f), radiusZ = d.range(0.24f, 0.32f),
-                    topRatio = d.range(0.52f, 0.64f), ridgeLen = d.range(0.14f, 0.22f), yaw = yaw + side * 0.35f,
+                    ox = -side * d.range(0.34f, 0.44f), oz = d.range(0.10f, 0.18f),
+                    height = d.range(0.34f, 0.46f), radiusX = d.range(0.24f, 0.30f), radiusZ = d.range(0.20f, 0.26f),
+                    topRatio = d.range(0.36f, 0.48f), ridgeLen = d.range(0.10f, 0.16f), yaw = yaw + side * 0.35f,
                     leanDir = 0f, leanAmt = 0f,
                     saddleDip = 0f, crownTiltX = d.range(-0.03f, 0.03f), crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 5, facetSharpness = 0.75f,
-                    joints = makeJoints(2, 0.18f), ledges = makeLedges(2, 0.15f),
-                    noiseSeed = seedInt(), farBias = 0.06f,
+                    facets = 5, facetSharpness = 0.66f,
+                    joints = makeJoints(2, 0.22f), ledges = makeLedges(2, 0.14f),
+                    noiseSeed = seedInt(), farBias = 0.08f,
                 ),
-                // P4: Small leaning buttress slab wedged into the front-side base.
+                // P4: Small leaning buttress slab at the front corner.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = side * d.range(0.14f, 0.24f), oz = d.range(0.24f, 0.34f),
-                    height = d.range(0.28f, 0.40f), radiusX = d.range(0.20f, 0.26f), radiusZ = d.range(0.16f, 0.22f),
-                    topRatio = d.range(0.36f, 0.48f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw + side * 0.6f,
+                    ox = side * d.range(0.12f, 0.20f), oz = d.range(0.18f, 0.26f),
+                    height = d.range(0.24f, 0.34f), radiusX = d.range(0.16f, 0.22f), radiusZ = d.range(0.14f, 0.18f),
+                    topRatio = d.range(0.24f, 0.34f), ridgeLen = d.range(0.05f, 0.08f), yaw = yaw + side * 0.55f,
                     leanDir = if (side > 0f) 0.25f else PI.toFloat() - 0.25f, leanAmt = d.range(0.14f, 0.22f),
                     saddleDip = 0f, crownTiltX = -side * 0.06f, crownTiltZ = 0.02f,
-                    facets = 5, facetSharpness = 0.85f,
-                    joints = makeJoints(2, 0.20f), ledges = makeLedges(1, 0.16f),
+                    facets = 5, facetSharpness = 0.76f,
+                    joints = makeJoints(2, 0.24f), ledges = makeLedges(1, 0.14f),
                     noiseSeed = seedInt(), farBias = 0f,
                 ),
             )
             Character.SADDLE -> listOf(
-                // P0: Master crag pillar on one side of the twin-peak col.
+                // P0: Master fractured crag pillar on one side of the twin-peak col.
                 CragSpec(
                     character = Character.NEEDLE,
-                    ox = -side * d.range(0.30f, 0.40f), oz = d.range(0.0f, 0.10f),
-                    height = 1.0f, radiusX = d.range(0.34f, 0.42f), radiusZ = d.range(0.30f, 0.38f),
-                    topRatio = d.range(0.26f, 0.38f), ridgeLen = d.range(0.14f, 0.22f), yaw = yaw,
-                    leanDir = if (side > 0f) PI.toFloat() - 0.2f else 0.2f, leanAmt = d.range(0.06f, 0.12f),
+                    ox = -side * d.range(0.24f, 0.34f), oz = d.range(0.0f, 0.08f),
+                    height = 1.0f, radiusX = d.range(0.28f, 0.34f), radiusZ = d.range(0.24f, 0.30f),
+                    topRatio = d.range(0.14f, 0.22f), ridgeLen = d.range(0.10f, 0.16f), yaw = yaw,
+                    leanDir = if (side > 0f) PI.toFloat() - 0.2f else 0.2f, leanAmt = d.range(0.06f, 0.11f),
                     saddleDip = 0f, crownTiltX = side * 0.06f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 6, facetSharpness = 0.78f,
-                    joints = makeJoints(3, 0.24f), ledges = makeLedges(3, 0.17f),
+                    facets = 6, facetSharpness = 0.68f,
+                    joints = makeJoints(3, 0.30f), ledges = makeLedges(3, 0.14f),
                     noiseSeed = seedInt(), farBias = 0.04f,
                 ),
-                // P1: Companion peak pillar across the deep saddle col.
+                // P1: Companion peak pillar across the deep rocky saddle col.
                 CragSpec(
-                    character = Character.TABLE,
-                    ox = side * d.range(0.32f, 0.44f), oz = -d.range(0.06f, 0.16f),
-                    height = d.range(0.76f, 0.88f), radiusX = d.range(0.30f, 0.38f), radiusZ = d.range(0.28f, 0.34f),
-                    topRatio = d.range(0.34f, 0.46f), ridgeLen = d.range(0.12f, 0.20f), yaw = yaw + side * 0.28f,
+                    character = Character.NEEDLE,
+                    ox = side * d.range(0.26f, 0.36f), oz = -d.range(0.06f, 0.14f),
+                    height = d.range(0.74f, 0.86f), radiusX = d.range(0.24f, 0.30f), radiusZ = d.range(0.22f, 0.28f),
+                    topRatio = d.range(0.16f, 0.26f), ridgeLen = d.range(0.09f, 0.15f), yaw = yaw + side * 0.25f,
                     leanDir = if (side > 0f) 0.25f else PI.toFloat() - 0.25f, leanAmt = d.range(0.05f, 0.10f),
                     saddleDip = 0f, crownTiltX = -side * 0.06f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 6, facetSharpness = 0.78f,
-                    joints = makeJoints(3, 0.22f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.28f,
+                    facets = 6, facetSharpness = 0.70f,
+                    joints = makeJoints(3, 0.28f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.38f,
                 ),
-                // P2: Deep terraced col bridge connecting the two peaks.
+                // P2: Deep terraced col bridge connecting the lower flanks.
                 CragSpec(
                     character = Character.SADDLE,
-                    ox = 0f, oz = d.range(0.02f, 0.12f),
-                    height = d.range(0.46f, 0.58f), radiusX = d.range(0.42f, 0.52f), radiusZ = d.range(0.28f, 0.36f),
-                    topRatio = d.range(0.48f, 0.60f), ridgeLen = d.range(0.26f, 0.36f), yaw = yaw,
+                    ox = 0f, oz = d.range(0.02f, 0.10f),
+                    height = d.range(0.42f, 0.54f), radiusX = d.range(0.36f, 0.44f), radiusZ = d.range(0.22f, 0.28f),
+                    topRatio = d.range(0.36f, 0.46f), ridgeLen = d.range(0.20f, 0.28f), yaw = yaw,
                     leanDir = 0f, leanAmt = 0.02f,
-                    saddleDip = d.range(0.22f, 0.34f), crownTiltX = 0f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 6, facetSharpness = 0.72f,
-                    joints = makeJoints(3, 0.20f), ledges = makeLedges(2, 0.15f),
-                    noiseSeed = seedInt(), farBias = 0.10f,
+                    saddleDip = d.range(0.24f, 0.36f), crownTiltX = 0f, crownTiltZ = d.range(-0.03f, 0.03f),
+                    facets = 6, facetSharpness = 0.64f,
+                    joints = makeJoints(3, 0.24f), ledges = makeLedges(2, 0.13f),
+                    noiseSeed = seedInt(), farBias = 0.12f,
                 ),
-                // P3: Lower flank crag.
+                // P3: Low flank crag.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = side * d.range(0.44f, 0.54f), oz = d.range(0.18f, 0.28f),
-                    height = d.range(0.36f, 0.48f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.22f, 0.28f),
-                    topRatio = d.range(0.42f, 0.54f), ridgeLen = d.range(0.10f, 0.16f), yaw = yaw + side * 0.5f,
+                    ox = side * d.range(0.36f, 0.46f), oz = d.range(0.12f, 0.22f),
+                    height = d.range(0.32f, 0.42f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.18f, 0.24f),
+                    topRatio = d.range(0.32f, 0.42f), ridgeLen = d.range(0.08f, 0.12f), yaw = yaw + side * 0.48f,
                     leanDir = 0f, leanAmt = 0.03f,
                     saddleDip = 0f, crownTiltX = d.range(-0.04f, 0.04f), crownTiltZ = 0f,
-                    facets = 5, facetSharpness = 0.76f,
-                    joints = makeJoints(2, 0.20f), ledges = makeLedges(2, 0.16f),
+                    facets = 5, facetSharpness = 0.68f,
+                    joints = makeJoints(2, 0.24f), ledges = makeLedges(2, 0.14f),
                     noiseSeed = seedInt(), farBias = 0f,
                 ),
-                // P4: Leaning spur slab behind the saddle.
+                // P4: Small leaning spur behind the saddle.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = -side * d.range(0.24f, 0.36f), oz = -d.range(0.20f, 0.30f),
-                    height = d.range(0.34f, 0.46f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.18f, 0.24f),
-                    topRatio = d.range(0.30f, 0.42f), ridgeLen = d.range(0.08f, 0.12f), yaw = yaw - side * 0.45f,
+                    ox = -side * d.range(0.18f, 0.28f), oz = -d.range(0.16f, 0.24f),
+                    height = d.range(0.30f, 0.40f), radiusX = d.range(0.18f, 0.24f), radiusZ = d.range(0.15f, 0.20f),
+                    topRatio = d.range(0.20f, 0.30f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw - side * 0.42f,
                     leanDir = if (side > 0f) PI.toFloat() - 0.3f else 0.3f, leanAmt = d.range(0.16f, 0.24f),
                     saddleDip = 0f, crownTiltX = side * 0.06f, crownTiltZ = 0f,
-                    facets = 5, facetSharpness = 0.82f,
-                    joints = makeJoints(2, 0.22f), ledges = makeLedges(1, 0.16f),
-                    noiseSeed = seedInt(), farBias = 0.40f,
+                    facets = 5, facetSharpness = 0.74f,
+                    joints = makeJoints(2, 0.26f), ledges = makeLedges(1, 0.14f),
+                    noiseSeed = seedInt(), farBias = 0.48f,
                 ),
             )
             Character.LEANING_CLIFF -> listOf(
-                // P0: Dramatic overhanging cantilevered cliff pillar.
+                // P0: Dramatic slender overhanging cantilevered cliff spire.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = -side * d.range(0.10f, 0.18f), oz = d.range(0.02f, 0.10f),
-                    height = 1.0f, radiusX = d.range(0.38f, 0.46f), radiusZ = d.range(0.32f, 0.40f),
-                    topRatio = d.range(0.38f, 0.50f), ridgeLen = d.range(0.16f, 0.24f), yaw = yaw,
+                    ox = -side * d.range(0.08f, 0.14f), oz = d.range(0.02f, 0.09f),
+                    height = 1.0f, radiusX = d.range(0.30f, 0.36f), radiusZ = d.range(0.26f, 0.32f),
+                    topRatio = d.range(0.22f, 0.32f), ridgeLen = d.range(0.12f, 0.18f), yaw = yaw,
                     leanDir = if (side > 0f) 0.12f else PI.toFloat() - 0.12f, leanAmt = d.range(0.28f, 0.38f),
                     saddleDip = 0f, crownTiltX = side * 0.07f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 6, facetSharpness = 0.82f,
-                    joints = makeJoints(3, 0.26f), ledges = makeLedges(3, 0.17f),
+                    facets = 6, facetSharpness = 0.72f,
+                    joints = makeJoints(3, 0.32f), ledges = makeLedges(3, 0.14f),
                     noiseSeed = seedInt(), farBias = 0f,
                 ),
                 // P1: Split steep companion slab sheared off the back-side of the overhang.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = -side * d.range(0.34f, 0.46f), oz = -d.range(0.10f, 0.20f),
-                    height = d.range(0.72f, 0.84f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.24f, 0.30f),
-                    topRatio = d.range(0.32f, 0.44f), ridgeLen = d.range(0.10f, 0.16f), yaw = yaw - side * 0.25f,
+                    ox = -side * d.range(0.26f, 0.36f), oz = -d.range(0.10f, 0.18f),
+                    height = d.range(0.68f, 0.80f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.20f, 0.26f),
+                    topRatio = d.range(0.18f, 0.28f), ridgeLen = d.range(0.08f, 0.12f), yaw = yaw - side * 0.25f,
                     leanDir = if (side > 0f) 0.20f else PI.toFloat() - 0.20f, leanAmt = d.range(0.16f, 0.24f),
                     saddleDip = 0f, crownTiltX = side * 0.06f, crownTiltZ = d.range(-0.03f, 0.03f),
-                    facets = 5, facetSharpness = 0.84f,
-                    joints = makeJoints(2, 0.24f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.34f,
+                    facets = 5, facetSharpness = 0.74f,
+                    joints = makeJoints(2, 0.28f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.44f,
                 ),
-                // P2: Counter-buttress pillar anchoring the cliff mass.
+                // P2: Counter-buttress spire anchoring the cliff mass.
                 CragSpec(
                     character = Character.NEEDLE,
-                    ox = side * d.range(0.34f, 0.46f), oz = d.range(0.08f, 0.20f),
-                    height = d.range(0.52f, 0.66f), radiusX = d.range(0.26f, 0.34f), radiusZ = d.range(0.24f, 0.30f),
-                    topRatio = d.range(0.28f, 0.40f), ridgeLen = d.range(0.08f, 0.14f), yaw = yaw + side * 0.40f,
+                    ox = side * d.range(0.26f, 0.36f), oz = d.range(0.06f, 0.16f),
+                    height = d.range(0.46f, 0.60f), radiusX = d.range(0.20f, 0.26f), radiusZ = d.range(0.18f, 0.24f),
+                    topRatio = d.range(0.16f, 0.24f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw + side * 0.38f,
                     leanDir = if (side > 0f) PI.toFloat() - 0.2f else 0.2f, leanAmt = d.range(0.06f, 0.12f),
                     saddleDip = 0f, crownTiltX = -side * 0.05f, crownTiltZ = 0f,
-                    facets = 5, facetSharpness = 0.80f,
-                    joints = makeJoints(2, 0.22f), ledges = makeLedges(2, 0.18f),
-                    noiseSeed = seedInt(), farBias = 0.12f,
+                    facets = 5, facetSharpness = 0.70f,
+                    joints = makeJoints(2, 0.26f), ledges = makeLedges(2, 0.15f),
+                    noiseSeed = seedInt(), farBias = 0.16f,
                 ),
-                // P3: Terraced mossy bench at the base of the cliff.
+                // P3: Low terraced mossy bench.
                 CragSpec(
                     character = Character.TABLE,
-                    ox = -side * d.range(0.38f, 0.50f), oz = d.range(0.16f, 0.26f),
-                    height = d.range(0.34f, 0.46f), radiusX = d.range(0.28f, 0.36f), radiusZ = d.range(0.22f, 0.30f),
-                    topRatio = d.range(0.48f, 0.60f), ridgeLen = d.range(0.12f, 0.18f), yaw = yaw - side * 0.3f,
+                    ox = -side * d.range(0.32f, 0.42f), oz = d.range(0.12f, 0.22f),
+                    height = d.range(0.30f, 0.40f), radiusX = d.range(0.22f, 0.28f), radiusZ = d.range(0.18f, 0.24f),
+                    topRatio = d.range(0.34f, 0.44f), ridgeLen = d.range(0.09f, 0.14f), yaw = yaw - side * 0.30f,
                     leanDir = 0f, leanAmt = 0.02f,
                     saddleDip = 0f, crownTiltX = 0f, crownTiltZ = 0f,
-                    facets = 5, facetSharpness = 0.74f,
-                    joints = makeJoints(2, 0.18f), ledges = makeLedges(1, 0.16f),
-                    noiseSeed = seedInt(), farBias = 0.04f,
+                    facets = 5, facetSharpness = 0.66f,
+                    joints = makeJoints(2, 0.22f), ledges = makeLedges(1, 0.14f),
+                    noiseSeed = seedInt(), farBias = 0.06f,
                 ),
-                // P4: Small tilted rock tooth beneath the overhanging prow.
+                // P4: Small tilted rock tooth behind the overhanging prow.
                 CragSpec(
                     character = Character.LEANING_CLIFF,
-                    ox = side * d.range(0.16f, 0.26f), oz = -d.range(0.16f, 0.26f),
-                    height = d.range(0.28f, 0.40f), radiusX = d.range(0.18f, 0.24f), radiusZ = d.range(0.16f, 0.22f),
-                    topRatio = d.range(0.30f, 0.42f), ridgeLen = d.range(0.06f, 0.10f), yaw = yaw + side * 0.5f,
+                    ox = side * d.range(0.12f, 0.20f), oz = -d.range(0.14f, 0.22f),
+                    height = d.range(0.26f, 0.36f), radiusX = d.range(0.15f, 0.20f), radiusZ = d.range(0.14f, 0.18f),
+                    topRatio = d.range(0.18f, 0.28f), ridgeLen = d.range(0.05f, 0.08f), yaw = yaw + side * 0.45f,
                     leanDir = if (side > 0f) 0.15f else PI.toFloat() - 0.15f, leanAmt = d.range(0.16f, 0.24f),
                     saddleDip = 0f, crownTiltX = side * 0.05f, crownTiltZ = 0f,
-                    facets = 5, facetSharpness = 0.84f,
-                    joints = makeJoints(2, 0.20f), ledges = makeLedges(1, 0.15f),
-                    noiseSeed = seedInt(), farBias = 0.36f,
+                    facets = 5, facetSharpness = 0.76f,
+                    joints = makeJoints(2, 0.24f), ledges = makeLedges(1, 0.14f),
+                    noiseSeed = seedInt(), farBias = 0.44f,
                 ),
             )
         }
     }
 
     /**
-     * Builds non-uniform ring depths with crisp paired horizontal step ledges at the pillar's
-     * uneven [CragSpec.ledges] elevations: vertical cliff risers between steps, real flat/tilted
-     * shelves at each ledge.
+     * Non-uniform ring depths with crisp paired horizontal step ledges at the pillar's uneven
+     * [CragSpec.ledges] elevations, assigning a distinct [RingDef.tierGroup] to each cliff tier
+     * so smooth shading stays inside a tier while breaking sharply across every horizontal shelf.
      */
     private fun buildRingDefs(spec: CragSpec, rings: Int): List<RingDef> {
         val total = max(4, rings)
@@ -607,7 +611,6 @@ internal object Mountains {
         val isLip = BooleanArray(total + 1)
         val ledgeStepAt = FloatArray(total + 1)
 
-        // Start from evenly distributed anchors, then snap pairs of adjacent rings to each ledge.
         for (i in 0..total) {
             uList.add(if (i == 0) 0.0f else i.toFloat() / total)
         }
@@ -618,30 +621,30 @@ internal object Mountains {
             val targetIdx = (ledge.u * total).toInt().coerceIn(lastUsed + 1, total - 3)
             if (targetIdx + 1 >= total - 1) continue
             uList[targetIdx] = ledge.u
-            uList[targetIdx + 1] = (ledge.u + 0.022f).coerceAtMost(0.90f)
+            uList[targetIdx + 1] = (ledge.u + 0.024f).coerceAtMost(0.90f)
             isCrease[targetIdx] = true
             isLip[targetIdx + 1] = true
             ledgeStepAt[targetIdx + 1] = ledge.stepOut
             lastUsed = targetIdx + 1
         }
-        // Keep u strictly monotonic.
         for (i in 1 until total) {
             if (uList[i] <= uList[i - 1] + 0.008f) uList[i] = min(0.95f, uList[i - 1] + 0.012f)
         }
         uList[total] = 1.0f
 
-        // Accumulate radius step-outs so each tier drops steeply (vertical cliff) and steps outward at ledges.
         val totalStep = ledgeStepAt.sum()
-        val steepDrop = (1f - spec.topRatio - totalStep * 0.72f).coerceAtLeast(0.10f)
+        val steepDrop = (1f - spec.topRatio - totalStep * 0.65f).coerceAtLeast(0.14f)
         var accStep = 0f
+        var tierGroup = 0
         return List(total + 1) { i ->
             val u = uList[i]
-            accStep += ledgeStepAt[i] * 0.72f
-            // Steep vertical cliff tiers with slight flare near the grounded foot apron.
-            val gradual = steepDrop * (0.28f * u + 0.72f * u.pow(1.65f))
-            val tierR = (spec.topRatio + accStep + gradual).coerceIn(0.18f, 1.18f)
+            if (isLip[i]) tierGroup++
+            accStep += ledgeStepAt[i] * 0.65f
+            // Slender concave-stepped taper: stays slim on the upper spire, flares gracefully at the foot.
+            val gradual = steepDrop * (0.20f * u + 0.80f * u.pow(1.85f))
+            val tierR = (spec.topRatio + accStep + gradual).coerceIn(0.10f, 1.14f)
             val shelfBand = if (isLip[i]) 1f else if (isCrease[i]) 0.5f else 0f
-            RingDef(u, tierR, if (isCrease[i]) 1f else 0f, if (isLip[i]) 1f else 0f, shelfBand)
+            RingDef(u, tierR, if (isCrease[i]) 1f else 0f, if (isLip[i]) 1f else 0f, shelfBand, tierGroup)
         }
     }
 
@@ -652,63 +655,61 @@ internal object Mountains {
     }
 
     /** Evaluates one 3D point on [spec] at [ring] and azimuth [theta] (CCW from above). */
-    private fun evalCrag(spec: CragSpec, ring: RingDef, theta: Float, ringIdx: Int): EvalPoint {
+    private fun evalCrag(spec: CragSpec, ring: RingDef, theta: Float): EvalPoint {
         val u = ring.u
         val ca = cos(theta)
         val sa = -sin(theta)
         val seed = spec.noiseSeed
 
-        // Broken craggy crown profile (asymmetric fractured teeth & tilted caprock — never a smooth cone).
-        val crownNoise = Noise.ridged(ca * 3.4f + 4.2f, sa * 2.1f + seed * 0.13f, seed, 3)
-        val crownStep = if (ca > 0.18f) 0.05f else if (ca < -0.35f) -0.07f else 0.0f
+        // Broken jagged rock crown (asymmetric fractured teeth & tilted caprock — never a smooth cone).
+        val crownNoise = Noise.ridged(ca * 3.8f + 4.2f, sa * 2.3f + seed * 0.13f, seed, 3)
+        val crownStep = if (ca > 0.22f) 0.06f else if (ca < -0.30f) -0.08f else 0.0f
         val saddleCut = if (spec.saddleDip > 0f) {
             spec.saddleDip * (1f - min(1f, abs(ca) / 0.65f)).pow(1.35f)
         } else 0f
-        val crownTilt = (ca * spec.crownTiltX + sa * spec.crownTiltZ) * (1f - u).pow(1.5f)
-        val crownVar = (0.94f + 0.14f * (crownNoise - 0.5f) + crownStep - saddleCut).coerceIn(0.55f, 1.07f)
+        val crownTilt = (ca * spec.crownTiltX + sa * spec.crownTiltZ) * (1f - u).pow(1.4f)
+        val crownVar = (0.93f + 0.18f * (crownNoise - 0.5f) + crownStep - saddleCut).coerceIn(0.54f, 1.07f)
 
-        // Polygonal faceted cross-section: flattens arcs between angular rock corners so cliff faces are planar.
+        // Angular polygonal rock faces with crisp vertical ridge corners.
         val sector = TURN / spec.facets
         val shifted = theta + (seed % 31) * 0.19f
-        val localA = wrapAngle(shifted - kotlin.math.floor((shifted + sector * 0.5f) / sector) * sector)
-        val polyR = (1f / max(0.72f, cos(localA))).coerceAtMost(1.24f)
+        val localA = wrapAngle(shifted - floor((shifted + sector * 0.5f) / sector) * sector)
+        val polyR = (1f / max(0.74f, cos(localA))).coerceAtMost(1.20f)
         val faceted = Painter.mix(1f, polyR, spec.facetSharpness)
-        // Corner ridge highlight: 1 right on the sharp vertical facet corners, 0 in the flat face middle.
-        val cornerVal = Painter.step(0.52f, 0.96f, abs(localA) / (sector * 0.5f))
+        val cornerFrac = abs(localA) / (sector * 0.5f)
+        val cornerVal = Painter.step(0.56f, 0.96f, cornerFrac)
 
         // Deep narrow vertical joint clefts carving inward along the pillar walls.
         var cleftVal = 0f
         var cleftCut = 0f
-        val cleftEnv = Painter.step(0.0f, 0.09f, u) * Painter.step(1.0f, 0.80f, u)
+        val cleftEnv = Painter.step(0.0f, 0.07f, u) * Painter.step(1.0f, 0.80f, u)
         for (joint in spec.joints) {
             if (u < joint.startU) continue
-            val jEnv = Painter.step(joint.startU, joint.startU + 0.08f, u) * cleftEnv
+            val jEnv = Painter.step(joint.startU, joint.startU + 0.07f, u) * cleftEnv
             val aCenter = joint.angle + joint.drift * u
             val da = abs(wrapAngle(theta - aCenter))
             if (da < joint.halfWidth) {
-                // Crisp V-notch fracture profile (sharp crease at bottom, crisp shoulders at edges).
                 val v = 1f - da / joint.halfWidth
-                val notch = v.pow(1.25f) * jEnv
+                val notch = v.pow(1.15f) * jEnv
                 cleftVal = max(cleftVal, notch)
                 cleftCut = max(cleftCut, notch * joint.depth)
             }
         }
 
-        // Rock roughness (angular chiseled relief, restrained so planes stay readable and never noisy).
-        val rockNoise = Noise.ridged(ca * 2.1f + u * 1.4f + seed * 0.17f, sa * 2.1f - u * 1.1f, seed + 41, 2)
-        // Concave grounded apron only near the very bottom (u > 0.84) so the solid rock footprint stays compact.
-        val apron = 1f + 0.14f * Painter.step(0.84f, 1.0f, u)
-        val radialMod = (faceted * (0.90f + 0.16f * rockNoise) - cleftCut) * apron
+        // Organic angular crag modulation (fine rock undulation so planes look stone-carved, never flat boxes).
+        val rockNoise = Noise.ridged(ca * 2.6f + u * 1.8f + seed * 0.17f, sa * 2.6f - u * 1.3f, seed + 41, 2)
+        val apron = 1f + 0.15f * Painter.step(0.84f, 1.0f, u)
+        val radialMod = (faceted * (0.87f + 0.22f * rockNoise) - cleftCut).coerceAtLeast(0.32f) * apron
 
-        val ridgeSpan = spec.ridgeLen * 0.5f * (1f - 0.35f * u)
+        val ridgeSpan = spec.ridgeLen * 0.5f * (1f - 0.38f * u)
         val rx = spec.radiusX * ring.tierR * radialMod
         val rz = spec.radiusZ * ring.tierR * radialMod
-        var lx = ca * (ridgeSpan + rx * (1f - 0.15f * (1f - u)))
+        var lx = ca * (ridgeSpan + rx * (1f - 0.14f * (1f - u)))
         var lz = sa * rz
 
-        // Overhang / leaning slab shear (clean tilted strata without flipping faces).
+        // Overhang / leaning slab shear.
         if (spec.leanAmt > 0f) {
-            val lift = (1f - u).coerceAtLeast(0f).pow(1.12f)
+            val lift = (1f - u).coerceAtLeast(0f).pow(1.10f)
             val undercut = if (spec.character == Character.LEANING_CLIFF) {
                 val facingCliff = (ca * cos(spec.leanDir) + sa * sin(spec.leanDir)).coerceAtLeast(0f)
                 -facingCliff * spec.leanAmt * 0.36f * sin(u * PI.toFloat()).coerceAtLeast(0f).pow(1.25f)
@@ -717,14 +718,14 @@ internal object Mountains {
             lz += sin(spec.leanDir) * (spec.leanAmt * lift + undercut)
         }
 
-        // Ledge dipping tilt gives each rock shelf a natural geological dip angle instead of a flat pancake.
+        // Subtle geological dip tilt on each horizontal ledge.
         var ledgeDipY = 0f
         for (l in spec.ledges) {
-            val nearL = Painter.step(0.14f, 0.0f, abs(u - l.u))
+            val nearL = Painter.step(0.12f, 0.0f, abs(u - l.u))
             ledgeDipY += nearL * l.tilt * (ca * cos(l.tiltAngle) + sa * sin(l.tiltAngle)) * spec.height
         }
 
-        val yFrac = (1f - u).pow(0.98f)
+        val yFrac = (1f - u).pow(0.96f)
         val footEase = Painter.step(1.0f, 0.84f, u)
         val rawY = spec.height * (yFrac * Painter.mix(crownVar, 1f, u.pow(1.15f)) + crownTilt) + ledgeDipY * footEase
         val y = if (u >= 0.999f) -0.004f else (rawY * (1f - 0.90f * Painter.step(0.88f, 1.0f, u))).coerceAtLeast(-0.004f)
@@ -733,19 +734,21 @@ internal object Mountains {
         val wx = spec.ox + lx * cy + lz * sy
         val wz = spec.oz - lx * sy + lz * cy
 
-        val steepVal = if (ring.shelfBand > 0.6f) 0.15f else Painter.step(0.95f, 0.72f, u)
-        val edgeVal = max(cornerVal * (1f - cleftVal), ring.ledgeLip * 0.85f).coerceIn(0f, 1f)
-        return EvalPoint(wx, y, wz, cleftVal, edgeVal, steepVal, ring.ledgeCrease, ring.ledgeLip, ring.shelfBand, ringIdx)
+        val steepVal = if (ring.shelfBand > 0.6f) 0.12f else Painter.step(0.95f, 0.68f, u)
+        val edgeVal = max(cornerVal * (1f - cleftVal), ring.ledgeLip * 0.90f).coerceIn(0f, 1f)
+        // Mark vertical geological crease lines (sharp rock corners & deep cleft troughs) for selective normal splitting.
+        val creaseBreak = cornerFrac > 0.78f || cleftVal > 0.42f
+        return EvalPoint(wx, y, wz, cleftVal, edgeVal, steepVal, ring.ledgeCrease, ring.ledgeLip, ring.shelfBand, creaseBreak)
     }
 
     /**
-     * Paints one rock vertex in real mineral pigments:
-     * - Warm weathered ochre sandstone on the lower/mid rock
+     * Paints one rock vertex:
+     * - Warm mineral ochre sandstone below
      * - Malachite and azurite strictly as an upper mineral wash
      * - Deep ink-umber inside vertical clefts and undercut ledge creases
-     * - Pale warm dry-brush highlight on protruding edges and ledge lips
-     * - Rich mineral moss on horizontal ledge shelves and flat crown terraces
-     * - Far-side atmospheric bluing + dissolving foot mist tone
+     * - Pale light-catching dry-brush stone on vertical ridges and ledge lips
+     * - Lush dark-jade moss on horizontal ledge shelves and stepped shoulder crowns
+     * - Far-side atmospheric bluing + subtle dissolving foot mist tone
      */
     private fun paintVertex(
         p: EvalPoint,
@@ -757,77 +760,65 @@ internal object Mountains {
         out: FloatArray,
     ) {
         val hNorm = (p.y / max(peakH, 0.1f)).coerceIn(0f, 1f)
-        val n1 = Noise.cloud(p.x * 3.6f + 4f, p.y * 3.1f + 2f, p.z * 3.6f + spec.noiseSeed * 0.03f) - 0.5f
-        val n2 = Noise.cloud(p.x * 5.2f + 11f, p.y * 2.4f, p.z * 5.2f + spec.noiseSeed * 0.07f) - 0.5f
+        val n1 = Noise.cloud(p.x * 4.2f + 4f, p.y * 3.4f + 2f, p.z * 4.2f + spec.noiseSeed * 0.03f) - 0.5f
+        val n2 = Noise.cloud(p.x * 6.4f + 11f, p.y * 2.8f, p.z * 6.4f + spec.noiseSeed * 0.07f) - 0.5f
 
-        // 1. Base mineral rock: warm ochre sandstone below, subtle weathered stone variation across strata.
-        val rockTone = (0.50f + n1 * 0.55f + (p.edgeVal - 0.5f) * 0.24f).coerceIn(0f, 1f)
-        val strataBand = 0.5f + 0.5f * sin(hNorm * 19f + n1 * 2.4f + spec.noiseSeed * 0.11f)
-        val coolStoneW = Painter.step(0.45f, 0.85f, strataBand) * 0.28f
+        // 1. Warm weathered ochre mineral rock base below.
+        val rockTone = (0.48f + n1 * 0.60f + (p.edgeVal - 0.5f) * 0.26f).coerceIn(0f, 1f)
+        val strataBand = 0.5f + 0.5f * sin(hNorm * 22f + n1 * 2.6f + spec.noiseSeed * 0.11f)
+        val coolStoneW = Painter.step(0.50f, 0.88f, strataBand) * 0.24f
 
-        // 2. Malachite & azurite strictly as a mineral wash on the upper part (never coating the lower rock!).
+        // 2. Malachite & azurite strictly as a mineral wash on the upper part (warm ochre shines below).
         val washH = hNorm + n1 * 0.16f
-        val malachiteW = Painter.step(0.42f, 0.72f, washH) * (0.52f + 0.24f * (1f - p.steepVal * 0.45f))
-        val azuriteW = Painter.step(0.64f, 0.94f, washH + n2 * 0.14f) * 0.58f
+        val malachiteW = Painter.step(0.45f, 0.74f, washH) * (0.54f + 0.22f * (1f - p.steepVal * 0.45f))
+        val azuriteW = Painter.step(0.66f, 0.94f, washH + n2 * 0.14f) * 0.58f
 
-        // 3. Directional painterly texture modulation baked into rock strata:
-        //    steep faces get crisp diagonal axe-cut value steps; gentler lower slopes get fine vertical hemp-fibre lines.
-        val axePhase = (p.x * 8.5f + p.z * 8.5f) * 0.75f + p.y * 5.5f + spec.noiseSeed * 0.23f
-        val axeCut = Painter.step(0.54f, 0.82f, Noise.value(axePhase, p.y * 7.0f, p.z * 5.0f)) * p.steepVal * 0.24f
-        val hempPhase = Noise.ridged(p.x * 11f + p.z * 11f, p.y * 2.4f, spec.noiseSeed + 91, 2)
-        val hempStroke = Painter.step(0.62f, 0.88f, hempPhase) * (1f - p.steepVal * 0.65f) * 0.22f
+        // 3. Crisp baked painterly tonal grain (diagonal axe-cut facets on steep cliffs, fine hemp-fibre striations on slopes).
+        val axePhase = (p.x * 9.5f + p.z * 9.5f) * 0.72f + p.y * 6.2f + spec.noiseSeed * 0.23f
+        val axeCut = Painter.step(0.50f, 0.80f, Noise.value(axePhase, p.y * 7.5f, p.z * 5.5f)) * p.steepVal * 0.30f
+        val hempPhase = Noise.ridged(p.x * 13f + p.z * 13f, p.y * 2.6f, spec.noiseSeed + 91, 2)
+        val hempStroke = Painter.step(0.58f, 0.86f, hempPhase) * (1f - p.steepVal * 0.55f) * 0.28f
 
-        // 4. Dark ink in deep vertical clefts and right under ledge overhangs.
-        val cleftDark = (p.cleftVal * 0.78f + p.ledgeCrease * 0.48f).coerceIn(0f, 0.88f) * Painter.step(0.03f, 0.16f, hNorm)
+        // 4. Deep dark ink inside vertical clefts and right under ledge overhangs.
+        val cleftDark = (p.cleftVal * 0.88f + p.ledgeCrease * 0.54f).coerceIn(0f, 0.92f) * Painter.step(0.02f, 0.14f, hNorm)
 
-        // 5. Pale light-catching stone on protruding vertical ridges and sharp ledge lips.
-        val paleEdge = (p.edgeVal * 0.34f + p.ledgeLip * 0.24f).coerceIn(0f, 0.46f) * Painter.step(0.08f, 0.24f, hNorm)
+        // 5. Pale sunlit dry-brush stone along vertical ridge corners and crisp ledge lips.
+        val paleEdge = (p.edgeVal * 0.44f + p.ledgeLip * 0.32f).coerceIn(0f, 0.56f) * Painter.step(0.06f, 0.20f, hNorm)
 
-        // 6. Moss clinging to horizontal ledge shelves and crown terraces (never scattered on sheer walls!).
-        val flatUp = Painter.step(0.42f, 0.78f, nyHint)
-        val mossPatch = Painter.step(-0.18f, 0.28f, n2 + 0.14f)
+        // 6. Lush mineral moss clinging cleanly to horizontal ledge shelves and stepped shoulder crowns.
+        val flatUp = Painter.step(0.40f, 0.74f, nyHint)
+        val mossPatch = Painter.step(-0.24f, 0.24f, n2 + 0.18f)
         val mossW = if (isShelf || isCrown) {
-            ((0.55f + 0.35f * mossPatch) * Painter.step(0.08f, 0.22f, hNorm) * (1f - p.cleftVal * 0.6f)).coerceIn(0f, 0.86f)
+            ((0.68f + 0.28f * mossPatch) * Painter.step(0.06f, 0.18f, hNorm) * (1f - p.cleftVal * 0.55f)).coerceIn(0f, 0.92f)
         } else {
-            (flatUp * mossPatch * 0.48f * Painter.step(0.14f, 0.30f, hNorm)).coerceIn(0f, 0.55f)
+            (flatUp * mossPatch * 0.58f * Painter.step(0.10f, 0.24f, hNorm)).coerceIn(0f, 0.65f)
         }
 
-        // 7. Air: far side of the peak (negative local z + rear pillar bias) turns paler and bluer;
-        //    very foot softens into rising mist so no harsh dark seam meets the ground or water.
-        val farSide = (Painter.step(0.42f, -0.48f, p.z) * 0.72f + spec.farBias * 0.48f).coerceIn(0f, 1f)
-        val farAirW = farSide * (0.20f + 0.22f * Painter.step(0.15f, 0.85f, hNorm))
-        val footMistW = Painter.step(0.18f, 0.0f, hNorm) * 0.52f
+        // 7. Air: far side of each peak & rear pillars shift clearly paler and bluer; foot softens gently into low mist.
+        val farSide = (Painter.step(0.32f, -0.36f, p.z) * 0.72f + spec.farBias * 0.56f).coerceIn(0f, 1f)
+        val farAirW = farSide * (0.24f + 0.26f * Painter.step(0.12f, 0.85f, hNorm))
+        val footMistW = Painter.step(0.11f, 0.0f, hNorm) * 0.28f
 
         for (k in 0..2) {
-            // Warm ochre mineral rock base.
             var c = Painter.mix(ROCK_OCHRE_MID[k], ROCK_OCHRE_WARM[k], rockTone)
             c = Painter.mix(c, ROCK_STONE_COOL[k], coolStoneW)
 
-            // Delicate upper mineral wash of malachite then azurite (warm rock still breathes underneath).
-            val mal = Painter.mix(MALACHITE_DEEP[k], MALACHITE[k], 0.45f + 0.38f * p.edgeVal + n2 * 0.25f)
+            val mal = Painter.mix(MALACHITE_DEEP[k], MALACHITE[k], 0.42f + 0.40f * p.edgeVal + n2 * 0.25f)
             c = Painter.mix(c, mal, malachiteW)
-            val az = Painter.mix(AZURITE_DEEP[k], AZURITE[k], 0.42f + 0.38f * p.edgeVal + n1 * 0.22f)
+            val az = Painter.mix(AZURITE_DEEP[k], AZURITE[k], 0.40f + 0.40f * p.edgeVal + n1 * 0.22f)
             c = Painter.mix(c, az, azuriteW)
 
-            // Moss on horizontal ledges and stepped shoulders.
-            val mossCol = Painter.mix(MOSS_DEEP[k], Painter.mix(MOSS_LEDGE[k], MOSS_WARM[k], 0.45f + n1 * 0.4f), 0.55f + 0.35f * p.edgeVal)
+            val mossCol = Painter.mix(MOSS_DEEP[k], Painter.mix(MOSS_LEDGE[k], MOSS_WARM[k], 0.40f + n1 * 0.4f), 0.52f + 0.36f * p.edgeVal)
             c = Painter.mix(c, mossCol, mossW)
 
-            // Pale light-catching edges along vertical joint corners and ledge lips.
-            c = Painter.mix(c, ROCK_PALE_EDGE[k], paleEdge * (1f - mossW * 0.6f))
-
-            // Baked axe-cut & hemp-fibre tonal grain.
+            c = Painter.mix(c, ROCK_PALE_EDGE[k], paleEdge * (1f - mossW * 0.65f))
             c = Painter.mix(c, CLEFT_UMBER[k], axeCut)
             c = Painter.mix(c, CLEFT_INK[k], hempStroke)
 
-            // Deep dark ink inside vertical clefts & undercut creases (softer on the far airy side).
-            val creviceCol = Painter.mix(CLEFT_UMBER[k], CLEFT_INK[k], 0.45f + 0.40f * hNorm)
-            c = Painter.mix(c, creviceCol, cleftDark * (1f - farSide * 0.38f))
+            val creviceCol = Painter.mix(CLEFT_UMBER[k], CLEFT_INK[k], 0.50f + 0.38f * hNorm)
+            c = Painter.mix(c, creviceCol, cleftDark * (1f - farSide * 0.42f))
 
-            // Far side aerial bluing (paler and bluer than near face for monumental scale).
             c = Painter.mix(c, AIR_BLUE[k], farAirW)
-
-            // Soft pale foot dissolving into ground mist.
             c = Painter.mix(c, FOOT_MIST_TINT[k], footMistW)
 
             out[k] = c.coerceIn(0f, 1f)
@@ -835,20 +826,18 @@ internal object Mountains {
     }
 
     /**
-     * Builds one closed rock pillar using **split hard-edge faceted quads** across vertical ridges,
-     * deep clefts, horizontal ledge shelves, and the broken rocky crown. Splitting vertices per
-     * structural strip/quad prevents Gouraud normal-averaging from turning sharp rock faces into
-     * smooth plastic cones, while `Contours.of` welds coincident positions for watertight outlines.
+     * Builds one closed sculpted rock pillar with **selective geological creasing**:
+     * - Smooth vertex sharing vertically along each cliff tier and across unbroken rock faces (no
+     *   boxy Minecraft grid lines!),
+     * - Sharp hard-edge vertex splits across every horizontal ledge shelf, vertical joint corner,
+     *   deep cleft, and broken crown so sun-facing and shadow-facing cliff planes break cleanly.
      */
-    private fun MeshBuffer.buildFacetedCragMesh(skin: Skin, peakH: Float) {
+    private fun MeshBuffer.buildSculptedCragMesh(skin: Skin, peakH: Float) {
         val spec = skin.spec
         val rings = skin.rings
         val sides = skin.sides
         val grid = skin.grid
-        val colA = FloatArray(3)
-        val colB = FloatArray(3)
-        val colC = FloatArray(3)
-        val colD = FloatArray(3)
+        val col = FloatArray(3)
 
         fun faceNormalY(a: EvalPoint, b: EvalPoint, c: EvalPoint): Float {
             val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
@@ -860,46 +849,86 @@ internal object Mountains {
             return ny / len
         }
 
-        // 1. Side cliff walls and horizontal ledge shelves: emit each rock facet quad with its own
-        // crisp normals (split across horizontal ledges and across vertical cliff columns so sun-facing
-        // and shadow-facing facets break sharply like real fractured stone!).
-        for (i in 0 until rings) {
-            val isShelf = skin.ringDefs[i].ledgeCrease > 0.5f && skin.ringDefs[i + 1].ledgeLip > 0.5f
-            for (s in 0 until sides) {
-                val t = (s + 1) % sides
-                val upS = grid[i][s]
-                val upT = grid[i][t]
-                val loS = grid[i + 1][s]
-                val loT = grid[i + 1][t]
-                val ny = faceNormalY(upS, loS, loT)
-                val shelfHere = isShelf || ny > 0.52f
-
-                paintVertex(upS, spec, peakH, ny, shelfHere, false, colA)
-                paintVertex(loS, spec, peakH, ny, shelfHere, false, colB)
-                paintVertex(loT, spec, peakH, ny, shelfHere, false, colC)
-                paintVertex(upT, spec, peakH, ny, shelfHere, false, colD)
-
-                color(colA[0], colA[1], colA[2]); val va = vertex(upS.x, upS.y, upS.z)
-                color(colB[0], colB[1], colB[2]); val vb = vertex(loS.x, loS.y, loS.z)
-                color(colC[0], colC[1], colC[2]); val vc = vertex(loT.x, loT.y, loT.z)
-                color(colD[0], colD[1], colD[2]); val vd = vertex(upT.x, upT.y, upT.z)
-
-                if ((i and 1) == 0) {
-                    triangle(va, vb, vc)
-                    triangle(va, vc, vd)
-                } else {
-                    triangle(va, vb, vd)
-                    triangle(vd, vb, vc)
-                }
+        // Find azimuth seams where vertical rock corners or deep vertical clefts require a sharp normal break.
+        val seam = BooleanArray(sides) { s -> grid[min(2, rings)][s].creaseBreak || grid[min(rings / 2, rings)][s].creaseBreak }
+        // Group consecutive azimuth columns between seams into smooth curved cliff faces.
+        val runs = ArrayList<IntArray>()
+        var start = (0 until sides).firstOrNull { seam[it] } ?: 0
+        var cur = start
+        var visited = 0
+        while (visited < sides) {
+            val cols = ArrayList<Int>()
+            cols.add(cur)
+            var next = (cur + 1) % sides
+            visited++
+            while (visited < sides && !seam[next]) {
+                cols.add(next)
+                next = (next + 1) % sides
+                visited++
             }
+            cols.add(next) // right boundary column of this rock face
+            runs.add(cols.toIntArray())
+            cur = next
         }
 
-        // 2. Broken faceted rocky crown cap (split from side walls so top faces catch sky light & moss cleanly).
+        // Group consecutive ring bands: horizontal ledge shelves get their own dedicated strip;
+        // cliff walls between shelves share vertices vertically so cliff faces stay tall and organic.
+        var r = 0
+        while (r < rings) {
+            val isShelfBand = skin.ringDefs[r].ledgeCrease > 0.5f && skin.ringDefs[r + 1].ledgeLip > 0.5f
+            val rStart = r
+            var rEnd = r + 1
+            if (!isShelfBand) {
+                while (rEnd < rings && !(skin.ringDefs[rEnd].ledgeCrease > 0.5f && skin.ringDefs[rEnd + 1].ledgeLip > 0.5f)) {
+                    rEnd++
+                }
+            }
+            val rowCount = rEnd - rStart + 1
+
+            for (cols in runs) {
+                val colCount = cols.size
+                val verts = Array(rowCount) { IntArray(colCount) }
+                for (ri in 0 until rowCount) {
+                    val gr = rStart + ri
+                    for (ci in 0 until colCount) {
+                        val s = cols[ci]
+                        val pt = grid[gr][s]
+                        val ny = if (isShelfBand) 0.82f else {
+                            val rA = min(gr, rings - 1)
+                            val sB = (s + 1) % sides
+                            faceNormalY(grid[rA][s], grid[rA + 1][s], grid[rA + 1][sB])
+                        }
+                        paintVertex(pt, spec, peakH, ny, isShelfBand || ny > 0.54f, false, col)
+                        color(col[0], col[1], col[2])
+                        verts[ri][ci] = vertex(pt.x, pt.y, pt.z)
+                    }
+                }
+                for (ri in 0 until rowCount - 1) {
+                    val gr = rStart + ri
+                    for (ci in 0 until colCount - 1) {
+                        val va = verts[ri][ci]
+                        val vd = verts[ri][ci + 1]
+                        val vb = verts[ri + 1][ci]
+                        val vc = verts[ri + 1][ci + 1]
+                        if ((gr and 1) == 0) {
+                            triangle(va, vb, vc)
+                            triangle(va, vc, vd)
+                        } else {
+                            triangle(va, vb, vd)
+                            triangle(vd, vb, vc)
+                        }
+                    }
+                }
+            }
+            r = rEnd
+        }
+
+        // Broken faceted rocky crown cap (split cleanly from side walls so top catches light & moss).
         val topRing = IntArray(sides)
         for (s in 0 until sides) {
             val pt = grid[0][s]
-            paintVertex(pt, spec, peakH, nyHint = 0.88f, isShelf = false, isCrown = true, colA)
-            color(colA[0], colA[1], colA[2])
+            paintVertex(pt, spec, peakH, nyHint = 0.88f, isShelf = false, isCrown = true, col)
+            color(col[0], col[1], col[2])
             topRing[s] = vertex(pt.x, pt.y, pt.z)
         }
         val half = sides / 2
@@ -918,17 +947,17 @@ internal object Mountains {
             }
         }
 
-        // 3. Paper-thin closed base cap at y = -0.004f preserving strictly positive closed signed volume.
+        // Paper-thin closed base cap at y = -0.004f preserving strictly positive closed signed volume.
         val footRing = IntArray(sides)
         for (s in 0 until sides) {
             val pt = grid[rings][s]
-            paintVertex(pt, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, colA)
-            color(colA[0], colA[1], colA[2])
+            paintVertex(pt, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, col)
+            color(col[0], col[1], col[2])
             footRing[s] = vertex(pt.x, pt.y, pt.z)
         }
-        val footCenter = EvalPoint(spec.ox, -0.004f, spec.oz, 0f, 0f, 0f, 0f, 0f, 0f, rings)
-        paintVertex(footCenter, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, colA)
-        color(colA[0], colA[1], colA[2])
+        val footCenter = EvalPoint(spec.ox, -0.004f, spec.oz, 0f, 0f, 0f, 0f, 0f, 0f, false)
+        paintVertex(footCenter, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, col)
+        color(col[0], col[1], col[2])
         val bottom = vertex(spec.ox, -0.004f, spec.oz)
         for (s in 0 until sides) {
             val t = (s + 1) % sides
@@ -937,138 +966,191 @@ internal object Mountains {
     }
 
     /**
-     * Lays Chinese painter's *cunfa* texture strokes directly on the triangulated faces of [skin]:
-     * - Steep cliff faces: **axe-cut strokes (*fupi cun*)** — broad chisel-edged diagonal patches
-     *   sharp on the leading cut and tapering across the facet.
-     * - Gentler flanks and lower slopes: **hemp-fibre strokes (*pima cun*)** — long parallel
-     *   slender strokes running down the slope grain.
-     * Emitted into `solid(line = 0f)` so they face outward, catch world lighting, share the single
-     * rock draw call, and stay strictly inside the rock silhouette.
+     * Lays coherent diagonal sheaves of **axe-cut strokes (*fupi cun*)** on steep rock faces:
+     * each stroke is a bold, sharp-edged chisel brush mark sampled directly onto the exact rock
+     * triangles, dark on its leading cut edge and fading cleanly into stone across the stroke.
      */
-    private fun MeshBuffer.addCunfaStrokes(skin: Skin, count: Int, d: Dice) {
-        val rings = skin.rings
-        val sides = skin.sides
-        val grid = skin.grid
-        if (rings < 3 || sides < 6) return
+    private fun MeshBuffer.addAxeCutSheaves(skin: Skin, sheaves: Int, d: Dice) {
+        if (sheaves <= 0) return
         val nrm = FloatArray(3)
         val cDark = FloatArray(3)
-        val cFade = FloatArray(3)
+        val cMid = FloatArray(3)
+        val spec = skin.spec
 
-        fun faceBasis(a: EvalPoint, b: EvalPoint, c: EvalPoint, outN: FloatArray): Boolean {
-            val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
-            val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
-            val nx = uy * vz - uz * vy
-            val ny = uz * vx - ux * vz
-            val nz = ux * vy - uy * vx
-            val len = sqrt(nx * nx + ny * ny + nz * nz)
-            if (len < 1e-5f) return false
-            outN[0] = nx / len; outN[1] = ny / len; outN[2] = nz / len
-            return true
-        }
-
-        for (n in 0 until count) {
-            val i = 1 + (d.next() * (rings - 2)).toInt().coerceIn(0, rings - 3)
-            val s = (d.next() * sides).toInt().coerceIn(0, sides - 1)
-            val t = (s + 1) % sides
-            val upS = grid[i][s]; val upT = grid[i][t]
-            val loS = grid[i + 1][s]; val loT = grid[i + 1][t]
-            // Skip flat horizontal moss ledges and very low ground-buried foot quads.
-            if (skin.ringDefs[i].ledgeCrease > 0.5f && skin.ringDefs[i + 1].ledgeLip > 0.5f) continue
-            val midY = (upS.y + loS.y + upT.y + loT.y) * 0.25f
-            if (midY < 0.11f) continue
-            if (!faceBasis(upS, loS, loT, nrm)) continue
-            if (nrm[1] > 0.58f) continue // horizontal shelf — moss belongs here, not axe cuts
-
-            val isSteep = nrm[1] < 0.30f && midY > 0.20f
-            // Soften strokes on the far airy side of the peak so near faces stay crisp and far faces recede.
-            val midZ = (upS.z + loS.z + upT.z + loT.z) * 0.25f
-            val farFade = (Painter.step(0.35f, -0.45f, midZ) * 0.60f + skin.spec.farBias * 0.45f).coerceIn(0f, 0.78f)
-            val baseInk = if (isSteep) {
-                if (midY < 0.52f) INK_AXE_WARM else INK_AXE
-            } else INK_HEMP
-            for (k in 0..2) {
-                cDark[k] = Painter.mix(baseInk[k], AIR_BLUE[k], farFade * 0.65f)
-                cFade[k] = Painter.mix(
-                    Painter.mix(ROCK_OCHRE_MID[k], MALACHITE_DEEP[k], Painter.step(0.45f, 0.78f, midY)),
-                    AIR_BLUE[k],
-                    farFade * 0.55f,
-                )
-            }
-
-            // Bilinear point inside this rock quad, lifted slightly along the exact face normal.
-            fun quadPt(fu: Float, fv: Float): FloatArray {
-                val u1 = fu.coerceIn(0.06f, 0.94f)
-                val v1 = fv.coerceIn(0.06f, 0.94f)
-                val tx = upS.x + (upT.x - upS.x) * u1
-                val ty = upS.y + (upT.y - upS.y) * u1
-                val tz = upS.z + (upT.z - upS.z) * u1
-                val bx = loS.x + (loT.x - loS.x) * u1
-                val by = loS.y + (loT.y - loS.y) * u1
-                val bz = loS.z + (loT.z - loS.z) * u1
-                return floatArrayOf(
-                    tx + (bx - tx) * v1 + nrm[0] * STROKE_LIFT,
-                    ty + (by - ty) * v1 + nrm[1] * STROKE_LIFT,
-                    tz + (bz - tz) * v1 + nrm[2] * STROKE_LIFT,
-                )
-            }
-
-            if (isSteep) {
-                // Axe-cut stroke (fupi cun): broad diagonal chisel quad, sharp dark cut on one edge,
-                // tapering to stone on the opposite side.
-                val u0 = d.range(0.10f, 0.42f)
-                val u1 = (u0 + d.range(0.32f, 0.52f)).coerceAtMost(0.92f)
-                val v0 = d.range(0.08f, 0.34f)
-                val v1 = (v0 + d.range(0.40f, 0.62f)).coerceAtMost(0.92f)
-                val slant = d.range(0.12f, 0.26f) * if ((n and 1) == 0) 1f else -1f
-
-                val pA = quadPt(u0, v0)
-                val pB = quadPt((u0 + slant).coerceIn(0.08f, 0.90f), v1)
-                val pC = quadPt((u1 + slant * 0.7f).coerceIn(0.12f, 0.94f), (v1 - 0.12f).coerceAtLeast(v0 + 0.16f))
-                val pD = quadPt(u1, (v0 + 0.14f).coerceAtMost(v1 - 0.10f))
-
-                // Ensure outward winding matches the host quad normal nrm.
-                val e1x = pB[0] - pA[0]; val e1y = pB[1] - pA[1]; val e1z = pB[2] - pA[2]
-                val e2x = pC[0] - pA[0]; val e2y = pC[1] - pA[1]; val e2z = pC[2] - pA[2]
-                val cx = e1y * e2z - e1z * e2y; val cy = e1z * e2x - e1x * e2z; val cz = e1x * e2y - e1y * e2x
-                val flip = cx * nrm[0] + cy * nrm[1] + cz * nrm[2] < 0f
-
-                color(cDark[0], cDark[1], cDark[2]); val va = vertex(pA[0], pA[1], pA[2])
-                color(cDark[0], cDark[1], cDark[2]); val vb = vertex(pB[0], pB[1], pB[2])
-                color(cFade[0], cFade[1], cFade[2]); val vc = vertex(pC[0], pC[1], pC[2])
-                color(cFade[0], cFade[1], cFade[2]); val vd = vertex(pD[0], pD[1], pD[2])
-                if (!flip) {
-                    triangle(va, vb, vc); triangle(va, vc, vd)
-                } else {
-                    triangle(va, vc, vb); triangle(va, vd, vc)
-                }
+        for (sh in 0 until sheaves) {
+            // Anchor sheaves along vertical joint flanks and steep front/side cliff walls.
+            val baseA = if (spec.joints.isNotEmpty() && sh % 2 == 0) {
+                val j = spec.joints[sh % spec.joints.size]
+                j.angle + (if (sh % 4 < 2) 1f else -1f) * (j.halfWidth * 0.85f + d.range(0.05f, 0.22f))
             } else {
-                // Hemp-fibre strokes (pima cun): pair of slender parallel fibrous brush strokes flowing down the slope.
-                val uBase = d.range(0.18f, 0.72f)
-                val slant = d.range(-0.14f, 0.14f)
-                for (fiber in 0..1) {
-                    val uc = (uBase + (fiber - 0.5f) * 0.18f).coerceIn(0.14f, 0.86f)
-                    val hw = 0.042f
-                    val p0 = quadPt(uc, 0.08f)
-                    val p1L = quadPt(uc + slant * 0.5f - hw, 0.48f)
-                    val p1R = quadPt(uc + slant * 0.5f + hw, 0.48f)
-                    val p2 = quadPt(uc + slant, 0.92f)
+                -PI.toFloat() * 0.5f + d.range(-1.9f, 1.9f)
+            }
+            val baseU = d.range(0.14f, 0.62f)
+            val slantDir = if (sh % 2 == 0) 1f else -1f
+            val marks = 2 + (d.next() * 2f).toInt() // 2–3 grouped parallel chisel cuts per sheaf
 
-                    val e1x = p1L[0] - p0[0]; val e1y = p1L[1] - p0[1]; val e1z = p1L[2] - p0[2]
-                    val e2x = p1R[0] - p0[0]; val e2y = p1R[1] - p0[1]; val e2z = p1R[2] - p0[2]
-                    val cx = e1y * e2z - e1z * e2y; val cy = e1z * e2x - e1x * e2z; val cz = e1x * e2y - e1y * e2x
-                    val flip = cx * nrm[0] + cy * nrm[1] + cz * nrm[2] < 0f
+            for (m in 0 until marks) {
+                val u0 = (baseU + m * d.range(0.055f, 0.085f) + d.range(-0.015f, 0.015f)).coerceIn(0.08f, 0.72f)
+                val uLen = d.range(0.075f, 0.135f)
+                val u1 = (u0 + uLen).coerceAtMost(0.82f)
+                val a0 = baseA + m * slantDir * 0.06f + d.range(-0.04f, 0.04f)
+                val aSpan = slantDir * d.range(0.16f, 0.30f)
 
-                    color(cFade[0], cFade[1], cFade[2]); val v0 = vertex(p0[0], p0[1], p0[2])
-                    color(cDark[0], cDark[1], cDark[2]); val vL = vertex(p1L[0], p1L[1], p1L[2])
-                    color(cDark[0], cDark[1], cDark[2]); val vR = vertex(p1R[0], p1R[1], p1R[2])
-                    color(cFade[0], cFade[1], cFade[2]); val v2 = vertex(p2[0], p2[1], p2[2])
-                    if (!flip) {
-                        triangle(v0, vL, vR); triangle(vL, v2, vR)
+                val pTop = onSkin(skin, u0, a0, nrm)
+                if (pTop[1] < 0.16f || nrm[1] > 0.42f) continue
+                val nTop = nrm.copyOf()
+                val pBot = onSkin(skin, u1, a0 + aSpan * 0.45f, nrm)
+                val pSideT = onSkin(skin, (u0 + uLen * 0.30f).coerceAtMost(0.84f), a0 + aSpan, nrm)
+                val pSideB = onSkin(skin, (u1 + uLen * 0.18f).coerceAtMost(0.86f), a0 + aSpan * 1.15f, nrm)
+
+                // Soften strokes on the far airy side so near cliffs stay bold and far cliffs recede.
+                val farFade = (Painter.step(0.32f, -0.36f, pTop[2]) * 0.65f + spec.farBias * 0.50f).coerceIn(0f, 0.80f)
+                val inkBase = if (pTop[1] < 0.50f) INK_AXE_WARM else INK_AXE
+                val stoneBase = if (pTop[1] < 0.52f) ROCK_OCHRE_MID else MALACHITE_DEEP
+                for (k in 0..2) {
+                    cDark[k] = Painter.mix(inkBase[k], AIR_BLUE[k], farFade * 0.62f)
+                    cMid[k] = Painter.mix(Painter.mix(inkBase[k], stoneBase[k], 0.52f), AIR_BLUE[k], farFade * 0.65f)
+                }
+
+                fun lift(pt: FloatArray, n: FloatArray) = floatArrayOf(
+                    pt[0] + n[0] * STROKE_LIFT,
+                    pt[1] + n[1] * STROKE_LIFT,
+                    pt[2] + n[2] * STROKE_LIFT,
+                )
+                val a = lift(pTop, nTop)
+                val b = lift(pBot, nTop)
+                val c = lift(pSideB, nrm)
+                val e = lift(pSideT, nrm)
+
+                // Ensure outward winding matches the cliff normal.
+                val e1x = b[0] - a[0]; val e1y = b[1] - a[1]; val e1z = b[2] - a[2]
+                val e2x = c[0] - a[0]; val e2y = c[1] - a[1]; val e2z = c[2] - a[2]
+                val cx = e1y * e2z - e1z * e2y; val cy = e1z * e2x - e1x * e2z; val cz = e1x * e2y - e1y * e2x
+                val flip = cx * nTop[0] + cy * nTop[1] + cz * nTop[2] < 0f
+
+                color(cDark[0], cDark[1], cDark[2]); val va = vertex(a[0], a[1], a[2])
+                color(cDark[0], cDark[1], cDark[2]); val vb = vertex(b[0], b[1], b[2])
+                color(cMid[0], cMid[1], cMid[2]); val vc = vertex(c[0], c[1], c[2])
+                color(cMid[0], cMid[1], cMid[2]); val ve = vertex(e[0], e[1], e[2])
+                if (!flip) {
+                    triangle(va, vb, vc); triangle(va, vc, ve)
+                } else {
+                    triangle(va, vc, vb); triangle(va, ve, vc)
+                }
+            }
+        }
+    }
+
+    /**
+     * Lays long flowing parallel bundles of **hemp-fibre strokes (*pima cun*)** running down the
+     * gentler lower slopes and terraced shoulders of [skin].
+     */
+    private fun MeshBuffer.addHempFibreBundles(skin: Skin, bundles: Int, d: Dice) {
+        if (bundles <= 0) return
+        val cDark = FloatArray(3)
+        val cTip = FloatArray(3)
+        val spec = skin.spec
+
+        for (bIdx in 0 until bundles) {
+            val baseA = -PI.toFloat() * 0.5f + d.range(-2.1f, 2.1f)
+            val drift = d.range(-0.18f, 0.18f)
+            val strands = 3
+            for (k in 0 until strands) {
+                val a0 = baseA + (k - 1) * d.range(0.085f, 0.125f)
+                val u0 = d.range(0.46f, 0.62f) + k * 0.025f
+                val u1 = (u0 + d.range(0.24f, 0.34f)).coerceAtMost(0.89f)
+                val steps = 3
+                val pts = Array(steps + 1) { FloatArray(3) }
+                val nrms = Array(steps + 1) { FloatArray(3) }
+                var valid = true
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val u = Painter.mix(u0, u1, t)
+                    val a = a0 + drift * t
+                    pts[i] = onSkin(skin, u, a, nrms[i])
+                    if (pts[i][1] < 0.06f) { valid = false; break }
+                }
+                if (!valid) continue
+
+                val farFade = (Painter.step(0.32f, -0.36f, pts[1][2]) * 0.62f + spec.farBias * 0.48f).coerceIn(0f, 0.78f)
+                for (ch in 0..2) {
+                    cDark[ch] = Painter.mix(INK_HEMP[ch], AIR_BLUE[ch], farFade * 0.62f)
+                    cTip[ch] = Painter.mix(ROCK_OCHRE_MID[ch], AIR_BLUE[ch], farFade * 0.60f)
+                }
+
+                val width = d.range(0.010f, 0.016f) * (spec.radiusX / 0.30f).coerceIn(0.7f, 1.3f)
+                var prevL = -1; var prevR = -1
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val prev = pts[max(0, i - 1)]; val next = pts[min(steps, i + 1)]
+                    val tx = next[0] - prev[0]; val ty = next[1] - prev[1]; val tz = next[2] - prev[2]
+                    val n = nrms[i]
+                    var sx = ty * n[2] - tz * n[1]
+                    var sy = tz * n[0] - tx * n[2]
+                    var sz = tx * n[1] - ty * n[0]
+                    val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-6f)
+                    val w = width * sin(t * PI.toFloat()).coerceAtLeast(0f) / sl
+                    sx *= w; sy *= w; sz *= w
+                    val px = pts[i][0] + n[0] * STROKE_LIFT
+                    val py = pts[i][1] + n[1] * STROKE_LIFT
+                    val pz = pts[i][2] + n[2] * STROKE_LIFT
+                    if (i == 0 || i == steps) {
+                        color(cTip[0], cTip[1], cTip[2])
+                        val tip = vertex(px, py, pz)
+                        if (i == steps && prevL >= 0) triangle(prevL, prevR, tip)
+                        prevL = tip; prevR = tip
                     } else {
-                        triangle(v0, vR, vL); triangle(vL, vR, v2)
+                        color(cDark[0], cDark[1], cDark[2])
+                        val l = vertex(px - sx, py - sy, pz - sz)
+                        val r = vertex(px + sx, py + sy, pz + sz)
+                        if (i == 1) {
+                            triangle(prevL, r, l)
+                        } else {
+                            triangle(prevL, prevR, r)
+                            triangle(prevL, r, l)
+                        }
+                        prevL = l; prevR = r
                     }
                 }
             }
+        }
+    }
+
+    /** Compact sculpted moss cushions hugging the uneven horizontal ledge lips of [skin]. */
+    private fun MeshBuffer.addLedgeMossTufts(skin: Skin, count: Int, d: Dice) {
+        val lipRings = skin.ringDefs.indices.filter { skin.ringDefs[it].ledgeLip > 0.5f }
+        if (lipRings.isEmpty()) return
+        val nrm = FloatArray(3)
+        val col = FloatArray(3)
+        val spec = skin.spec
+
+        for (i in 0 until count) {
+            val rIdx = lipRings[i % lipRings.size]
+            val u = skin.ringDefs[rIdx].u
+            val a = -PI.toFloat() * 0.5f + d.range(-1.8f, 1.8f)
+            val pt = onSkin(skin, u, a, nrm)
+            if (pt[1] < 0.14f) continue
+            val farFade = (Painter.step(0.32f, -0.36f, pt[2]) * 0.55f + spec.farBias * 0.45f).coerceIn(0f, 0.72f)
+            val baseMoss = if (i % 2 == 0) MOSS_LEDGE else MOSS_DEEP
+            for (k in 0..2) col[k] = Painter.mix(baseMoss[k], AIR_BLUE[k], farFade * 0.55f)
+
+            var ux = -nrm[2]; var uz = nrm[0]
+            val ul = hypot(ux, uz).coerceAtLeast(1e-4f)
+            ux /= ul; uz /= ul
+            val rx = d.range(0.022f, 0.042f)
+            val ry = rx * d.range(0.45f, 0.72f)
+            val cx = pt[0] + nrm[0] * (STROKE_LIFT + 0.004f)
+            val cy = pt[1] + ry * 0.25f
+            val cz = pt[2] + nrm[2] * (STROKE_LIFT + 0.004f)
+
+            // Low faceted moss cap facing upward and outward along the ledge edge.
+            color(col[0], col[1], col[2])
+            val vL = vertex(cx - ux * rx, cy - ry * 0.4f, cz - uz * rx)
+            val vR = vertex(cx + ux * rx, cy - ry * 0.4f, cz + uz * rx)
+            val vT = vertex(cx - nrm[0] * rx * 0.25f, cy + ry * 0.75f, cz - nrm[2] * rx * 0.25f)
+            val vF = vertex(cx + nrm[0] * rx * 0.35f, cy + ry * 0.15f, cz + nrm[2] * rx * 0.35f)
+            triangle(vL, vF, vT)
+            triangle(vF, vR, vT)
         }
     }
 
@@ -1195,7 +1277,7 @@ internal object Mountains {
         if (!skin.spec.drawn) b.sheet(
             PaintTexture.MIST,
             floatArrayOf(footPos[0], max(0.02f, footPos[1] - 0.04f), footPos[2] + 0.06f, footPos[0], footPos[1] + 0.24f, footPos[2] + 0.06f),
-            1f, 0f, 0.42f, MIST_WHITE, MIST_WHITE, 0.72f,
+            1f, 0f, 0.42f, MIST_WHITE, MIST_WHITE, 0.65f,
         )
     }
 
@@ -1248,67 +1330,66 @@ internal object Mountains {
         }
     }
 
-    /** A translucent bank of mist veiling the dissolving foot and lower clefts of a background mountain. */
+    /** Translucent valley mist veiling the dissolving foot of a background mountain. */
     private fun addMistBank(b: ItemBuilder, d: Dice, side: Float, level: Int) {
-        val count = b.pick(6, 4, 3, 2)
-        val bandY = d.range(0.12f, 0.22f)
-        val tilt = side * d.range(0.04f, 0.09f)
+        val count = b.pick(5, 4, 3, 2)
+        val bandY = d.range(0.10f, 0.18f)
+        val tilt = side * d.range(0.03f, 0.07f)
         for (i in 0 until count) {
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
-            val ang = f * 0.92f + d.range(-0.10f, 0.10f)
-            val dist = d.range(0.60f, 0.84f)
+            val ang = f * 0.90f + d.range(-0.10f, 0.10f)
+            val dist = d.range(0.56f, 0.78f)
             val x = sin(ang) * dist
             val z = cos(ang) * dist
-            val y = bandY + f * tilt + d.range(-0.03f, 0.04f)
-            val h = d.range(0.24f, 0.36f)
-            val w = d.range(0.68f, 0.96f)
+            val y = bandY + f * tilt + d.range(-0.02f, 0.03f)
+            val h = d.range(0.18f, 0.28f)
+            val w = d.range(0.58f, 0.84f)
             val sx = cos(ang); val sz = -sin(ang)
             b.sheet(
                 PaintTexture.MIST,
-                floatArrayOf(x, max(0.005f, y - h * 0.55f), z, x, y + h * 0.45f, z),
-                sx, sz, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.72f else 0.54f,
+                floatArrayOf(x, max(0.004f, y - h * 0.55f), z, x, y + h * 0.45f, z),
+                sx, sz, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.54f else 0.40f,
             )
         }
     }
 
-    /** Soft wispy mist tucked gently into the lower-mid clefts of a drawn peak (never ruler-straight bars). */
+    /** Delicate wisps of mountain breath tucked gently into the shadow cleft between pillars. */
     private fun addWaistMist(b: ItemBuilder, crags: List<CragSpec>, d: Dice, side: Float, level: Int) {
-        val count = b.pick(4, 3, 2, 1)
+        val count = b.pick(2, 2, 1, 0)
+        if (count == 0) return
         val bandY = d.range(0.24f, 0.34f)
-        val tilt = side * d.range(0.02f, 0.05f)
         for (i in 0 until count) {
-            val host = crags[i % min(3, crags.size)]
-            val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
-            val x = host.ox + f * 0.18f + d.range(-0.08f, 0.08f)
-            val z = host.oz + host.radiusZ * d.range(0.85f, 1.15f)
-            val y = (bandY + f * tilt + d.range(-0.04f, 0.05f)).coerceIn(0.14f, 0.40f)
-            val w = d.range(0.46f, 0.72f)
-            val h = d.range(0.11f, 0.17f)
+            val host = crags[i % min(2, crags.size)]
+            val x = host.ox + (if (i == 0) 0.10f else -0.14f) * side + d.range(-0.06f, 0.06f)
+            val z = host.oz + host.radiusZ * d.range(0.88f, 1.12f)
+            val y = (bandY + i * 0.05f + d.range(-0.03f, 0.03f)).coerceIn(0.16f, 0.42f)
+            val w = d.range(0.36f, 0.52f)
+            val h = d.range(0.06f, 0.10f)
             b.sheet(
                 PaintTexture.MIST,
                 floatArrayOf(x, max(0.005f, y - h * 0.50f), z, x, y + h * 0.50f, z),
-                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.34f else 0.26f,
+                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.20f else 0.15f,
             )
         }
     }
 
     /**
-     * Layered low mist enveloping the base of every pillar so the rock rises out of soft cloud
-     * and loses its foot in mist without expanding the peak's layout footprint.
+     * Low translucent mist hugging the very foot of the peak so the base dissolves gently into air
+     * while keeping the warm ochre lower cliffs and slopes crisp and visible.
      */
     private fun addFootMist(b: ItemBuilder, crags: List<CragSpec>, d: Dice, level: Int) {
-        val count = b.pick(7, 5, 4, 2)
-        val maxFoot = 0.96f
+        val count = b.pick(4, 3, 2, 2)
+        val maxFoot = 0.84f
         for (i in 0 until count) {
-            val host = crags[i % min(4, crags.size)]
+            val host = crags[i % min(3, crags.size)]
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
-            val x = (host.ox + f * host.radiusX * 0.75f + d.range(-0.10f, 0.10f)).coerceIn(-0.70f, 0.70f)
-            val z = (host.oz + host.radiusZ * d.range(0.75f, 1.25f)).coerceIn(-0.45f, 0.72f)
+            val x = (host.ox + f * host.radiusX * 0.85f + d.range(-0.08f, 0.08f)).coerceIn(-0.56f, 0.56f)
+            val z = (host.oz + host.radiusZ * d.range(0.85f, 1.25f)).coerceIn(-0.35f, 0.62f)
             val room = sqrt(max(0f, maxFoot * maxFoot - z * z)) - abs(x)
-            val width = min(d.range(0.56f, 0.88f), 2f * room)
-            if (width < 0.28f) continue
-            val h = d.range(0.16f, 0.28f)
-            val alpha = if (level < 3) d.range(0.46f, 0.62f) else 0.42f
+            val width = min(d.range(0.46f, 0.70f), 2f * room)
+            if (width < 0.24f) continue
+            val h = d.range(0.09f, 0.15f)
+            val alpha = if (level < 3) d.range(0.24f, 0.34f) else 0.22f
             b.sheet(PaintTexture.MIST, floatArrayOf(x, 0.004f, z, x, h, z), 1f, 0f, width, MIST_WHITE, MIST_WHITE, alpha)
         }
     }
