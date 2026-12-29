@@ -843,6 +843,7 @@ fun HomeStage(
                 held?.z ?: mix(from?.z ?: (c.z + DeskLayout.SEAL_Z), target.z),
                 pitch = 90f * share, roll = firstPress.rockDeg(),
             )
+            paperDeskProp.sealHome(share <= 0f && held == null)
             things.first.glow(firstPress.hover * 0.8f)
             things.second.entity.stand(
                 c.x + DeskLayout.SECOND_SEAL_X, c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * restingPress.hover,
@@ -1151,10 +1152,10 @@ fun HomeStage(
             worldSound.attachTo(homeRoot::addChild, worldController.rootEntity::addChild)
             paperProxy.attachTo { homeRoot.addChild(it) }
             delay(STEP_MS)
-            paperDeskProp.attachTo { homeRoot.addChild(it) }
+            paperDeskProp.attachTo(context) { homeRoot.addChild(it) }
             delay(STEP_MS)
             homeRoot.addChild(paperEntity)
-            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl())
+            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl(paperDeskProp.thingSkin))
             desk[0] = onDesk
             for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
             val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
