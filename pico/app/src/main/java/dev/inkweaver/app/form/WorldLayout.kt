@@ -103,8 +103,10 @@ class WorldLayout private constructor(
         /** Degrees that a house is turned from the person, so that a gable or a side wall is seen. */
         internal const val TURN_LEAST = 15f
         internal const val TURN_MOST = 50f
-        private const val VILLAGE_NEAR = 12f
+        private const val VILLAGE_NEAR = 11f
         private const val VILLAGE_FAR = 28f
+        /** The widest bearing at which a house of the village is set, so that all are in the first view. */
+        internal const val VILLAGE_VIEW = 0.65f
         /** Radians between two houses as the person sees them. */
         private const val APART = 0.14f
         /** Metres by which the third of three houses has to stand off the line of the other two. */
@@ -726,7 +728,9 @@ class WorldLayout private constructor(
                 items[i] = house.copy(yaw = toViewer + side * off)
             }
             if (loose.size > 1) {
-                frame(loose.minBy { fromStart(items[it].x, items[it].z) }, paths)
+                val nearest = loose.minBy { fromStart(items[it].x, items[it].z) }
+                // Above the clouds the meadow is small: no tree is moved there.
+                if (summit == null && abs(bearing(items[nearest])) <= 0.9f) frame(nearest, paths)
                 mist(loose.maxBy { fromStart(items[it].x, items[it].z) })
             }
         }
@@ -743,12 +747,15 @@ class WorldLayout private constructor(
                 val u = rank.toFloat() / (loose.size - 1)
                 val wanted = VILLAGE_NEAR * (VILLAGE_FAR / VILLAGE_NEAR).pow(u) + (dice.next() - 0.5f) * 2f
                 val own = atan2(house.x, VIEWER_Z - house.z)
-                fun at(turn: Int, step: Int): WorldItem {
-                    val bearing = own + 0.07f * (if (turn % 2 == 0) turn / 2 else -(turn + 1) / 2)
+                fun at(turn: Int, step: Int, view: Float): WorldItem {
+                    val bearing = (own + 0.07f * (if (turn % 2 == 0) turn / 2 else -(turn + 1) / 2)).coerceIn(-view, view)
                     val far = wanted + 0.8f * (if (step % 2 == 0) step / 2 else -(step + 1) / 2)
                     return house.copy(x = sin(bearing) * far, z = VIEWER_Z - cos(bearing) * far)
                 }
-                val places = sequence { for (turn in 0..24) for (step in 0..10) yield(at(turn, step)) }
+                // In the first view if it can be, anywhere round it if not.
+                val places = sequence {
+                    for (view in floatArrayOf(VILLAGE_VIEW, 0.9f, PI.toFloat())) for (turn in 0..24) for (step in 0..24) yield(at(turn, step, view))
+                }
                 fun free(it: WorldItem) = fits(it, moved = house) && clearOfPaths(it, paths) &&
                         (summit?.onTop(it.x, it.z, SkyPlan.foot(it)) ?: true) &&
                         items.none { other -> other !== house && other.kind in SkyPlan.BUILDINGS && hypot(it.x - other.x, it.z - other.z) < it.core + other.core } &&

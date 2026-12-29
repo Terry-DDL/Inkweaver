@@ -60,17 +60,22 @@ class VillageTest {
         var villages = 0
         var inRow = 0
         var deep = 0
+        var seen = 0
+        var stood = 0
         for (case in cases()) {
             // The houses the request asked for; above the clouds some stand out in the sea of cloud.
             val all = houses(WorldLayout.of(case.design, case.seed)).filter { !it.adrift && it.piece == 0 }
             if (all.size < 2) continue
             villages++
+            stood += all.size
+            seen += all.count { abs(atan2(it.x, WorldLayout.VIEWER_Z - it.z)) <= 0.91f }
             for (i in all.indices) for (j in 0 until i) for (k in 0 until j) if (WorldLayout.rowOf(all[i], all[j], all[k])) inRow++
             val far = all.map { WorldLayout.fromStart(it.x, it.z) }
             if (far.max() > far.min() * 1.35f) deep++
         }
         assertTrue("only $villages villages", villages >= 12)
         assertEquals("rows of three", 0, inRow)
+        assertTrue("$seen of $stood houses in the first view", seen * 10 >= stood * 8)
         assertTrue("$deep of $villages villages reach from near to far", deep * 10 >= villages * 8)
     }
 
