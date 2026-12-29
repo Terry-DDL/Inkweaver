@@ -16,6 +16,8 @@ class Contour(
     val extrudeVectors: FloatArray? = null,
     val refDistance: Float = 0f,
     val trueSize: Float = 0f,
+    /** How much each vertex faces the light, 0 to 1. */
+    val lit: FloatArray? = null,
 )
 
 object Contours {
@@ -134,6 +136,7 @@ object Contours {
         val baseCopy = if (trackDynamic) place.copyOf() else null
         val extrudeVecs = if (trackDynamic) FloatArray(count * 3) else null
         val invScale = 1f / worldScale.coerceAtLeast(0.05f)
+        val lit = FloatArray(count)
         for (i in 0 until count) {
             val o = i * 3
             val nx = unitN[o]; val ny = unitN[o + 1]; val nz = unitN[o + 2]
@@ -142,6 +145,7 @@ object Contours {
 
             // Thick below and in the shade; thin or broken in the light.
             val lightDot = nx * lx + ny * ly + nz * lz
+            lit[i] = smoothstep(-0.05f, 0.45f, lightDot)
             val below = smoothstep(0.20f, -0.62f, ny)
             val shade = smoothstep(0.30f, -0.55f, lightDot)
             val litTop = smoothstep(0.14f, 0.72f, lightDot) * smoothstep(-0.08f, 0.48f, ny)
@@ -188,7 +192,7 @@ object Contours {
             if (a == b || b == c || a == c || area(place, a, b, c) < 1e-9f) continue
             out[m++] = a; out[m++] = c; out[m++] = b
         }
-        return Contour(place, out.copyOf(m), baseCopy, extrudeVecs, refDistance ?: 0f, trueSize)
+        return Contour(place, out.copyOf(m), baseCopy, extrudeVecs, refDistance ?: 0f, trueSize, lit)
     }
 
     private fun addConcavity(a: Int, b: Int, place: FloatArray, unitN: FloatArray, sum: FloatArray, deg: IntArray) {

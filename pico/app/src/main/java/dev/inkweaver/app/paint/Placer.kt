@@ -24,7 +24,7 @@ internal fun contour(
     field: dev.inkweaver.app.form.SculptField? = null, isDetail: Boolean = false,
 ) {
     val c = Contours.of(positions, normals, indices, viewer, width, field = field, isDetail = isDetail, light = painter.light)
-    out.addPlain(c.positions, null, c.indices, painter.line(c.positions, LINE, viewer))
+    out.addPlain(c.positions, null, c.indices, painter.line(c.positions, LINE, viewer, c.lit))
 }
 
 /** Batches by texture and layer, in drawing order. */

@@ -87,13 +87,16 @@ internal object ContactShadows {
 
     /** The batch and its one deep, cool colour. Only alpha varies. */
     private class Stains(ground: Ground, palette: MoodPalette, private val land: Land, longCast: Boolean) {
+        /** A long evening shadow keeps its shape to its far end. */
+        val farFade = if (WorldLight.isDusk(palette)) 0.70f else 0.42f
+
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true, twoSided = true)
         private val dark = when (ground) {
             Ground.SNOW -> 0x4b6d96
             Ground.SAND -> 0x5d4228
             Ground.WATER -> 0x143840
             Ground.CLOUD -> 0x5b7294
-            else -> if (longCast && WorldLight.isDusk(palette)) 0x2a2862 else if (longCast) 0x244747 else 0x223824
+            else -> if (longCast && WorldLight.isDusk(palette)) 0x222a5c else if (longCast) 0x244747 else 0x223824
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -220,7 +223,7 @@ internal object ContactShadows {
                 val dist = if (foot.cells.isEmpty()) 0f else hypot(px - footCx, pz - footCz)
                 val distFade = if (longCast) {
                     val t = (dist / spanRaw).coerceIn(0f, 1f)
-                    Painter.mix(1f, 0.42f, t)
+                    Painter.mix(1f, out.farFade, t)
                 } else exp(-dist * 0.42f).coerceIn(0.22f, 1.0f)
                 val edge = min(min(gx, w - 1 - gx), min(gz, h - 1 - gz))
                 val borderFade = (edge / 2f).coerceIn(0f, 1f)

@@ -194,14 +194,33 @@ object WorldLight {
 }
 
 /** sRGB gains for low sunlight on meadow pigments, shared by the blades and the distant ground. */
-internal class MeadowLight private constructor(private val sun: FloatArray, private val shade: FloatArray = SHADE) {
-    fun gain(channel: Int, exposure: Float): Float = Painter.mix(shade[channel], sun[channel], exposure)
+internal class MeadowLight private constructor(
+    private val sun: FloatArray, private val shade: FloatArray = SHADE, private val honey: FloatArray? = null,
+) {
+    fun gain(channel: Int, exposure: Float): Float =
+        // In the evening light passes softly into shade, without an edge between them.
+        Painter.mix(shade[channel], sun[channel], if (honey == null) exposure else Painter.step(-0.35f, 1.35f, exposure))
+
+    /**
+     * In the evening, turns [amount] of the colour at [o] in [c] toward warm honey of the same lightness where the sun
+     * falls on it: green stays green in the shade and between the tips. Other hours are left as they are.
+     */
+    fun warm(c: FloatArray, o: Int, exposure: Float, amount: Float) {
+        val to = honey ?: return
+        val w = amount * Painter.step(0.2f, 1f, exposure)
+        val by = luma(c, o) / luma(to, 0)
+        for (k in 0..2) c[o + k] = Painter.mix(c[o + k], minOf(to[k] * by, 1f), w)
+    }
+
+    private fun luma(c: FloatArray, o: Int) = 0.2126f * c[o] + 0.7152f * c[o + 1] + 0.0722f * c[o + 2]
 
     companion object {
         private val SHADE = floatArrayOf(0.92f, 1.02f, 1.10f)
         private val DAWN = MeadowLight(floatArrayOf(1.21f, 1.14f, 0.96f))
-        /** Gold tips over blue violet: the evening parts light from shade more than any other hour. */
-        private val DUSK = MeadowLight(floatArrayOf(1.50f, 1.10f, 0.66f), floatArrayOf(0.74f, 0.80f, 1.16f))
+        /** Honey and copper on the tips, blue violet in the shade: the grass between them stays green. */
+        private val DUSK = MeadowLight(
+            floatArrayOf(1.12f, 1.04f, 0.84f), floatArrayOf(0.76f, 0.86f, 1.12f), honey = floatArrayOf(0.90f, 0.62f, 0.36f),
+        )
 
         fun forPalette(palette: MoodPalette): MeadowLight? = when (palette) {
             MoodPalette.DAWN -> DAWN
@@ -440,8 +459,11 @@ class Painter(
         mist(length(viewer[0] - positions[i * 3], viewer[1] - positions[i * 3 + 1], viewer[2] - positions[i * 3 + 2]))
     }
 
-    /** One plain colour, faded with distance. Used for contours. */
-    fun line(positions: FloatArray, color: FloatArray, viewer: FloatArray): Paint {
+    /**
+     * One plain colour, faded with distance. Used for contours. [lit] is how much each vertex of a contour faces the
+     * sun, 0 to 1; only the low evening sun draws its rim with it.
+     */
+    fun line(positions: FloatArray, color: FloatArray, viewer: FloatArray, lit: FloatArray? = null): Paint {
         val count = positions.size / 3
         val out = FloatArray(count * 4)
         val ink = FloatArray(count * 4)
@@ -452,7 +474,8 @@ class Painter(
             palette.water?.at(-dy / max(distance, 1e-6f), paper)
             palette.inkWater?.at(-dy / max(distance, 1e-6f), inkPaper)
             for (k in 0..2) {
-                out[i * 4 + k] = linear(mix(color[k], paper[k], mist))
+                val own = if (evening && lit != null) mix(DUSK_EDGE_SHADE[k], DUSK_EDGE[k], lit[i]) else color[k]
+                out[i * 4 + k] = linear(mix(own, paper[k], mist))
                 ink[i * 4 + k] = linear(mix(INK[k], inkPaper[k], mist))
             }
             out[i * 4 + 3] = 1f
@@ -463,11 +486,14 @@ class Painter(
 
     companion object {
         private val PAINTED_SKIN_SHADOW = floatArrayOf(0.80f, 0.87f, 0.88f)
-        private val DUSK_SKIN_SHADOW = floatArrayOf(0.72f, 0.74f, 0.94f)
+        private val DUSK_SKIN_SHADOW = floatArrayOf(0.68f, 0.72f, 0.96f)
         private val DUSK_SKIN_LIT = floatArrayOf(1.06f, 0.97f, 0.82f)
         private val DUSK_SHADOW = floatArrayOf(0.54f, 0.58f, 0.94f)
-        private val DUSK_LIT = floatArrayOf(1.42f, 1.12f, 0.74f)
-        private val DUSK_WARM = floatArrayOf(0.09f, 0.035f, -0.015f)
+        private val DUSK_LIT = floatArrayOf(1.30f, 1.00f, 0.78f)
+        private val DUSK_WARM = floatArrayOf(0.08f, 0.02f, -0.01f)
+        /** The evening's outline: a warm edge toward the sun, a cool dark one away from it. */
+        private val DUSK_EDGE = floatArrayOf(1.00f, 0.76f, 0.44f)
+        private val DUSK_EDGE_SHADE = floatArrayOf(0.11f, 0.12f, 0.27f)
         /**
          * The direction of a picture that has no world around it: single things, and the tones that a plant or a stone
          * holds in itself. A world has its own, from its [PlacePlan].

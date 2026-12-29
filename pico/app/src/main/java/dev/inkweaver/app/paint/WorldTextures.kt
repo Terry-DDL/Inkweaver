@@ -775,10 +775,14 @@ object WorldTextures {
                             val exposure = patches.sun(dx, dz)
                             for (k in 0..2) grown[k] *= meadow.gain(k, exposure)
                         }
-                        dryGroundSample(
+                        val pigment = floatArrayOf(
                             (0.50f + (0.24f - 0.50f) * ct) * grown[0],
                             (0.62f + (0.42f - 0.62f) * ct) * grown[1],
                             (0.40f + (0.30f - 0.40f) * ct) * grown[2],
+                        )
+                        if (meadow != null && patches != null) meadow.warm(pigment, 0, patches.sun(dx, dz), 0.22f)
+                        dryGroundSample(
+                            pigment[0], pigment[1], pigment[2],
                             (ton * 0.68f).coerceIn(0f, 0.78f),
                             fade + (1f - fade) * valleyHaze,
                             dx, dz,

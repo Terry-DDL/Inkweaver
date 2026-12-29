@@ -96,12 +96,13 @@ internal enum class SkyPanorama(
 
     /**
      * Colours this painting is multiplied by, from its top row to its lowest, at [GRADE_AT]; null leaves it as painted.
-     * The evening picture is grey mauve overhead: its upper sky is deepened, its horizon keeps its own light.
+     * The evening picture is grey mauve overhead: it is turned to slate blue there, with a band of rose over the honey
+     * of its horizon.
      */
-    val grade: IntArray? get() = if (this == DUSK) intArrayOf(0x5566b4, 0x7a84cc, 0xc4b2d4, 0xfbe2cc, 0xffffff) else null
+    val grade: IntArray? get() = if (this == DUSK) intArrayOf(0x80b8f4, 0x8cc0f0, 0xf4c4cc, 0xffe4b4, 0xffffff) else null
 
     companion object {
-        val GRADE_AT = floatArrayOf(0f, 0.40f, 0.66f, 0.84f, 1f)
+        val GRADE_AT = floatArrayOf(0f, 0.62f, 0.79f, 0.90f, 1f)
 
         /** Every world above the water has these skies, whatever its ground; storm, mist and snowfall have no painting. */
         fun of(mood: Mood, light: SkyLight, setting: Setting?): SkyPanorama? {

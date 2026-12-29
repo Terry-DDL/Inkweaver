@@ -9,6 +9,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * Five far ranges around the viewer, each progressively paler into the mist. Each range is a crowd of single
@@ -74,6 +75,7 @@ internal object Ridges {
         val full = range.height * look.height * place.horizonScale
         /** Mountains stay low toward the sun or moon, so that it is never hidden, and their rims there are warm. */
         val sunAz = place.sunAzimuth
+        val evening = WorldLight.isDusk(palette) && palette.water == null
 
         /** The sun warms the rims that face it; the moon only silvers them. */
         val rim = if (WorldLight.isNight(palette)) floatArrayOf(0.80f, 0.88f, 1.00f) else floatArrayOf(0.98f, 0.90f, 0.72f)
@@ -109,11 +111,22 @@ internal object Ridges {
                 val widthBias = when (character) { 0 -> 0.82f; 1 -> 1.12f; 2 -> 1.18f; else -> 0.96f }
                 val half = height * look.spread * widthBias * dice.range(0.9f, 1.25f) + full * look.spread * 0.18f
                 val lean = if (character == 3) dice.sign() * dice.range(0.14f, 0.24f) else dice.range(-0.04f, 0.04f)
-                mountains.add(Mountain(at, height, half, (dice.next() * 10000).toInt(), tops(character), character, lean))
+                val m = Mountain(at, height, half, (dice.next() * 10000).toInt(), tops(character), character, lean)
+                mountains.add(if (evening) underSun(m) else m)
             }
             // Tall ones stand behind low ones.
             mountains.sortByDescending { it.height }
             mountains.forEachIndexed { i, m -> cancel.check(); paint(m, range.radius * (1.04f - 0.08f * i / count)) }
+        }
+
+        /** [m], no taller than leaves the low evening sun free over it. */
+        fun underSun(m: Mountain): Mountain {
+            val middle = wrap(sunAz - m.at) * range.radius / m.half
+            val wide = (SkyCelestial.EVENING_DISC + 0.03f) * range.radius / m.half
+            val top = (0..8).maxOf { val u = middle + wide * (it / 4f - 1f); if (abs(u) > 1f) 0f else skyline(m, u) }
+            val free = SkyPlan.VIEWER_Y + range.radius * tan(SkyPanorama.DUSK.elevation - SkyCelestial.EVENING_DISC - 0.005f)
+            if (top * m.height <= free) return m
+            return Mountain(m.at, free / top, m.half, m.seed, m.tops, m.character, m.lean)
         }
 
         fun tops(character: Int): List<Top> {
