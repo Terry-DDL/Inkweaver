@@ -187,7 +187,7 @@ class ScrollDeskTest {
             when (random.nextInt(11)) {
                 0, 1 -> if (!inWorld) flow.take(if (random.nextBoolean()) flow.shelf.randomOrNull(random)?.id else null)
                 2, 3 -> if (there) draw()
-                9 -> if (!inWorld && sheetPanel(flow.step, false, 0f, false, false, flow.swift) == SheetPanel.UNSEEN && !flow.ended) {
+                9 -> if (!inWorld && !flow.sheetThere && (!flow.swift || flow.step == DeskStep.OPENING) && !flow.ended) {
                     // The pen lands on a sheet that is still on its way.
                     assertTrue(name, ink.beginStroke(PaperPoint(random.nextFloat() - 0.5f, 0f)))
                     flow.penDown()
@@ -250,6 +250,47 @@ class ScrollDeskTest {
         strokes = listOf(InkStroke(id = ++line, points = listOf(PaperPoint(0f, 0f)))),
         marks = if (sealed) listOf(SealMark(PaperSpot(0.5f, 0.5f), SealKind.SECOND)) else emptyList(),
     )
+
+    /** IW-473: even unseen the panel hides the land, so it may stand only where a sheet covers it wholly. */
+    @Test
+    fun thePanelStandsOnlyWhereASheetCoversItWholly() {
+        val random = Random(TestSeed.value)
+        val desk = ScrollDesk()
+        val seen = HashSet<DeskStep>()
+        repeat(6000) {
+            when (random.nextInt(60)) {
+                0 -> desk.take(desk.shelf.randomOrNull(random)?.id.takeIf { random.nextBoolean() }, drawn(sealed = false))
+                1 -> desk.stamp(drawn())
+            }
+            desk.tick(random.nextFloat() * 0.05f)
+            seen += desk.step
+            val panel = sheetPanel(desk.step, false, 0f, comingBack = false, drawnSince = random.nextBoolean())
+            // A scroll in flight is a sheet that rolls, travels or unrolls: something of the panel's place is bare.
+            assertEquals("${desk.step} ${desk.elapsed}", if (desk.pose() == null) SheetPanel.SHOWN else SheetPanel.AWAY, panel)
+        }
+        assertEquals(DeskStep.entries.toSet(), seen)
+        for (silk in listOf(false, true)) {
+            val timeline = EnterWorldTimeline()
+            fun check() {
+                val back = timeline.phase == EnterWorldTimeline.Phase.RETURNING
+                for (step in DeskStep.entries) {
+                    val panel = sheetPanel(
+                        step, proxyActive = true, timeline.worldOpacity,
+                        comingBack = back && PaperProxyOverlay.sheetWhole(timeline.paperOpacity), drawnSince = false,
+                    )
+                    if (panel != SheetPanel.AWAY) {
+                        assertTrue("$step ${timeline.phase} painted sheet ${timeline.paperOpacity}", back && timeline.paperOpacity >= 0.999f)
+                    }
+                }
+            }
+            timeline.onEnter()
+            check()
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(1000) { timeline.tick(random.nextFloat() * 0.05f); check() }
+            timeline.onReturn(silk)
+            while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) { check(); timeline.tick(random.nextFloat() * 0.05f) }
+        }
+    }
 
     @Test
     fun nothingLeavesWhileAnotherIsUnderWay() {
