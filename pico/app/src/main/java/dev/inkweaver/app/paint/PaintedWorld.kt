@@ -569,7 +569,7 @@ class PaintedWorld private constructor(
                     for (i in 0..2) c[i] = Painter.mix(c[i] * lit[i] * grown[i], paper[i], air)
                     c
                 }
-                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.clear(x, z) * RIBBON_SIGHT }, height, light = sun.takeIf { panorama != null }, colour = colour)
+                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.clear(x, z) * RIBBON_SIGHT }, height, light = sun.takeIf { panorama != null }, night = WorldLight.isNight(palette), colour = colour)
                 // Near tiles may reach a path's edge; the larger ones keep farther off.
                 Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
             }

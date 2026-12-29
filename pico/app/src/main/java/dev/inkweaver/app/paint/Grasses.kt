@@ -100,7 +100,25 @@ internal object Grasses {
 
     fun tuft(g: Greens) = make(23) { d -> grass(d, g, 12, 4, 0.2f, 0.13f, 0.30f, 0.5f, 0.019f) }
     fun tall(g: Greens) = make(37) { d -> grass(d, g, 13, 8, 0.24f, 0.3f, 0.66f, 0.42f, 0.024f) }
-    fun distant(g: Greens) = make(41) { d -> grass(d, g, 12, 0, 0.75f, 0.2f, 0.42f, 0.35f, 0.05f) }
+    /**
+     * Far tufts. On the meadow: narrow blades that bow over, of very different height, so that none is a tooth on the
+     * skyline; six of two triangles each, as much as the twelve straight ones of the other grounds.
+     */
+    fun distant(g: Greens) = make(41) { d ->
+        if (g !== DISTANT) { grass(d, g, 12, 0, 0.75f, 0.2f, 0.42f, 0.35f, 0.05f); return@make }
+        for (i in 0 until 6) {
+            val a = i * 2.4f + d.range(-0.5f, 0.5f); val r = 0.55f * sqrt((i + 0.5f) / 6)
+            val x = cos(a) * r; val z = sin(a) * r
+            val bend = d.range(-1.1f, 1.1f); val h = d.range(0.2f, 0.56f); val lean = h * d.range(0.3f, 0.8f)
+            val face = d.range(0f, 3.14f); val sx = -sin(face) * 0.015f; val sz = cos(face) * 0.015f
+            val dx = cos(bend) * lean; val dz = sin(bend) * lean
+            val ink = mark(d)
+            val l = vertex(x - sx, -0.02f, z - sz, g.foot, ink); val rr = vertex(x + sx, -0.02f, z + sz, g.foot, ink)
+            val m = vertex(x + dx * 0.3f + sx * 0.7f, h * 0.8f, z + dz * 0.3f + sz * 0.7f, g.body, ink * 0.8f)
+            val t = vertex(x + dx, h, z + dz, FoliageBuilder.blend(g.body, g.tip, d.range(0f, 0.6f)), ink * 0.5f)
+            triangle(l, rr, m); triangle(l, m, t)
+        }
+    }
 
     /** Broad reed leaves around cattails. */
     fun reedBed() = make(131) { d ->
