@@ -33,7 +33,7 @@ internal object HouseCraft {
         fun side(x: Float, y: Float, z: Float, w: Float, h: Float) =
             Buildings.Window(m * x, y, z, w, h, yaw = m * TURN / 4, lit = false, panes = 2)
         when (variant % SHAPES) {
-            LONG -> listOf(front(-1.05f, 0.95f, 0.475f, 0.27f, 0.27f), front(0f, 0.95f, 0.475f, 0.27f, 0.27f), front(1.15f, 0.85f, 1.375f, 0.24f, 0.24f))
+            LONG -> listOf(front(-1.05f, 0.95f, 0.475f, 0.27f, 0.27f), front(0f, 0.95f, 0.475f, 0.27f, 0.27f), front(1.15f, 0.7f, 1.375f, 0.22f, 0.2f))
             TALL -> listOf(front(0f, 1.95f, 0.675f, 0.34f, 0.27f), front(0.4f, 0.8f, 0.675f, 0.2f, 0.26f), side(0.775f, 1.9f, 0f, 0.22f, 0.24f))
             else -> listOf(front(0.38f, 0.85f, 0.675f, 0.24f, 0.23f), side(0.875f, 0.9f, -0.1f, 0.2f, 0.2f))
         }
@@ -122,16 +122,16 @@ internal object HouseCraft {
         solid {
             block(0f, -0.15f, 1.55f, 0.6f, 1.55f)
             // The wing that comes forward on one side.
-            block(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.35f)
+            block(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.12f)
         }
         posts(0f, -0.15f, 1.55f, 0.6f, 1.55f)
-        posts(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.35f)
+        posts(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.12f)
         door(-m * 0.55f, 0.47f, 0.98f)
         gable(0f, -0.15f, 1.55f, 0.6f, 1.55f, 2.25f)
         // The wing's roof is a low hip, so that the two ridges do not run into each other.
         solid(dark = 0.05f) {
             val first = vertexCount
-            roof(1.3f, 0.95f, 0.55f, 4, pick(4, 3, 2, 1), pick(3, 2, 2, 1), TURN / 8, 1f, 1.1f, 0.15f, 0.3f)
+            roof(1.08f, 0.9f, 0.36f, 4, pick(4, 3, 2, 1), pick(3, 2, 2, 1), TURN / 8, 1f, 1.1f, 0.15f, 0.3f)
             for (v in first until vertexCount) {
                 positions.data[v * 3] += m * 1.15f
                 positions.data[v * 3 + 2] += 0.8f
@@ -145,12 +145,12 @@ internal object HouseCraft {
     private fun ItemBuilder.washing(side: Float) {
         if (level > 2) return
         solid(line = 0.4f) {
-            for (x in floatArrayOf(0.65f, 1.75f)) shadedBox(side * x, 0.55f, 1.2f, 0.025f, 0.55f, 0.025f, WOOD_WALNUT, WOOD_CEDAR)
+            for (x in floatArrayOf(0.65f, 1.85f)) shadedBox(side * x, 0.72f, 1.4f, 0.03f, 0.72f, 0.03f, WOOD_WALNUT, WOOD_CEDAR)
             color(WOOD_WALNUT)
-            box(side * 1.2f, 1.08f, 1.2f, 0.56f, 0.008f, 0.008f)
-            shadedBox(side * 0.88f, 0.85f, 1.2f, 0.13f, 0.22f, 0.012f, 0xd8d0bc, 0xf0e9d8)
-            shadedBox(side * 1.2f, 0.92f, 1.2f, 0.11f, 0.15f, 0.012f, 0x33506a, 0x52728c)
-            shadedBox(side * 1.52f, 0.82f, 1.2f, 0.14f, 0.25f, 0.012f, 0xa8594a, 0xc2766a)
+            box(side * 1.25f, 1.42f, 1.4f, 0.62f, 0.01f, 0.01f)
+            shadedBox(side * 0.9f, 1.15f, 1.4f, 0.15f, 0.26f, 0.012f, 0xd8d0bc, 0xf0e9d8)
+            shadedBox(side * 1.25f, 1.23f, 1.4f, 0.12f, 0.18f, 0.012f, 0x33506a, 0x52728c)
+            shadedBox(side * 1.6f, 1.12f, 1.4f, 0.16f, 0.29f, 0.012f, 0xa8594a, 0xc2766a)
         }
     }
 

@@ -700,11 +700,10 @@ class WorldLayout private constructor(
 
             // Long, tall, small: near and middle take the first two by chance, the farthest is the small one.
             val swap = dice.next() < 0.5f
-            val mirrored = dice.next() < 0.5f
             houses.filter { items[it].kind == WorldKind.HOUSE }.sortedBy { fromStart(items[it].x, items[it].z) }
                 .forEachIndexed { n, i ->
                     val shape = if (swap && n % 3 < 2) 1 - n % 3 else n % 3
-                    val half = if ((n % 6 >= 3) != mirrored) 3 else 0
+                    val half = if (n % 6 >= 3) 3 else 0
                     items[i] = items[i].copy(member = shape + half)
                 }
 
@@ -749,13 +748,14 @@ class WorldLayout private constructor(
                     val far = wanted + 0.8f * (if (step % 2 == 0) step / 2 else -(step + 1) / 2)
                     return house.copy(x = sin(bearing) * far, z = VIEWER_Z - cos(bearing) * far)
                 }
-                val moved = sequence { for (turn in 0..24) for (step in 0..10) yield(at(turn, step)) }.firstOrNull { it ->
-                    fits(it, moved = house) && clearOfPaths(it, paths) &&
+                val places = sequence { for (turn in 0..24) for (step in 0..10) yield(at(turn, step)) }
+                fun free(it: WorldItem) = fits(it, moved = house) && clearOfPaths(it, paths) &&
                         (summit?.onTop(it.x, it.z, SkyPlan.foot(it)) ?: true) &&
                         items.none { other -> other !== house && other.kind in SkyPlan.BUILDINGS && hypot(it.x - other.x, it.z - other.z) < it.core + other.core } &&
                         set.none { other -> abs(bearing(it) - bearing(other)) < APART } &&
                         !inRow(it, set)
-                } ?: house
+                // A place in plain sight if there is one.
+                val moved = places.firstOrNull { free(it) && !hidden(it) } ?: places.firstOrNull { free(it) } ?: house
                 items[i] = moved
                 set.add(moved)
                 // What sits on the roof goes with its house.
@@ -768,19 +768,26 @@ class WorldLayout private constructor(
             }
         }
 
+        /** Whether something tall that is no tree stands between the person and [house]. */
+        private fun hidden(house: WorldItem) = items.any {
+            it.kind != WorldKind.HOUSE && !it.kind.airborne && it.kind !in SkyPlan.TREES && it.kind.height * it.scale >= 1.4f &&
+                fromStart(it.x, it.z) < fromStart(house.x, house.z) &&
+                abs(bearing(it) - bearing(house)) < (it.core + house.core) / fromStart(house.x, house.z)
+        }
+
         private fun bearing(item: WorldItem) = atan2(item.x, VIEWER_Z - item.z)
 
         /** One tree of the world's own stands before the near house and cuts off its outer side. */
         private fun frame(near: Int, paths: List<WorldPath>) {
             val house = items[near]
-            val own = items.indexOfFirst { it.kind == WorldKind.PINE && !it.drawnScenery && it.piece == 0 }
+            val own = items.indexOfFirst { it.kind in SkyPlan.TREES && it.kind != WorldKind.OLD_TREE && !it.drawnScenery && it.piece == 0 }
             val tree = if (own >= 0) items[own] else WorldItem(WorldKind.PINE, 0f, 0f, 0f, house.yaw, 0.9f)
             val far = fromStart(house.x, house.z)
             val outward = if (house.x >= 0f) 1f else -1f
             val moved = sequence {
-                for (share in floatArrayOf(1f, 1.3f, 0.7f, 1.6f)) for (ahead in floatArrayOf(0f, 1f, -1f, 2f)) {
+                for (share in floatArrayOf(1.2f, 1.5f, 1.8f)) for (ahead in floatArrayOf(2f, 1f, 3f, 0f)) {
                     val a = bearing(house) + outward * share * house.core / far
-                    val d = far - house.core - tree.core - 0.5f - ahead
+                    val d = far - ahead
                     yield(tree.copy(x = sin(a) * d, z = VIEWER_Z - cos(a) * d))
                 }
             }.firstOrNull {
