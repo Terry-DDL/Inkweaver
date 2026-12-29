@@ -1,0 +1,135 @@
+package dev.inkweaver.app.form
+
+/** Keep the original step or rule so the caller can play it with all its authored settings. */
+data class Choice(
+    val word: String,
+    val step: LifeStep? = null,
+    val rule: ActRule? = null,
+) {
+    init {
+        require((step == null) != (rule == null))
+    }
+
+    val action: ActKind get() = rule?.kind ?: ActKind.STEP
+}
+
+/** The first usable choice in each of travel, body movement and world effects. */
+fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
+    val life = design.life ?: return emptyList()
+    if (life.isWordlessDefault()) return emptyList()
+
+    val floats by lazy { life.effectiveMotion(design).carry == MotionCarry.FLOAT }
+    fun supports(action: LifeAction): Boolean = when (action) {
+        // The player sends a floating subject underwater when diving is its stronger ability.
+        LifeAction.FLY -> life.can?.let { it.fly > MIN_FLIGHT && (!floats || it.fly >= it.dive) } == true
+        LifeAction.DIVE -> floats && (life.can?.let { it.dive > MIN_FLIGHT } ?: true)
+        else -> true
+    }
+
+    val selected = linkedMapOf<ChoiceEffect, Choice>()
+    fun offerStep(step: LifeStep) {
+        val cue = step.action.cue() ?: return
+        if (!step.hasVisibleStrength()) return
+        if ((cue.effect == ChoiceEffect.WORLD || canMove) && supports(step.action)) {
+            selected.putIfAbsent(cue.effect, Choice(cue.word, step = step))
+        }
+    }
+    fun offerRule(rule: ActRule) {
+        val cue = rule.cue() ?: return
+        // A stationary subject can still turn a named part under its own rule.
+        val localTurn = rule.kind == ActKind.TURN && rule.target.isNotEmpty()
+        if ((cue.effect == ChoiceEffect.WORLD || canMove || localTurn) && rule.step?.let(::supports) != false) {
+            selected.putIfAbsent(cue.effect, Choice(cue.word, rule = rule))
+        }
+    }
+
+    val (touchRules, otherRules) = life.rules.partition { it.on == ActWhen.TOUCH || it.on == ActWhen.AGAIN }
+    touchRules.forEach(::offerRule)
+    life.touch.forEach { it.forEach(::offerStep) }
+    otherRules.forEach(::offerRule)
+    life.near.forEach(::offerStep)
+    life.trick.forEach(::offerStep)
+    life.idle.forEach(::offerStep)
+    return selected.values.toList()
+}
+
+private const val MIN_FLIGHT = 0.05f
+
+private enum class ChoiceEffect { TRAVEL, BODY, WORLD }
+
+private data class ChoiceCue(val effect: ChoiceEffect, val word: String)
+
+private fun travel(word: String) = ChoiceCue(ChoiceEffect.TRAVEL, word)
+private fun body(word: String) = ChoiceCue(ChoiceEffect.BODY, word)
+private fun world(word: String) = ChoiceCue(ChoiceEffect.WORLD, word)
+
+private fun LifeAction.cue(): ChoiceCue? = when (this) {
+    LifeAction.COME -> travel("Come closer")
+    LifeAction.PASS_BY -> travel("Pass by")
+    LifeAction.LEAVE -> travel("Move away")
+    LifeAction.CIRCLE -> travel("Circle")
+    LifeAction.HIDE -> travel("Hide")
+    LifeAction.HOME -> travel("Go home")
+    LifeAction.FLY -> travel("Fly")
+    LifeAction.DIVE -> travel("Dive")
+    LifeAction.TURN_AWAY -> body("Turn away")
+    LifeAction.CROUCH -> body("Crouch")
+    LifeAction.STRETCH -> body("Stretch")
+    LifeAction.HOP -> body("Hop")
+    LifeAction.SHAKE -> body("Shake")
+    LifeAction.NOD -> body("Nod")
+    LifeAction.SWAY -> body("Sway")
+    LifeAction.SPIN -> body("Spin")
+    LifeAction.SWELL -> body("Grow")
+    LifeAction.SHRINK -> body("Shrink")
+    LifeAction.LIE_DOWN -> body("Lie down")
+    LifeAction.REAR -> body("Rear up")
+    LifeAction.COIL -> body("Coil")
+    LifeAction.FLATTEN -> body("Flatten")
+    LifeAction.SPREAD -> body("Spread out")
+    LifeAction.GLOW -> world("Shine")
+    LifeAction.PETALS -> world("Shed petals")
+    LifeAction.INK_RIPPLE -> world("Ripple")
+    LifeAction.WATER_RING -> world("Ripple")
+    LifeAction.MIST -> world("Make mist")
+    LifeAction.BUBBLES -> world("Blow bubbles")
+    LifeAction.SPARKS -> world("Sparkle")
+    // A call is sound only. Rise clears an earlier pose without a gesture of its own.
+    LifeAction.LOOK, LifeAction.WAIT, LifeAction.CALL, LifeAction.RISE -> null
+}
+
+private fun LifeStep.hasVisibleStrength(): Boolean = when (action) {
+    LifeAction.CROUCH, LifeAction.STRETCH, LifeAction.HOP, LifeAction.SHAKE, LifeAction.NOD,
+    LifeAction.SWAY, LifeAction.SWELL, LifeAction.SHRINK, LifeAction.LIE_DOWN -> strength > 0f
+    else -> true
+}
+
+private fun ActRule.cue(): ChoiceCue? {
+    val cue = when (kind) {
+        ActKind.TURN -> body(if (kotlin.math.abs(amount) >= 360f) "Spin" else "Turn")
+        ActKind.SLIDE -> if (target.isEmpty()) travel("Slide") else body("Slide")
+        ActKind.BEND -> body("Bend")
+        ActKind.SWELL -> body(if (amount > 0f) "Grow" else "Shrink")
+        ActKind.SHAKE -> body("Shake")
+        ActKind.LIGHT -> world("Shine")
+        ActKind.COLOR -> world("Change color")
+        ActKind.DROPS -> return world("Drip")
+        ActKind.DUST -> return world("Puff")
+        ActKind.STEP -> return step?.cue()
+    }
+    return cue.takeIf { amount.isFinite() && amount != 0f }
+}
+
+/** LifeParser keeps a copy of legacy default steps when an explicit life block has no usable behavior. */
+private fun LifePlan.isWordlessDefault(): Boolean {
+    if (mood.isNotEmpty() || temper == null || rules.isNotEmpty() || trick.isNotEmpty() ||
+        can != null || stature != null || own.isNotEmpty() || bond != null || heed != 0f
+    ) return false
+    return legacyDefaults.any {
+        size == it.size && idle == it.idle && near == it.near && touch == it.touch &&
+            motion == it.motion && material == it.material && temper == it.effectiveTemper()
+    }
+}
+
+private val legacyDefaults = Temper.entries.map { LifeDefaults.forTemper(it) } +
+    listOf(DesignKind.OBJECT, DesignKind.LANDSCAPE, DesignKind.ABSTRACT).map { LifeDefaults.forKind(it, Nature.STILL) }
