@@ -9,7 +9,9 @@ import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.form.LegOrder
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import kotlin.math.abs
@@ -231,8 +233,8 @@ internal class RigDrive(
         } else null
         val openingSpine = pr.rig.bend
         val opening = life?.firstSeen == true && openingSpine?.comesDown == true
-        if (opening && life.stands && life.drawnShown && dt > 0f) {
-            if (!descentRequested && headCanon != null && localHead != null && life.canMove) {
+        if (opening && life.stands && life.drawnShown) {
+            if (!descentRequested && dt > 0f && headCanon != null && localHead != null && life.canMove) {
                 descentRequested = true
                 life.planningOpeningDescent = true
                 val groundLook = atan2(openingSpine.restChain[2] - headCanon[2], headCanon[0] - openingSpine.restChain[0])
@@ -244,20 +246,26 @@ internal class RigDrive(
                     planDescent(pr, openingSpine, transform, eyeX, eyeY, eyeZ, groundLook)
                 }, descentExecutor)
             }
-            descentPlan?.let { pending ->
-                if (!pending.isDone) return false // The drawn mesh is already on screen while the worker samples.
-                pending.getNow(null)?.let {
+            descentPlan?.takeIf { it.isDone }?.let { pending ->
+                descentPlan = null
+                life.planningOpeningDescent = false
+                val planned = try {
+                    pending.getNow(null)
+                } catch (_: CompletionException) {
+                    null
+                } catch (_: CancellationException) {
+                    null
+                }
+                planned?.let {
                     openingSpine.installDescent(it.preview)
                     life.openingRetreat = it.retreat
                 }
-                descentPlan = null
-                life.planningOpeningDescent = false
             }
         }
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
         val mouthActive = pr.mouthRig?.update(life?.mouthOpen ?: 0f, pr.bindingsByBatchIndex) == true
         // This spine carries the skin through the opening and the living ground poses that follow.
-        val guided = opening && life?.openingRetreat != null
+        val guided = opening && (life.planningOpeningDescent || life.openingRetreat != null)
         val target = when {
             phaseOverride != null -> 1f
             guided -> 0f
@@ -292,7 +300,7 @@ internal class RigDrive(
                 atan2(spine.restChain[2] - headCanon[2], headCanon[0] - spine.restChain[0])
             } else life.headYaw
             spine.weave(
-                if (opening && (!life.stands || !life.drawnShown)) 0f else dt,
+                if (opening && (!life.stands || !life.drawnShown || life.planningOpeningDescent)) 0f else dt,
                 motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
@@ -424,7 +432,7 @@ internal class RigDrive(
             for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
             if (own.comesDown) {
                 plantBelly(all, pr.rig.frame, own, plantedScale, plantedSquash, life.offsetY, life.pitchDeg, life.rollDeg,
-                    if (life.ground == Ground.GRASS) 0.025f else 0.004f)
+                    if (life.ground == Ground.GRASS) 0.025f else 0.004f, life.openingGroundTime.takeIf { opening })
             } else {
                 own.hold(all, pr.rig.groundY)
             }
@@ -468,6 +476,8 @@ internal class RigDrive(
         var fastest = 0f
         var biggestChange = 0f
         var safe = Float.POSITIVE_INFINITY
+        var left = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
         val room = FloatArray(BodyBend.DESCENT_SAMPLES + 2)
         bend.previewDescent(groundLook) { sample ->
             for (bind in all) {
@@ -475,7 +485,7 @@ internal class RigDrive(
                 bind.bend?.let { bend.apply(it, bind.outPos) }
             }
             plantBelly(all, pr.rig.frame, bend, transform.scale, transform.squash, transform.offsetY,
-                transform.pitch, transform.roll, transform.sink)
+                transform.pitch, transform.roll, transform.sink, BodyBend.GROUND_HOLD)
             for ((batch, bind) in all.withIndex()) {
                 val points = bind.outPos
                 pr.rig.frame.toDesignInPlace(points)
@@ -492,6 +502,10 @@ internal class RigDrive(
                     val side = px * nz - pz * nx
                     val depth = range + px * nx + pz * nz
                     val height = py - eyeY
+                    if (sample == room.lastIndex) {
+                        left = minOf(left, side)
+                        right = maxOf(right, side)
+                    }
                     if (sample == 0) {
                         safe = minOf(safe, sqrt(depth * depth + side * side + height * height))
                     } else {
@@ -527,9 +541,13 @@ internal class RigDrive(
             val descentEnd = BodyBend.GROUND_HOLD + last / BodyBend.DESCENT_HZ * stretch
             val end = descentEnd + CreatureLife.WALK_SEC
             val home = maxOf(room[last], room.last())
+            // Reserve twice the minimum visible width in a 90-degree view so the body can still turn.
+            val width = right - left
+            val visibleScale = if (width > 0f) transform.scale * (range + home) / (1.5f * width) else 0f
             return (0..last step 12).minOfWith(compareBy<DescentRetreat> { it.distance }) { peak ->
                 val crest = BodyBend.GROUND_HOLD + peak / BodyBend.DESCENT_HZ * stretch
-                val curve = DescentRetreat(awayX, awayZ, crest, end, home, descentEnd, transform.scale, transform.squash)
+                val curve = DescentRetreat(awayX, awayZ, crest, end, home, descentEnd, transform.scale, transform.squash,
+                    visibleScale.coerceIn(0f, transform.scale))
                 curve.distance = home
                 for (i in 1..last) {
                     val t = BodyBend.GROUND_HOLD + i / BodyBend.DESCENT_HZ * stretch
@@ -637,7 +655,7 @@ internal class RigDrive(
 
     class DescentRetreat(
         val nx: Float, val nz: Float, val peak: Float, val end: Float, private val home: Float,
-        private val descentEnd: Float, val scale: Float, val squash: Float,
+        private val descentEnd: Float, val scale: Float, val squash: Float, val visibleScale: Float,
     ) {
         var distance = 0f
 
@@ -657,6 +675,7 @@ internal class RigDrive(
     private fun plantBelly(
         all: Collection<PartRig.SkinBinding>, frame: BodyFrame, bend: BodyBend,
         scale: Float, squashY: Float, offsetY: Float, pitchDeg: Float, rollDeg: Float, sink: Float,
+        contactTime: Float?,
     ) {
         val squash = squashY.coerceIn(0.6f, 1.45f)
         val pitch = pitchDeg * (PI.toFloat() / 180f)
@@ -669,8 +688,11 @@ internal class RigDrive(
         val dx = -width * sin(roll) * cos(pitch) / verticalScale
         val dz = width * sin(pitch) / verticalScale
         bend.hold(all, floor)
-        bend.plantBelly(all, floor - dx * pivotX - dz * pivotZ, sink / verticalScale,
-            frame.toCanonX(dx, dz), frame.toCanonZ(dx, dz))
+        val base = floor - dx * pivotX - dz * pivotZ
+        val slopeX = frame.toCanonX(dx, dz)
+        val slopeZ = frame.toCanonZ(dx, dz)
+        if (contactTime == null) bend.plantBelly(all, base, sink / verticalScale, slopeX, slopeZ)
+        else bend.plantBelly(all, base, sink / verticalScale, slopeX, slopeZ, contactTime)
     }
 
     /**

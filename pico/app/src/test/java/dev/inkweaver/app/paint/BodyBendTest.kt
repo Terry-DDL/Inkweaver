@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.*
+import dev.inkweaver.app.look.SubjectStage
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.math.abs
@@ -9,6 +10,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +18,94 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BodyBendTest {
+    @Test
+    fun shallowArchesStayGroundedAndVisibleThroughMountedOpening() {
+        for (seed in 475..477) {
+            val random = Random(seed)
+            val radius = 0.12f + random.nextFloat() * 0.025f
+            val length = 4f + random.nextFloat()
+            val nodes = FloatArray(25 * 4)
+            for (j in 0..24) {
+                val u = j / 24f
+                val arch = 1.6f * radius * sin(Math.PI.toFloat() * u)
+                val head = 0.75f * (1f - 5f * u).coerceAtLeast(0f)
+                nodes[4 * j] = length * (u - 0.5f)
+                nodes[4 * j + 1] = radius + arch + head
+                nodes[4 * j + 2] = (0.25f + radius) * sin(9f * u)
+                nodes[4 * j + 3] = radius
+            }
+            val drawing = design(Limb(nodes, 0.025f, false, PartMove.WAVE), stature = 1f)
+            val world = PaintedWorld.of(FormEngine.build(drawing, seed.toLong(), PaintLimits.FORM), drawing.skin, seed.toLong())
+            val stage = SubjectStage(drawing, world, seed.toLong())
+            val life = stage.life
+            life.firstSeen = true
+            life.comesNearer = true
+            val eye = floatArrayOf(0f, 1.65f, 6.5f)
+            var queued: Runnable? = null
+            var requests = 0
+            val drive = RigDrive(stage.prepared, descentExecutor = Executor {
+                queued = it
+                requests++
+            })
+            var lastRig = Float.NaN
+            for (frame in -30..600) {
+                if (frame in -9..-1) continue // waitingInk suppresses the life and rig calls.
+                val time = frame / 30f
+                life.stands = frame >= 0
+                val head = eye.takeIf { life.stands }
+                life.advance(time, head)
+                if (frame == 7) queued?.run()
+                val c = cos(life.yaw)
+                val s = sin(life.yaw)
+                val dx = eye[0] - life.offsetX
+                val dz = eye[2] - life.offsetZ
+                val local = head?.let { floatArrayOf((dx * c - dz * s) / life.scale, (eye[1] - life.offsetY) / life.scale,
+                    (dz * c + dx * s) / life.scale) }
+                val sinceRig = time - lastRig
+                if (lastRig.isNaN() || sinceRig >= 0.036f || life.placed || life.retreating || life.speedNow > 0.02f) {
+                    drive.update(if (lastRig.isNaN()) 0f else sinceRig.coerceAtMost(0.05f), life, localHead = local)
+                    lastRig = time
+                }
+                if (frame == 0) assertEquals("seed $seed requested the plan before first placement", 0, requests)
+                if ((frame in 30..360 && frame % 15 == 0) || frame == 600) {
+                    val squash = life.squashY.coerceIn(0.6f, 1.45f)
+                    val wide = life.scaleMul / sqrt(squash)
+                    val radians = Math.PI.toFloat() / 180f
+                    val cp = cos(life.pitchDeg * radians); val sp = sin(life.pitchDeg * radians)
+                    val cr = cos(life.rollDeg * radians); val sr = sin(life.rollDeg * radians)
+                    var low = Float.POSITIVE_INFINITY
+                    var belly = Float.POSITIVE_INFINITY
+                    var left = Float.POSITIVE_INFINITY
+                    var right = Float.NEGATIVE_INFINITY
+                    for ((batch, points) in drive.pose) for (i in points.indices step 3) {
+                        val x = points[i] * wide
+                        val y = points[i + 1] * life.scaleMul * squash
+                        val z = points[i + 2] * wide
+                        val rx = x * cr - y * sr
+                        val ry = x * sr + y * cr
+                        val pz = ry * sp + z * cp
+                        val depth = eye[2] - life.offsetZ - pz * c + rx * s
+                        assertTrue("seed $seed crossed the visitor at ${time}s", depth > 0f)
+                        val yWorld = life.offsetY + ry * cp - z * sp
+                        low = minOf(low, yWorld)
+                        if (abs(stage.mine[batch].positions[i] - stage.midX) < length / 4f) {
+                            belly = minOf(belly, yWorld)
+                        }
+                        val side = (life.offsetX + rx * c + pz * s) / depth
+                        left = minOf(left, side)
+                        right = maxOf(right, side)
+                    }
+                    assertTrue("seed $seed ground gap $low at ${time}s", low in -0.035f..0.025f)
+                    assertTrue("seed $seed belly gap $belly at ${time}s", belly <= 0.025f)
+                    if (frame == 300 || frame == 600) {
+                        assertTrue("seed $seed fills ${(right - left) / 2f} of the view at ${time}s", right - left >= 1f / 3f)
+                    }
+                }
+            }
+            assertEquals("seed $seed opening plan count", 1, requests)
+        }
+    }
+
     @Test
     fun storedAnswersKeepTheirGroundPoses() {
         val answers = File("src/test/resources/ai").listFiles { file -> file.name.startsWith("answer-") }.orEmpty()
@@ -37,10 +127,11 @@ class BodyBendTest {
         carry: MotionCarry? = MotionCarry.GROUND,
         can: LifeCan? = null,
         kind: DesignKind = DesignKind.CREATURE,
+        stature: Float? = null,
     ) = FormDesign(
         "Test", "", kind, null, Skin(SkinPattern.NONE, 0x134433, 0x993311, 0f), listOf(body) + extra, details,
         WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.PEAKS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-        life = LifePlan(material = material, motion = carry?.let { MotionParams(carry = it) }, can = can),
+        life = LifePlan(material = material, motion = carry?.let { MotionParams(carry = it) }, can = can, stature = stature),
     )
 
     private fun body(seed: Int): Limb {
