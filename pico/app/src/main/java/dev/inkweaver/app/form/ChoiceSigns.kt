@@ -248,7 +248,7 @@ private object SignInk {
         private const val CORE_WIDTH = 1.25f
         /** The halo's layers, wide and faint first: how much wider than the stroke, and how solid. */
         private val HALO = listOf(4.6f to 0.22f, 3.4f to 0.38f, 2.4f to 0.75f)
-        private const val ARC_HALO = 3.2f
+        private const val ARC_HALO = 2.2f
 
         private fun linear(rgb: Int) = Painter.rgb(rgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
 
@@ -345,8 +345,8 @@ private object SignInk {
         }
 
         fun line(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV) {
-            band(shape, samples, half * ARC_HALO, normal, PALE, 0.5f)
-            band(shape, samples, half * 0.8f, normal, INK, 0.85f)
+            band(shape, samples, half * ARC_HALO, normal, PALE, 0.3f)
+            band(shape, samples, half, normal, INK, 0.75f)
         }
 
         private fun band(shape: InkShape, samples: List<SignV>, half: Float, normal: SignV, rgb: FloatArray, alpha: Float) {
