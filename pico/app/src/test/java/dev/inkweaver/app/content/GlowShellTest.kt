@@ -70,4 +70,26 @@ class GlowShellTest {
             assertTrue("seen", soft > 0.6f)
         }
     }
+
+    @Test
+    fun theFrameOfTheSheetIsFourClosedBarsFacingOutward() {
+        val random = Random(System.nanoTime())
+        repeat(20) {
+            val w = 0.1f + random.nextFloat()
+            val h = 0.1f + random.nextFloat()
+            val thick = 0.001f + random.nextFloat() * 0.01f
+            val (positions, indices) = frameShape(w, h, thick)
+            for (bar in 0 until 4) assertTrue("outward", volume(positions, indices, bar * 36, (bar + 1) * 36) > 0f)
+            // Nothing fills the middle.
+            for (v in positions.indices step 3) assertTrue(abs(positions[v]) >= w - thick || abs(positions[v + 1]) >= h - thick)
+        }
+    }
+
+    @Test
+    fun theLightHasABrightLineCloseToTheThing() {
+        val (positions, indices) = egg(Random(System.nanoTime()))
+        val shell = glowShell(positions, indices, 0.01f)
+        assertTrue(shell.alphas.take(positions.size / 3).all { it >= GLOW_LINE_ALPHA })
+        assertTrue(shell.alphas.drop(positions.size / 3).all { it < GLOW_LINE_ALPHA })
+    }
 }

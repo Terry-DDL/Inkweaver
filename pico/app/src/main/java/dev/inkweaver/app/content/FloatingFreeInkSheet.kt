@@ -1,5 +1,12 @@
 package dev.inkweaver.app.content
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
 import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,9 +68,6 @@ private const val STORY_WAIT_MS = 1000
 private const val STORY_MS = 3000
 private const val PRESS_MS = 220
 private const val WASH_MS = 400
-/** The first-time help is gone for good with the first stroke. */
-private var invited = false
-
 /** Cached 2D tiled paper and sumi pigment brushes decoded once from app resources. */
 internal data class InkPaperBrushes(
     val xuanBrush: ShaderBrush,
@@ -109,7 +113,6 @@ internal fun FloatingFreeInkSheet(
     val washedInk = remember(washed) { washed?.let { StoryInk().at(listOf(it), 1f) } }
     // Both marks are on the sheet when it is first seen again: the sign that one was in that world.
     val shownMarks = marks
-    if (inkState.strokes.isNotEmpty() || inkState.activeStroke != null) invited = true
     val density = LocalDensity.current.density.coerceAtLeast(0.5f)
     // The whole sheet takes the pen, its margins too; the ink lies within the canvas, whose place and size these are.
     val canvasAt = remember { arrayOf(Offset.Zero) }
@@ -175,7 +178,7 @@ internal fun FloatingFreeInkSheet(
                             }
                         },
                 )
-                if (!invited) Invitation()
+                Invitation()
             }
             Spacer(Modifier.height(72.dp))
         }
@@ -188,15 +191,36 @@ internal fun FloatingFreeInkSheet(
     }
 }
 
-/** One faint serif sentence, the first time only. */
+/** The first line of all, written on the empty paper from left to right, a square of vermilion for its full stop. */
 @Composable
 private fun Invitation() {
-    Text(
-        text = UiText.INVITE,
-        color = PaperSheetStyle.InkMuted.copy(alpha = 0.55f),
-        fontSize = 19.sp,
-        fontFamily = FontFamily.Serif,
-    )
+    val ink = remember { Animatable(0f) }
+    val there = remember { Animatable(0f) }
+    LaunchedEffect(SheetWords.show) {
+        if (SheetWords.show) {
+            ink.snapTo(0f)
+            there.snapTo(1f)
+            ink.animateTo(1f, tween((WRITE_S * 1000).toInt(), easing = LinearEasing))
+        } else there.animateTo(0f, tween(WASH_MS))
+    }
+    if (there.value <= 0f) return
+    val context = LocalContext.current
+    val face = remember { AppFont.load(context); FontFamily(AppFont.face) }
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier
+            .graphicsLayer { alpha = there.value; val k = 1.08f - 0.08f * there.value; scaleX = k; scaleY = k; compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                // The ink comes from the left with a soft edge.
+                val soft = size.width * 0.12f
+                val edge = ink.value * (size.width + soft)
+                drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = edge - soft, endX = edge), blendMode = BlendMode.DstIn)
+            },
+    ) {
+        Text(text = UiText.DRAW, color = PaperSheetStyle.InkPrimary, fontSize = 40.sp, fontFamily = face)
+        Box(Modifier.padding(start = 8.dp, bottom = 12.dp).size(9.dp).background(PaperSheetStyle.SealVermilion))
+    }
 }
 
 /** The story's ink as far as it is written: whole strokes are kept, only the one under the brush is drawn anew. */

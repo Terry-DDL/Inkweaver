@@ -463,7 +463,7 @@ internal class StoneFloat {
 }
 
 /** What the person should do next; only it glows. */
-internal enum class Next { RED_SEAL, BRUSH, JADE_SEAL, PAPER }
+internal enum class Next { SHEET, RED_SEAL, HAND, BRUSH, JADE_SEAL, PAPER }
 
 /** What [nextThing] goes by. */
 internal data class Doing(
@@ -479,6 +479,10 @@ internal data class Doing(
     val brushHeld: Boolean = false,
     val brushUsed: Boolean = false,
     val worldSec: Float = 0f,
+    /** Since the brush's turn began; where it is not told, that was on arrival. */
+    val brushSec: Float? = null,
+    /** Nobody has yet shown this person the resting hand, and there is a being to rest it on. */
+    val handNew: Boolean = false,
     val busy: Boolean = false,
 )
 
@@ -487,16 +491,21 @@ internal fun nextThing(d: Doing): Next? = when {
     d.inWorld -> when {
         d.brushUsed -> Next.JADE_SEAL
         d.brushHeld -> null
-        d.worldSec < BRUSH_GLOWS_SEC -> Next.BRUSH
+        d.handNew && d.worldSec < HAND_FROM_SEC -> null
+        d.handNew && d.worldSec < HAND_UNTIL_SEC -> Next.HAND
+        (d.brushSec ?: d.worldSec) < BRUSH_GLOWS_SEC -> Next.BRUSH
         else -> Next.JADE_SEAL
     }
     d.finished -> Next.PAPER
+    d.strokes == 0 && !d.marked -> Next.SHEET
     d.strokes > 0 && !d.marked && d.restSec >= REST_SEC -> Next.RED_SEAL
     else -> null
 }
 
 internal const val REST_SEC = 2f
-internal const val BRUSH_GLOWS_SEC = 40f
+internal const val BRUSH_GLOWS_SEC = 20f
+internal const val HAND_FROM_SEC = 3f
+internal const val HAND_UNTIL_SEC = 15f
 
 /** What a drag says to the line on the ground. */
 internal enum class LineStep { BEGIN, MOVE, END }

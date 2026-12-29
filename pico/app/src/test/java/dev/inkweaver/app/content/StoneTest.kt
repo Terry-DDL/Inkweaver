@@ -152,13 +152,13 @@ class StoneTest {
 
     @Test fun oneThingGlowsAtATime() {
         val desk = Doing(inWorld = false, ready = true)
-        assertNull("an empty sheet", nextThing(desk))
+        assertEquals("an empty sheet", Next.SHEET, nextThing(desk))
         assertNull(nextThing(desk.copy(strokes = 1, restSec = REST_SEC - 0.1f)))
         assertEquals(Next.RED_SEAL, nextThing(desk.copy(strokes = 1 + random.nextInt(40), restSec = REST_SEC)))
         assertNull("sealed", nextThing(desk.copy(strokes = 3, restSec = 9f, marked = true)))
         assertEquals(Next.PAPER, nextThing(desk.copy(strokes = 3, marked = true, finished = true)))
         val world = Doing(inWorld = true, ready = true)
-        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(0f, 39f))))
+        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(0f, 19f))))
         assertNull("he has it", nextThing(world.copy(brushHeld = true)))
         assertEquals(Next.JADE_SEAL, nextThing(world.copy(brushHeld = random.nextBoolean(), brushUsed = true)))
         assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = BRUSH_GLOWS_SEC)))

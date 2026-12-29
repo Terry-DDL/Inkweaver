@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -12,6 +11,7 @@ import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.ecs.resource.TextureResource
+import dev.inkweaver.app.content.AppFont
 import dev.inkweaver.app.paint.EnvironmentOrder
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
@@ -191,7 +191,7 @@ internal object ChoiceWordFont {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = (0xFF shl 24) or CREAM_RGB
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SERIF, 450, false)
+            typeface = AppFont.face
             textSize = EM_PX
             style = Paint.Style.FILL
             strokeJoin = Paint.Join.ROUND

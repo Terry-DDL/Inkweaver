@@ -1,0 +1,259 @@
+package dev.inkweaver.app.content
+
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.resource.TextureResource
+import com.pico.spatial.core.math.Vector2
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.ChoiceWordFont
+import dev.inkweaver.app.paint.EnvironmentOrder
+import dev.inkweaver.app.paint.InkPiece
+import dev.inkweaver.app.paint.InkShape
+import dev.inkweaver.app.paint.Painter
+import dev.inkweaver.app.paint.WorldTextures
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.cross
+import dev.inkweaver.app.touch.length
+import dev.inkweaver.app.touch.minus
+import dev.inkweaver.app.touch.plus
+import dev.inkweaver.app.touch.times
+import dev.inkweaver.app.touch.unit
+
+/** The one line that lies on the paper itself is drawn by the sheet; this says when. */
+internal object SheetWords {
+    var show by mutableStateOf(false)
+}
+
+/** How far the line is written, 0 to 1, [seconds] after it began. */
+internal fun written(seconds: Float): Float = (seconds / WRITE_S).coerceIn(0f, 1f)
+
+internal const val WRITE_S = 1.2f
+private const val GO_S = 0.6f
+
+/**
+ * A line of the first visit that floats in the air: a small brush glyph over the words and a square of vermilion as the
+ * full stop. It is written from left to right and goes as ink that thins out in water. One at a time.
+ */
+internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, private val world: DrawOrderGroup) : AutoCloseable {
+    private val holder = Entity().apply { setName("GuideWords") }.also { parent.addChild(it) }
+    private val sampler by lazy { WorldTextures.makeClampSampler() }
+    private val pictures = HashMap<Pair<Step, Boolean>, Picture>()
+    private var shown: Shown? = null
+    private var serial = 0
+
+    private class Picture(val texture: TextureResource, val width: Int, val height: Int)
+
+    private class Shown(val step: Step, val at: P3, val strips: List<InkPiece>, val thread: InkPiece?) {
+        var age = 0f
+        var gone = 0f
+        var drift = P3(0f, 0f, 0f)
+    }
+
+    /**
+     * [step] is the line to be seen, or none. It stands at [at] and follows it; at the desk it is ink, with a thin line
+     * down to [tip], in the world cream. [eye] is the person's.
+     */
+    fun frame(dt: Float, step: Step?, at: P3?, tip: P3?, eye: P3, inDesk: Boolean) {
+        val old = shown
+        if (old != null) {
+            val stays = old.step == step && at != null
+            if (stays) {
+                old.age += dt
+                old.gone = maxOf(0f, old.gone - dt / GO_S)
+                old.drift = at!! - old.at
+            } else old.gone += dt / GO_S
+            if (old.gone >= 1f) { drop(old); shown = null } else paint(old)
+        }
+        if (shown == null && step != null && at != null) shown = make(step, at, tip, eye, inDesk)?.also { paint(it) }
+    }
+
+    private fun paint(line: Shown) {
+        val there = 1f - line.gone
+        val spread = 1f + 0.08f * line.gone
+        // It grows about its own middle and sinks a little as it goes.
+        val at = line.drift + line.at * (1f - spread)
+        val scale = Vector3(spread, spread, spread)
+        val head = written(line.age) * (line.strips.size + SOFT)
+        line.strips.forEachIndexed { i, strip ->
+            strip.show(((head - i) / SOFT).coerceIn(0f, 1f) * there, Vector3(at.x, at.y - 0.012f * line.gone, at.z), scale)
+        }
+        line.thread?.show(written(line.age - WRITE_S * 0.5f) * there, Vector3(line.drift.x, line.drift.y, line.drift.z))
+    }
+
+    private fun make(step: Step, at: P3, tip: P3?, eye: P3, inDesk: Boolean): Shown? {
+        val picture = pictures[step to inDesk] ?: picture(step, inDesk)?.also { pictures[step to inDesk] = it } ?: return null
+        val away = eye - at
+        val normal = away.unit() ?: return null
+        val right = P3(normal.z, 0f, -normal.x).unit() ?: return null
+        val up = normal.cross(right)
+        // The letters are as large to the eye far off as near.
+        val em = EM_PER_M * away.length()
+        val metres = em / EM_PX
+        val wide = picture.width * metres
+        val high = picture.height * metres
+        val strips = (0 until STRIPS).map { i ->
+            val shape = InkShape()
+            val from = i / STRIPS.toFloat()
+            val to = (i + 1) / STRIPS.toFloat()
+            fun put(u: Float, v: Float) {
+                val p = at + right * ((u - 0.5f) * wide) + up * ((v - 0.5f) * high)
+                shape.point(p.x, p.y, p.z, WHITE, 1f)
+                shape.uvs += Vector2(u, v)
+            }
+            put(from, 0f); put(to, 0f); put(to, 1f); put(from, 1f)
+            shape.quad(0, 1, 2, 3)
+            piece("guide_word_$i", shape, inDesk, picture.texture)
+        }
+        val thread = if (!inDesk || tip == null) null else {
+            val start = at - up * (high * 0.5f - PAD_PX * metres * 0.5f)
+            piece("guide_thread", thread(start, tip, normal, em * 0.03f), true, null)
+        }
+        return Shown(step, at, strips, thread)
+    }
+
+    /** A thin line of ink, sagging a little, finer at its end. */
+    private fun thread(from: P3, to: P3, normal: P3, half: Float): InkShape {
+        val shape = InkShape()
+        val long = (to - from).length()
+        val bend = (from + to) * 0.5f - P3(0f, long * 0.18f, 0f)
+        val ink = linear(ChoiceWordFont.INK_RGB)
+        val rows = (0..THREAD_STEPS).map { i ->
+            val t = i / THREAD_STEPS.toFloat()
+            val p = from * ((1 - t) * (1 - t)) + bend * (2 * t * (1 - t)) + to * (t * t)
+            val along = (bend - from) * (1 - t) + (to - bend) * t
+            val side = (normal.cross(along).unit() ?: P3(1f, 0f, 0f)) * (half * (1f - 0.5f * t))
+            val a = p + side
+            val b = p - side
+            shape.point(a.x, a.y, a.z, ink, 0.85f) to shape.point(b.x, b.y, b.z, ink, 0.85f)
+        }
+        rows.zipWithNext { a, b -> shape.quad(a.first, a.second, b.second, b.first) }
+        return shape
+    }
+
+    private fun piece(name: String, shape: InkShape, inDesk: Boolean, picture: TextureResource?) = InkPiece(
+        name, shape, if (inDesk) desk else world, if (inDesk) DESK_ORDER else EnvironmentOrder.MAKING + 3, holder,
+        picture, picture?.let { sampler }, onTop = true,
+    )
+
+    private fun picture(step: Step, inked: Boolean): Picture? = try {
+        val bitmap = lineBitmap(step, inked)
+        val texture = WorldTextures.uploadBitmap(bitmap, "inkweaver_guide_word_${serial++}", premultiplied = true)
+        Picture(texture, bitmap.width, bitmap.height)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun drop(line: Shown) {
+        for (piece in line.strips + listOfNotNull(line.thread)) {
+            piece.release()
+            piece.entity.destroy(false)
+        }
+    }
+
+    override fun close() {
+        shown?.let(::drop)
+        shown = null
+        pictures.values.forEach { it.texture.close() }
+        pictures.clear()
+        holder.destroy(true)
+    }
+
+    private fun lineBitmap(step: Step, inked: Boolean): Bitmap {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = AppFont.face
+            textSize = EM_PX
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val text = paint.measureText(step.words)
+        val width = (text + STOP_GAP_PX + STOP_PX + 2 * PAD_PX).toInt()
+        val height = (2 * PAD_PX + GLYPH_PX + EM_PX * 1.3f).toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val baseline = PAD_PX + GLYPH_PX + EM_PX * 0.95f
+        val glyph = Path()
+        for (stroke in glyph(step)) {
+            for (i in stroke.indices step 2) {
+                val x = width * 0.5f + stroke[i] * GLYPH_PX * 0.45f
+                val y = PAD_PX + GLYPH_PX * 0.5f - stroke[i + 1] * GLYPH_PX * 0.45f
+                if (i == 0) glyph.moveTo(x, y) else glyph.lineTo(x, y)
+            }
+        }
+        val stopAt = PAD_PX + text + STOP_GAP_PX
+        fun draw(brush: Paint, grow: Float) {
+            canvas.drawText(step.words, PAD_PX.toFloat(), baseline, brush)
+            canvas.drawPath(glyph, Paint(brush).apply { style = Paint.Style.STROKE; strokeWidth = GLYPH_STROKE_PX + grow })
+        }
+        if (inked) {
+            paint.color = OPAQUE or ChoiceWordFont.INK_RGB
+            draw(paint, 0f)
+        } else {
+            for (pass in ChoiceWordFont.PASSES) {
+                val brush = Paint(paint).apply {
+                    color = pass.argb
+                    style = if (pass.fillOnly) Paint.Style.FILL else Paint.Style.FILL_AND_STROKE
+                    strokeWidth = pass.width
+                    maskFilter = if (pass.blur > 0f) BlurMaskFilter(pass.blur, BlurMaskFilter.Blur.NORMAL) else null
+                }
+                draw(brush, pass.width)
+            }
+        }
+        paint.color = OPAQUE or VERMILION_RGB
+        paint.style = Paint.Style.FILL
+        canvas.drawRoundRect(stopAt, baseline - STOP_PX, stopAt + STOP_PX, baseline, 3f, 3f, paint)
+        return bitmap
+    }
+
+    /** A few brush strokes in a square from -1 to 1, y up. */
+    private fun glyph(step: Step): List<FloatArray> = when (step) {
+        // Down onto something.
+        Step.DRAW, Step.SEAL -> listOf(
+            floatArrayOf(0f, 1f, 0f, -0.2f), floatArrayOf(-0.45f, 0.25f, 0f, -0.2f, 0.45f, 0.25f),
+            floatArrayOf(-0.9f, -0.62f, -0.4f, -0.78f, 0.4f, -0.78f, 0.9f, -0.62f),
+        )
+        // An eye: look, and stay.
+        Step.HAND -> listOf(
+            floatArrayOf(-1.3f, 0f, -0.6f, 0.6f, 0f, 0.75f, 0.6f, 0.6f, 1.3f, 0f, 0.6f, -0.6f, 0f, -0.75f, -0.6f, -0.6f, -1.3f, 0f),
+            floatArrayOf(-0.12f, 0f, 0.12f, 0f),
+        )
+        // A way.
+        Step.BRUSH -> listOf(floatArrayOf(-1.3f, -0.5f, -0.8f, 0.2f, -0.3f, 0.3f, 0.2f, -0.2f, 0.7f, -0.3f, 1.3f, 0.5f))
+        // Back again.
+        Step.HOME -> listOf(
+            floatArrayOf(0.8f, 0.55f, 0.1f, 0.75f, -0.5f, 0.45f, -0.6f, -0.1f, -0.45f, -0.6f),
+            floatArrayOf(-0.95f, -0.2f, -0.45f, -0.6f, -0.1f, -0.1f),
+        )
+        // A rolled sheet, taken up.
+        Step.SCROLL -> listOf(
+            floatArrayOf(-0.8f, -0.7f, 0.8f, -0.7f), floatArrayOf(0f, -0.35f, 0f, 0.9f), floatArrayOf(-0.45f, 0.45f, 0f, 0.9f, 0.45f, 0.45f),
+        )
+    }
+
+    private fun linear(rgb: Int) = Painter.rgb(rgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
+
+    private companion object {
+        const val EM_PX = 96f
+        const val PAD_PX = 32
+        const val GLYPH_PX = 84
+        const val GLYPH_STROKE_PX = 9f
+        const val STOP_PX = 17f
+        const val STOP_GAP_PX = 20f
+        const val VERMILION_RGB = 0xB23A26
+        const val OPAQUE = 0xFF shl 24
+        /** The em of the letters at one metre: about 1.6 degrees. */
+        const val EM_PER_M = 0.028f
+        const val STRIPS = 24
+        const val SOFT = 3f
+        const val THREAD_STEPS = 16
+        const val DESK_ORDER = 101
+        val WHITE = floatArrayOf(1f, 1f, 1f)
+    }
+}

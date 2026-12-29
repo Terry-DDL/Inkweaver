@@ -33,8 +33,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** The character each seal carries. */
 internal val SealKind.sign: String get() = if (this == SealKind.FIRST) "\u5165" else "\u6B78"
@@ -208,7 +206,10 @@ internal class DeskSeals {
         val at = List(count) { Vector3(shell.positions[it * 3], shell.positions[it * 3 + 1], shell.positions[it * 3 + 2]) }
         val model = MeshModel(
             positions = at, triangleIndices = shell.indices.toList(), normals = null, uv0 = List(count) { Vector2(0f, 0f) },
-            colors = List(count) { Color4(1f, 0.8f, 0.5f, shell.alphas[it]) },
+            colors = List(count) {
+                // Linear colours: a pale gold line, amber round it, so that it also shows on the beige desk.
+                if (shell.alphas[it] >= GLOW_LINE_ALPHA) Color4(1f, 0.72f, 0.22f, shell.alphas[it]) else Color4(1f, 0.4f, 0.04f, shell.alphas[it])
+            },
         )
         val group = Entity().apply { setName("InkNextGlow$name") }
         add(group, "NextGlow$name", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = glowInk, order = 97)
@@ -218,9 +219,9 @@ internal class DeskSeals {
         return group
     }
 
-    /** It breathes slowly and never goes out; [arrived] is 0 when its turn begins. */
+    /** It pulses clearly and never goes out; [arrived] is 0 when its turn begins. */
     fun breathe(seconds: Float, arrived: Float) {
-        glowInk.setOpacity(arrived * (0.78f + 0.22f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
+        glowInk.setOpacity(arrived * pulse(seconds))
     }
 
     /** The celadon water bowl, painted with the desk's [skin]. */
@@ -275,7 +276,6 @@ internal class DeskSeals {
         const val HALF_M = 0.0275f
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
-        private const val BREATH_S = 2.8f
     }
 }
 
