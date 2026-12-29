@@ -75,11 +75,15 @@ internal object CocoonMotion {
     fun secondLeft(i: Int, s: Float): Float = 1f - smoothstep(0.99f, 2.2f, s - SECOND_FROM[i] - 0.31f)
 
     /** How much of a piece that begins at [from] and is [long] stands, once the head of its ribbon is at [head]. */
-    fun laid(head: Float, from: Float, long: Float): Float = ((head - from) / long).coerceIn(0f, 1f)
+    fun laid(head: Float, from: Float, long: Float): Float {
+        val behind = ((head - from) / long).coerceIn(0f, 1f)
+        // Faint while the head is still in the piece: beyond the rod no paper should show.
+        return behind * behind * behind
+    }
 
     const val MELT_FROM = 3.6f
-    private const val MELT_ACROSS = 1.6f
-    private const val MELT_EACH = 0.8f
+    private const val MELT_ACROSS = 1f
+    private const val MELT_EACH = 1.4f
     const val MELTED = MELT_FROM + MELT_ACROSS + MELT_EACH
 
     /** What is left of sheet and first ribbon at [az]: the farthest goes first, the middle last. */
@@ -373,7 +377,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val FIRST_PIECES = 24
         val FIRST_LONG = (PI.toFloat() - CocoonMotion.EDGE) / FIRST_PIECES
         const val FIRST_COLUMNS = 3
-        const val SECOND_PIECES = 20
+        const val SECOND_PIECES = 28
         const val SECOND_LONG = 2f * CocoonMotion.SECOND_ARC / SECOND_PIECES
         const val SECOND_COLUMNS = 3
         const val SOFT_COLUMNS = 32
