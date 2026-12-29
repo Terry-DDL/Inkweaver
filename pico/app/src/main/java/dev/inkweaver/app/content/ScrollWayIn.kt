@@ -101,7 +101,7 @@ internal object CocoonMotion {
 
     /** From the third turn to the sixth: each new one quicker, softer and more see through. */
     private val TURN_BORN = floatArrayOf(3.14f, 3.24f, 3.66f, 3.92f, 4.2f, 4.5f, 4.78f, 5.06f, 5.34f, 5.62f, 5.9f)
-    private val TURN_MOST = floatArrayOf(0.97f, 0.95f, 0.9f, 0.85f, 0.8f, 0.74f, 0.67f, 0.61f, 0.55f, 0.5f, 0.45f)
+    private val TURN_MOST = floatArrayOf(0.97f, 0.96f, 0.93f, 0.9f, 0.87f, 0.83f, 0.79f, 0.75f, 0.71f, 0.67f, 0.63f)
     val TURNS = TURN_BORN.size
     /** Half the length of a ribbon that wraps or waits, as an angle. */
     const val SOFT_ARC = 2.2f
@@ -109,7 +109,7 @@ internal object CocoonMotion {
     fun turnBorn(k: Int): Float = TURN_BORN[k]
     fun turnLife(k: Int): Float = 1.5f - 0.02f * k
     /** How much of half its width fades out at each edge. */
-    fun turnSoft(k: Int): Float = 0.02f + 0.65f * (k / (TURNS - 1f)).pow(1.3f)
+    fun turnSoft(k: Int): Float = 0.02f + 0.45f * (k / (TURNS - 1f)).pow(1.3f)
 
     fun turnAlpha(k: Int, s: Float): Float {
         val p = (s - TURN_BORN[k]) / turnLife(k)
@@ -423,8 +423,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val rise = (if ((n / 2) % 2 == 0) 1f else -1f) * (0.3f + 0.32f * random.nextFloat())
         // Every third one passes close behind the drawing.
         val middle = up * (if (n % 3 == 2) 0.3f else 1.1f + 1.3f * random.nextFloat()) * CocoonMotion.HALF_HIGH
-        val half = (0.8f + 0.55f * random.nextFloat()) * CocoonMotion.HALF_HIGH
-        val crisp = 1f - smoothstep(0.02f, 0.3f, soft)
+        val half = (0.95f + 0.55f * random.nextFloat()) * CocoonMotion.HALF_HIGH
+        val crisp = 1f - smoothstep(0.02f, 0.55f, soft)
         val fade = maxOf(LINE, soft * half)
         // Strips from one height to the next: height, darkness, strength at both ends.
         class Edge(val h: Float, val dark: Float, val alpha: Float)
