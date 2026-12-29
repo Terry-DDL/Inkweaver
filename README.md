@@ -72,3 +72,7 @@ Design contracts: [docs/form-design.md](docs/form-design.md), [docs/paint-design
 ## How it was made
 
 The product owner is a person and judges the picture. The code was written and reviewed with AI coding agents; each change was reviewed by a different agent than its author.
+
+## Licence
+
+The code is under the [MIT License](LICENSE). Libraries and models of others keep their own licences ([docs/third-party.md](docs/third-party.md)), and so do the sounds ([docs/sound-credits.md](docs/sound-credits.md)).
