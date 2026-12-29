@@ -95,7 +95,7 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         val right = P3(normal.z, 0f, -normal.x).unit() ?: return null
         val up = normal.cross(right)
         // The letters are as large to the eye far off as near.
-        val em = EM_PER_M * away.length()
+        val em = (if (inDesk) DESK_EM_PER_M else WORLD_EM_PER_M) * away.length()
         val metres = em / EM_PX
         val wide = picture.width * metres
         val high = picture.height * metres
@@ -248,8 +248,9 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         const val STOP_GAP_PX = 20f
         const val VERMILION_RGB = 0xB23A26
         const val OPAQUE = 0xFF shl 24
-        /** The em of the letters at one metre: about 1.6 degrees. */
-        const val EM_PER_M = 0.028f
+        /** The em of the letters at one metre: about 2 degrees at the desk, 3 in the open. */
+        const val DESK_EM_PER_M = 0.036f
+        const val WORLD_EM_PER_M = 0.052f
         const val STRIPS = 24
         const val SOFT = 3f
         const val THREAD_STEPS = 16

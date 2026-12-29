@@ -976,8 +976,10 @@ fun HomeStage(
             val handNew = being != null && !learned.has(Step.HAND)
             if (inkState.strokes.isNotEmpty() || active != null) learned.did(Step.DRAW)
             if (guide.brushUsed) learned.did(Step.BRUSH)
+            // The way in is over: until then nothing glows, nothing is said and no time runs.
+            val there = !frame.waitingInk && frame.bloomProgress >= 1f
             if (isEntered) {
-                if (!frame.waitingInk) {
+                if (there) {
                     guide.worldSec += dt
                     // The brush's turn begins when the resting hand has had its own.
                     if (!handNew || guide.worldSec >= HAND_UNTIL_SEC) guide.brushSec += dt
@@ -993,7 +995,7 @@ fun HomeStage(
             val next = nextThing(
                 Doing(
                     inWorld = isEntered,
-                    ready = if (isEntered) !frame.waitingInk && stone != null else atDesk,
+                    ready = if (isEntered) there && stone != null else atDesk,
                     strokes = inkState.strokes.size,
                     marked = deskFlow.marks.isNotEmpty(),
                     finished = deskFlow.marks.any { it.kind == SealKind.SECOND },
@@ -1032,19 +1034,27 @@ fun HomeStage(
                 Step.SEAL -> {
                     val seal = measured(resting)
                     tip = seal + P3(-0.035f, 0.035f, 0f)
-                    besideDesk(-ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f - 0.17f, -ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.12f, DeskLayout.SEAL_Z)
+                    besideDesk(-ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f - 0.21f, -ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.12f, DeskLayout.SEAL_Z)
                 }
                 Step.SCROLL -> {
                     val pile = DeskLayout.blankSlot(1)
                     tip = besideDesk(pile.x, pile.y + 0.06f, pile.z)
                     besideDesk(pile.x, pile.y + 0.24f, pile.z)
                 }
-                Step.HAND -> being?.let { P3(it.x, it.top + 0.14f, it.z) }
-                Step.BRUSH -> stone?.let(StoneThings::brushHome)?.center?.let { it + P3(0f, 0.22f, 0f) }
-                Step.HOME -> jadeAt[0]?.let { it + P3(0f, 0.17f, 0f) }
+                Step.HAND -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
+                Step.BRUSH -> stone?.let(StoneThings::brushHome)?.center?.let { it + P3(0f, 0.2f, 0f) }
+                Step.HOME -> jadeAt[0]?.let { it + P3(0f, 0.22f, 0f) }
                 else -> null
             }
-            words[0]?.frame(dt, line, place, tip, eyes, inDesk = !isEntered)
+            // What stands beside the person says it a little nearer to where they look, so that the line is seen whole.
+            val look = headView(hmdTracking)
+            val shownAt = place?.let { p ->
+                if (look == null || (line != Step.BRUSH && line != Step.HOME)) p else {
+                    val far = kotlin.math.hypot(p.x - eyes.x, p.z - eyes.z) / kotlin.math.hypot(look.fx, look.fz).coerceAtLeast(0.1f)
+                    P3(p.x + (eyes.x + look.fx * far - p.x) * 0.3f, p.y, p.z + (eyes.z + look.fz * far - p.z) * 0.3f)
+                }
+            }
+            words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&

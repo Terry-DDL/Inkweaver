@@ -218,8 +218,8 @@ private fun Invitation() {
                 drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = edge - soft, endX = edge), blendMode = BlendMode.DstIn)
             },
     ) {
-        Text(text = UiText.DRAW, color = PaperSheetStyle.InkPrimary, fontSize = 40.sp, fontFamily = face)
-        Box(Modifier.padding(start = 8.dp, bottom = 12.dp).size(9.dp).background(PaperSheetStyle.SealVermilion))
+        Text(text = UiText.DRAW, color = PaperSheetStyle.InkPrimary, fontSize = 88.sp, fontFamily = face)
+        Box(Modifier.padding(start = 14.dp, bottom = 26.dp).size(18.dp).background(PaperSheetStyle.SealVermilion))
     }
 }
 
