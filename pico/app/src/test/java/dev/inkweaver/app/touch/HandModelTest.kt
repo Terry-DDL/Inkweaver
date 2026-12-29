@@ -71,4 +71,29 @@ class HandModelTest {
             assertTrue((delta - offset).length() < 1e-5f)
         }
     }
+
+    @Test fun skinIsWarmAndSeeThroughWithABrownLineAndAStrongerRim() {
+        val random = Random(TestSeed.value)
+        for (side in HandSide.entries) for (gesture in TestGesture.entries) {
+            val points = handJoints(gesture, side, random.nextBoolean(), tilt = random.nextFloat() * 2.6f - 1.3f)
+            val pose = HandPoseFilter(side).sample(points, 0)!!
+            val away = P3(random.nextFloat() - 0.5f, random.nextFloat() - 0.5f, random.nextFloat() - 0.5f).unit()!!
+            val mesh = HandModel.mesh(pose, pose[HandJoint.WRIST] + away * 0.5f)
+            val count = mesh.positions.size / 9
+            val rgba = List(count * 3) { v -> FloatArray(4) { mesh.colors[v * 4 + it] } }
+            val fill = rgba.subList(count, count * 2)
+            val line = rgba.subList(count * 2, count * 3)
+            for (c in fill + line) if (c[3] > 0f) assertTrue(c[0] > c[1] && c[1] > c[2])
+            // Pale and yellow: far lighter than a grey of the old kind.
+            assertTrue(fill.all { it[0] > 0.7f && it[1] > 0.55f && it[2] < 0.45f })
+            assertTrue(line.all { it[0] < 0.25f })
+            assertEquals(0.75f, line.maxOf { it[3] }, 1e-4f)
+            // The middle is what faces the eyes, the rim what turns from them: found from the alpha, bounded by the numbers.
+            assertTrue(fill.all { it[3] <= 0.72f + 1e-4f })
+            assertTrue(fill.maxOf { it[3] } > 0.70f)
+            val whole = fill.indices.filter { line[it][3] > 0.75f - 1e-4f }
+            assertEquals(0.62f, whole.minOf { fill[it][3] }, 0.005f)
+            assertTrue(fill.indices.all { fill[it][3] <= line[it][3] })
+        }
+    }
 }
