@@ -91,7 +91,7 @@ internal class HandEntity : AutoCloseable {
             val existing = mesh
             val model = if (existing == null) {
                 // Wrist-local bounds cover the sleeve, extended fingers and brush as the joint angles change.
-                val bounds = BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))
+                val bounds = BoundingBox(Vector3.ZERO, Vector3(2.5f, 2.5f, 2.5f))
                 val prepared = PreparedBatchModels(batch, bounds, order = 0, isDynamic = true)
                 val upload = PaintedBatchRenderer.uploadBatchRawMesh(prepared, isInk = false, "inkweaver_$name")
                 mesh = upload

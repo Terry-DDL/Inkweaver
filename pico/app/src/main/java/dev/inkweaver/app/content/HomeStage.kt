@@ -687,6 +687,7 @@ fun HomeStage(
         var laid: List<Any>? = null
         var laidAt: P3? = null
         var grownAsked: StoneLand? = null
+        var share = 0f
         while (isActive) {
             val now = withFrameNanos { it }
             val things = inside[0] ?: continue
@@ -738,7 +739,17 @@ fun HomeStage(
                     if (grown != grownAsked) { grownAsked = grown; scope.launch { things.props.grow(grown) } }
                 }
             }
-            things.props.root.enabled = true
+            // Nothing of it is seen or touched before the world has its own colour.
+            share = stoneShare(share, frame.bloomProgress, dt)
+            if (share == 0f) {
+                things.hideStanding()
+                worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+                laid = null
+                floating[0] = null
+                jadeAt[0] = null
+                continue
+            }
+            things.props.root.there(share)
             things.props.root.stand(floats.x, floats.y, floats.z, yaw = floats.yawDeg, scale = StoneShapes.SIZE)
             things.props.brushInPot(hands.out != Brush.STONE || hands.brushHome)
             groundLine.lay(brush.held, head.x, kept.ground, head.z)
@@ -753,9 +764,9 @@ fun HomeStage(
             jadeAt[0] = P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M * StoneShapes.SIZE, kept.seal.z)
             things.stone.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, roll = endPress.rockDeg(), scale = sealScale)
             things.stone.glow(maxOf(endPress.hover * 0.8f, crush.cracks))
-            things.stone.entity.enabled = true
+            things.stone.entity.there(share)
             things.cracks?.let {
-                it.entity.enabled = crush.cracks > 0f
+                it.entity.there(if (crush.cracks > 0f) share else 0f)
                 it.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, scale = sealScale)
                 it.show(crush.cracks)
             }
@@ -791,7 +802,7 @@ fun HomeStage(
             val roll = floats.at(StoneThings.SCROLL)
             scrollRest = BarPose(roll.x, roll.y, roll.z, floats.yawDeg, facing.pitchDeg)
             val rolled = scrollState == ScrollButtonState.ROLLED
-            things.story.enabled = rolled
+            things.story.there(if (rolled) share else 0f)
             things.story.stand(roll.x, roll.y, roll.z, yaw = floats.yawDeg, scale = sealScale)
             storyRolled = rolled
         }
@@ -1186,7 +1197,7 @@ fun HomeStage(
             val usable = onDesk && deskFlow.step == DeskStep.OPEN
             deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS.x, c.y + DESK_PADS.y, c.z + DeskLayout.PADS_Z), deskScale)
             // They go with the desk.
-            desk[0]?.show(w <= 0.5f && !(proxyActive && frame.paperOpacity < 0.5f))
+            desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
             paperDeskProp.takeRods(paperProxy.rodsOut)
@@ -1321,8 +1332,8 @@ private class Guide {
 }
 
 private class DeskThings(val first: DeskSeals.Stone, val second: DeskSeals.Stone, val bowl: Entity) {
-    fun show(there: Boolean) {
-        for (entity in listOf(first.entity, second.entity, bowl)) entity.enabled = there
+    fun show(share: Float) {
+        for (entity in listOf(first.entity, second.entity, bowl)) entity.there(share)
     }
 }
 

@@ -99,6 +99,8 @@ internal class HandStage(context: Context) : AutoCloseable {
     private var dozing = true
     private val ledShape = LedShape()
     private var homeSeen: BrushAt? = null
+    /** How many times its real size the led hand is now made. */
+    private var ledSize = LED_SIZE
 
     /** The brush that is out of its home, or on its way. */
     var out: Brush = Brush.DESK
@@ -206,13 +208,14 @@ internal class HandStage(context: Context) : AutoCloseable {
         if (home != null) homeSeen = home
         flight.step(dt, scene.brush == out)
 
-        val long = if (out == Brush.DESK) DESK_BRUSH else LONG_BRUSH
+        // The led hand is large enough as it is: either brush goes with it at the desk brush's measure.
+        val long = if (!seen || out == Brush.DESK) DESK_BRUSH else LONG_BRUSH
         val led = if (seen) null else leading(scene, aim(), nowMs < upUntil, dt, long)
         val holder = led ?: live.right?.takeIf { it.tracked || live.left == null } ?: live.left
         val inAir = if (brushHome || holder == null) null else {
             val tip = HandModel.brushTip(holder, long) - holder.pinchPoint
             // The led hand's shaft lies a little deep in its grip, along the line of sight, so that the thumb is seen over it.
-            val deep = if (led == null) P3(0f, 0f, 0f) else (holder.pinchPoint - scene.eyes).unit()!! * GRIP_DEEP_M
+            val deep = if (led == null) P3(0f, 0f, 0f) else (holder.pinchPoint - scene.eyes).unit()!! * (GRIP_DEEP_M * ledSize)
             val inHand = BrushAt(holder.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
             flight.at(homeSeen ?: inHand, inHand)
         }
@@ -246,14 +249,26 @@ internal class HandStage(context: Context) : AutoCloseable {
         )
         val grip = ledShape.weight(Shape.BRUSH)
         val idle = ledShape.pose(tip, way) ?: return null
-        if (grip < 0.001f) return idle
+        if (grip < 0.001f) return sized(idle, eyes, tip, 1f)
         // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
         val held = holding(idle, eyes)
         val shift = tip - HandModel.brushTip(held, long)
-        return idle.copy(
+        val led = idle.copy(
             joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
             palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
         )
+        // At the desk the hairs go out to the sheet itself: from either eye they then lie where the ink lands.
+        val reach = if (out != Brush.DESK) 1f else (line.length() - PEN_LIFT_M) / (tip - eyes).length()
+        return sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+    }
+
+    /**
+     * The led hand made [LED_SIZE] times as large about [tip], which lies on the pointer, and then taken [farther] times
+     * as far from the eyes, larger by as much: it looks the same from there.
+     */
+    private fun sized(hand: HandPose, eyes: P3, tip: P3, farther: Float): HandPose {
+        ledSize = LED_SIZE * farther
+        return hand.copy(joints = hand.joints.map { eyes + (tip + (it - tip) * LED_SIZE - eyes) * farther })
     }
 
     /**
@@ -287,6 +302,10 @@ internal class HandStage(context: Context) : AutoCloseable {
         /** A seal is 5.5 cm wide; a finger finds it within a little more. */
         const val SEAL_REACH_M = 0.09f
         const val LIFT_M = 0.12f
+        /** The drawing hand's hairs stay this far before the sheet, whose panel paints over what is nearer to it than about 0.3 m. */
+        const val PEN_LIFT_M = 0.35f
+        /** The led hand and its brush, as large on the screen as in the approved picture; a tracked hand is as it is. */
+        const val LED_SIZE = 1.7f
         /** The led hand is no farther from the eyes than this. */
         const val HAND_M = 0.72f
         const val DESK_BRUSH = 1.7f

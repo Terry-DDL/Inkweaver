@@ -24,6 +24,18 @@ import dev.inkweaver.app.touch.unit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** The world has its colour from about here on; before that nothing of the stone is seen. */
+private const val STONE_BLOOM = 0.5f
+private const val STONE_COMES_SEC = 1f
+
+/** How much of the stone and all on it is there, a frame of [dtSec] after it was [was]: it comes softly and goes at once. */
+internal fun stoneShare(was: Float, bloom: Float, dtSec: Float): Float =
+    if (bloom < STONE_BLOOM) 0f else (was + dtSec / STONE_COMES_SEC).coerceAtMost(1f)
+
+/** How much of the small things on the desk is there: as much as of the desk itself, none under a whole world. */
+internal fun deskThingsShare(worldOpacity: Float, paperOpacity: Float): Float =
+    if (worldOpacity > 0.85f) 0f else paperOpacity.coerceIn(0f, 1f)
+
 /** The stone with its mist, and the pot on it with the brush that stands in it. */
 internal class StoneThings : AutoCloseable {
     /** At the middle of the stone's top, turned to the person. */

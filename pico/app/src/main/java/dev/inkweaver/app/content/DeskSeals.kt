@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
 import androidx.compose.runtime.withFrameNanos
+import com.pico.spatial.core.ecs.OpacityControllerComponent
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -207,7 +208,7 @@ internal class DeskSeals {
         val at = List(count) { Vector3(shell.positions[it * 3], shell.positions[it * 3 + 1], shell.positions[it * 3 + 2]) }
         val model = MeshModel(
             positions = at, triangleIndices = shell.indices.toList(), normals = null, uv0 = List(count) { Vector2(0f, 0f) },
-            colors = List(count) { Color4(1f, 0.62f, 0.18f, shell.alphas[it]) },
+            colors = List(count) { Color4(1f, 0.8f, 0.5f, shell.alphas[it]) },
         )
         val group = Entity().apply { setName("InkNextGlow$name") }
         add(group, "NextGlow$name", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = glowInk, order = 97)
@@ -276,6 +277,15 @@ internal class DeskSeals {
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
         private const val BREATH_S = 2.8f
+    }
+}
+
+/** A thing and all that hangs on it, [share] of the way there: at 0 it is not drawn at all. */
+internal fun Entity.there(share: Float) {
+    val part = share.coerceIn(0f, 1f)
+    enabled = part > 0.02f
+    if (components[OpacityControllerComponent::class.java]?.opacity != part) {
+        components[OpacityControllerComponent::class.java] = OpacityControllerComponent(part)
     }
 }
 

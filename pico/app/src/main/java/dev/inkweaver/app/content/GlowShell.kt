@@ -7,7 +7,10 @@ import kotlin.math.sqrt
 internal class GlowMesh(val positions: FloatArray, val alphas: FloatArray, val indices: IntArray)
 
 /** Reach as a share of the width, strength, and whether the layer is turned inside out. */
-private val LAYERS = listOf(Triple(0.3f, 0.55f, true), Triple(0.62f, 0.3f, true), Triple(1f, 0.13f, true), Triple(0.05f, 0.2f, false))
+private val LAYERS = listOf(
+    Triple(0.12f, 0.2f, true), Triple(0.28f, 0.16f, true), Triple(0.48f, 0.12f, true), Triple(0.72f, 0.09f, true), Triple(1f, 0.06f, true),
+    Triple(0.05f, 0.08f, false),
+)
 
 /**
  * A narrow soft light of [width] round the outline of the mesh, and a faint warmth on the thing itself. The layers that
