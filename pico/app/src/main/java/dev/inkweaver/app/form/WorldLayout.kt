@@ -238,7 +238,7 @@ class WorldLayout private constructor(
 
         /**
          * Sets every item on the ground. What flies or swims keeps its height above it. A building on a slope stands on
-         * a level terrace, and what rests on a thing, as a bird on a roof or a qin on its table, moves with that thing.
+         * a level terrace, and what rests on a thing, as a perched on a roof or a qin on its table, moves with that thing.
          */
         /** What has ground under it, on its own or through what it rests on. */
         private fun staying(items: List<WorldItem>, land: Land): Set<WorldItem> {
@@ -862,14 +862,14 @@ class WorldLayout private constructor(
                 // What sits on the roof goes with its house.
                 if (moved === house) return@forEachIndexed
                 for (k in items.indices) {
-                    val bird = items[k]
-                    if (!bird.drawnScenery && bird.kind == WorldKind.SONGBIRD && house.kind in Filler.PERCHES &&
-                        bird.x == house.x && bird.z == house.z && restsOn(bird, house)
+                    val perched = items[k]
+                    if (!perched.drawnScenery && perched.kind == WorldKind.SONGBIRD && house.kind in Filler.PERCHES &&
+                        perched.x == house.x && perched.z == house.z && restsOn(perched, house)
                     ) {
                         val ratio = moved.scale / house.scale
-                        items[k] = bird.copy(
+                        items[k] = perched.copy(
                             x = moved.x,
-                            y = moved.y + (bird.y - house.y) * ratio,
+                            y = moved.y + (perched.y - house.y) * ratio,
                             z = moved.z,
                         )
                     }
