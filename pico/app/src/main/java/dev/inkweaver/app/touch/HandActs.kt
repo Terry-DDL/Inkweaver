@@ -437,7 +437,7 @@ internal fun HandRay.signUnder(layout: SignLayout): Int = layout.places.indices.
 private fun SignV.p3() = P3(x, y, z)
 
 /** The part of the view that a thing and its signs take, in angles from [eye]: in it the signs stay out. */
-internal class SignRoom(private val eye: P3, seen: Seen, layout: SignLayout) {
+internal class SignRoom(private val eye: P3, seen: Seen, private val layout: SignLayout) {
     private val ahead = P3(seen.top.x - eye.x, 0f, seen.top.z - eye.z).unit() ?: P3(0f, 0f, -1f)
     private val right = P3(-ahead.z, 0f, ahead.x)
     private val far = (seen.top - eye).length()
@@ -469,7 +469,8 @@ internal class SignRoom(private val eye: P3, seen: Seen, layout: SignLayout) {
     /** Whether the hand on [ray] is on the thing, on its signs or on the way between. */
     fun holds(ray: HandRay): Boolean {
         val (a, u) = angles(ray.origin + ray.direction * far)
-        return a in across && u in up
+        // A sign under the hand is grown and reaches a little past the room.
+        return a in across && u in up || ray.signUnder(layout) >= 0
     }
 }
 
@@ -500,7 +501,8 @@ internal class HandRest {
             if (kept) leftAt = null
             else if (nowMs - (leftAt ?: nowMs.also { leftAt = it }) >= LEAVE_MS) shown = null
         }
-        if (on != null && nowMs - since >= REST_MS) { shown = on; on = null; leftAt = null }
+        // Another thing's signs wait until these have had their time to leave.
+        if (shown == null && on != null && nowMs - since >= REST_MS) { shown = on; on = null; leftAt = null }
         return shown
     }
 

@@ -10,6 +10,7 @@ import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.area
 import dev.inkweaver.app.form.choicesOfRules
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -43,8 +44,9 @@ class HandRestTest {
         rest.hold(0, 600, "a")
         assertEquals("a", rest.hold(610, 3000, "b", among = true))
         assertEquals("a", rest.hold(3010, 5000, null, among = true))
-        // Off the way, resting on another thing: its signs take the place.
-        assertEquals("b", rest.hold(5010, 5520, "b"))
+        // Off the way, resting on another thing: the first signs have their time to leave, then its signs take the place.
+        assertEquals("a", rest.hold(5010, 5800, "b"))
+        assertEquals("b", rest.step(5810, "b", false, false))
     }
 
     @Test
@@ -115,6 +117,34 @@ class HandRestTest {
             val away = HandRay(eye, (P3(top.x, top.y + 8f, top.z) - eye).unit()!!)
             assertEquals(-1, away.signUnder(layout))
             assertTrue(!room.holds(away))
+        }
+    }
+
+    @Test
+    fun aHandOnTheOuterEdgeOfAGrownSignKeepsItAndTakesIt() {
+        val words = listOf("Come closer", "Move away", "Change color", "Shed petals", "Blow bubbles", "Turn away", "Make mist")
+        val random = Random(seed.value)
+        repeat(100) {
+            val eye = P3(0f, 1.6f, 0f)
+            val top = P3(random.nextFloat() * 4f - 2f, 0.4f + random.nextFloat() * 1.8f, -3f - random.nextFloat() * 3f)
+            val seen = Seen(top, 0f, 0.2f + random.nextFloat())
+            val layout = ChoiceSignLayout.places(words.shuffled(random).take(1 + random.nextInt(3)), SignV(top.x, top.y, top.z), seen.halfWidth, SignV(eye.x, eye.y, eye.z), { it.length * 0.5f })
+            val room = SignRoom(eye, seen, layout)
+            for ((i, sign) in layout.places.withIndex()) {
+                val area = sign.area()
+                // The side that faces away from the thing, at the top, the middle and the bottom of the grown sign.
+                val outward = if ((sign.center.x - top.x) * sign.right.x + (sign.center.z - top.z) * sign.right.z < 0f) -1f else 1f
+                for (y in listOf(area.top * 0.98f, 0f, area.bottom * 0.98f)) {
+                    val at = sign.center + sign.right * (outward * area.halfW * 0.98f) + sign.up * y
+                    val ray = HandRay(eye, (P3(at.x, at.y, at.z) - eye).unit()!!)
+                    val rest = HandRest()
+                    rest.hold(0, 600, "a")
+                    var shown: Any? = null
+                    for (ms in 610L..2610L step 10) shown = rest.step(ms, null, room.holds(ray), false)
+                    assertEquals("${sign.word} went away", "a", shown)
+                    assertEquals(sign.word, i, ray.signUnder(layout))
+                }
+            }
         }
     }
 

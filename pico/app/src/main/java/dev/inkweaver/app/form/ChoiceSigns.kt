@@ -388,7 +388,7 @@ class ChoiceSigns(parent: Entity) {
         clearMeshes()
         layout.places.forEachIndexed { index, place ->
             glyphs += InkPiece("choice_sign_$index", signGlyph(place), order, EnvironmentOrder.MAKING + 2, holder)
-            labelOf(place)?.let { labels += it }
+            labels += labelOf(place)
         }
         if (layout.arc.isNotEmpty()) {
             arc = InkPiece("choice_arc", signArc(layout), order, EnvironmentOrder.MAKING + 1, holder)
