@@ -150,8 +150,11 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             val shape = InkShape()
             val a = at(i / DASH_PIECES.toFloat())
             val b = at((i + 1) / DASH_PIECES.toFloat())
-            val side = near * DASH_HALF_M
-            for (p in listOf(a + side, b + side, b - side, a - side)) shape.point(p.x, p.y, p.z, ink, DASH_ALPHA)
+            // Fine at both ends, as a stroke of the brush is.
+            fun side(t: Float) = near * (DASH_HALF_M * (0.15f + 0.85f * sin(t * PI.toFloat())))
+            val wide = side(i / DASH_PIECES.toFloat())
+            val next = side((i + 1) / DASH_PIECES.toFloat())
+            for (p in listOf(a + wide, b + next, b - next, a - wide)) shape.point(p.x, p.y, p.z, ink, DASH_ALPHA)
             shape.quad(0, 1, 2, 3)
             piece("guide_dash_$i", shape, false, null)
         }
@@ -300,8 +303,8 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         const val DASH_S = 2.4f
         const val DASH_LONG = 0.35f
         const val DASH_WAY_M = 1.1f
-        const val DASH_HALF_M = 0.03f
-        const val DASH_ALPHA = 0.6f
+        const val DASH_HALF_M = 0.075f
+        const val DASH_ALPHA = 0.7f
         const val DESK_ORDER = 101
         val WHITE = floatArrayOf(1f, 1f, 1f)
     }

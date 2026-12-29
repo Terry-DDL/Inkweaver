@@ -1069,14 +1069,11 @@ fun HomeStage(
             fun besideDesk(x: Float, y: Float, z: Float) = measured(Vector3(c.x + x, c.y + y, c.z + z))
             var tip: P3? = null
             val place: P3? = when (line) {
-                Step.SEAL -> {
-                    val seal = measured(resting)
-                    tip = seal + P3(-0.035f, 0.035f, 0f)
+                // The bowl's and the seal's words stand left of the sheet, never over it; only their thread goes to the thing.
+                Step.UNDO, Step.SEAL -> {
+                    tip = if (line == Step.SEAL) measured(resting) + P3(-0.035f, 0.035f, 0f)
+                        else besideDesk(DeskLayout.BOWL_X, DeskLayout.LEDGE_TOP + 0.035f, DeskLayout.SEAL_Z)
                     besideDesk(-ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f - 0.21f, -ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.12f, DeskLayout.SEAL_Z)
-                }
-                Step.UNDO -> {
-                    tip = besideDesk(DeskLayout.BOWL_X, DeskLayout.LEDGE_TOP + 0.035f, DeskLayout.SEAL_Z)
-                    besideDesk(DeskLayout.BOWL_X + 0.1f, DeskLayout.LEDGE_TOP + 0.19f, DeskLayout.SEAL_Z)
                 }
                 Step.SCROLL -> {
                     val pile = DeskLayout.blankSlot(1)
