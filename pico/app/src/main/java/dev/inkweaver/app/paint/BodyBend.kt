@@ -147,6 +147,9 @@ internal class BodyBend private constructor(
     private val length = (0 until pieces).sumOf { pieceLength(it).toDouble() }.toFloat()
     private val drawnHeight = if (comesDown) spanOn(1) else 0f
     private val drawnWidth = if (comesDown) maxOf(spanOn(0), spanOn(2), 2f * thick) else 0f
+    private val drawnTop = if (comesDown) (0..pieces).maxOf { restChain[it * 3 + 1] } else 0f
+    private val drawnMiddleX = if (comesDown) middleOn(0) else 0f
+    private val drawnMiddleZ = if (comesDown) middleOn(2) else 0f
     /** The way from head to tail as drawn, seen from above; a body drawn upright runs back from its front. */
     private val along = if (pieces == 0) 0f else {
         val dx = restChain[pieces * 3] - restChain[0]; val dz = restChain[pieces * 3 + 2] - restChain[2]
@@ -172,8 +175,11 @@ internal class BodyBend private constructor(
     private fun spanOn(axis: Int): Float =
         (0..pieces).maxOf { restChain[it * 3 + axis] } - (0..pieces).minOf { restChain[it * 3 + axis] }
 
+    private fun middleOn(axis: Int): Float =
+        0.5f * ((0..pieces).maxOf { restChain[it * 3 + axis] } + (0..pieces).minOf { restChain[it * 3 + axis] })
+
     /** For each piece of [of]: forward, across and up, carried down from the head so that nothing twists. */
-    private fun frames(of: FloatArray, way: Float, out: FloatArray) {
+    internal fun frames(of: FloatArray, way: Float, out: FloatArray) {
         var sx = sin(way); var sy = 0f; var sz = cos(way)
         var px = 0f; var py = 0f; var pz = 0f
         for (i in 0 until pieces) {
@@ -183,11 +189,15 @@ internal class BodyBend private constructor(
             fx /= l; fy /= l; fz /= l
             val d = sx * fx + sy * fy + sz * fz
             val turn = 1f + px * fx + py * fy + pz * fz
-            if (comesDown && i > 0 && turn > 1e-4f) {
-                // Parallel transport keeps the side from flipping at a right angle.
+            if (comesDown && i > 0 && turn > 1e-3f) {
+                // Parallel transport along the shorter turn.
                 val k = d / turn
                 sx -= k * (px + fx); sy -= k * (py + fy); sz -= k * (pz + fz)
+            } else if (comesDown && i == 0 && abs(d) > 0.999f) {
+                // The reference side lies along the first link. Start with world up projected across it.
+                sx = -fy * fx; sy = 1f - fy * fy; sz = -fy * fz
             } else {
+                // At a reversal, turn about the carried side. Project it onto the new link's cross-section.
                 sx -= d * fx; sy -= d * fy; sz -= d * fz
             }
             val n = max(1e-5f, sqrt(sx * sx + sy * sy + sz * sz))
@@ -222,12 +232,13 @@ internal class BodyBend private constructor(
     fun weave(
         dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float,
         canCreep: Float = 0.5f, canRear: Float = 0.5f, canCoil: Float = 0f, ground: Float = 0f, look: Float = 0f,
+        grassDepth: Float = 0f,
     ) {
         if (pieces < 3) return
         val step = dt.coerceIn(0f, 0.05f)
         lived += step
         if (groundProfile != null) {
-            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look)
+            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look, grassDepth)
             return
         }
         winds = true; bent = true; active = true
@@ -343,12 +354,18 @@ internal class BodyBend private constructor(
     /** Lay the spine from its free end, preserving each link as its heading and elevation change. */
     private fun settle(
         dt: Float, speed: Float, rear: Float, coil: Float, canCreep: Float, canRear: Float, canCoil: Float,
-        ground: Float, radii: FloatArray, look: Float,
+        ground: Float, radii: FloatArray, look: Float, grassDepth: Float,
     ) {
         val elapsed = lived - GROUND_HOLD
-        taken = 1f
+        taken = smooth(elapsed / GROUND_STAGGER)
+        if (head.isNotEmpty()) {
+            val want = look.coerceIn(-maxHeadYaw, maxHeadYaw) * (1f - taken)
+            val most = min(MAX_HEAD_RATE, HEAD_SPEED / headReach) * dt
+            headYaw += (want - headYaw).coerceIn(-most, most)
+        }
         if (elapsed <= 0f) {
             winds = false; bent = false
+            active = active || abs(headYaw) > 0.001f
             restChain.copyInto(chain)
             return
         }
@@ -361,7 +378,7 @@ internal class BodyBend private constructor(
         val wantCoil = living * max(coil.coerceIn(0f, 1f), REST_COIL * canCoil * (1f - stir))
         lift += (wantRear - lift).coerceIn(-dt, dt)
         roll += (wantCoil - roll).coerceIn(-dt, dt)
-        beat = (beat + dt * (REST_HZ * 0.5f + GOING_HZ * 0.5f * stir) * living) % 1f
+        beat = (beat + dt * (GROUND_REST_HZ + GOING_HZ * 0.5f * stir) * living) % 1f
         val wantLook = living * look.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW) * (1f - stir)
         gaze += (wantLook - gaze).coerceIn(-dt, dt)
 
@@ -371,7 +388,7 @@ internal class BodyBend private constructor(
         val right = clock.binarySearch(at).let { if (it >= 0) it else -it - 1 }.coerceIn(1, clock.lastIndex)
         val part = (at - clock[right - 1]) / (clock[right] - clock[right - 1])
         val poseTime = GROUND_FLOW * (right - 1 + part) / clock.lastIndex
-        turnSkin(layGround(poseTime, canCreep, ground, radii))
+        turnSkin(layGround(poseTime, canCreep, ground, radii, living, grassDepth))
     }
 
     /** Redistribute the descent time by its fastest joint's travel, preserving the same path and finish time. */
@@ -399,20 +416,28 @@ internal class BodyBend private constructor(
         return clock
     }
 
-    private fun layGround(elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray): Float {
+    private fun layGround(
+        elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray, compact: Float = 0f, grassDepth: Float = 0f,
+    ): Float {
         val settled = settlingProgress(elapsed / GROUND_FLOW, 0f)
         val tau = 2f * Math.PI.toFloat()
-        val radius = max(BEND_RADIUS_LIVING * thick, ROUND_OF_LENGTH * length)
+        val descentRadius = max(BEND_RADIUS_LIVING * thick, ROUND_OF_LENGTH * length)
+        val restRadius = max(2.5f * thick, 0.055f * length)
+        val radius = descentRadius + compact * (restRadius - descentRadius)
         // The neck is level at both ends, with opposite curvatures above and below its midpoint.
-        val height = drawnHeight / 4f + lift * REAR_OF_LENGTH * length
+        val headRadius = max(thick, radii[0])
+        val drawnRise = drawnHeight / 4f
+        val restRise = min(drawnRise, max(headRadius, grassDepth - radii[0]) + 0.5f * lift * headRadius)
+        val height = drawnRise + compact * (restRise - drawnRise)
         val neckRadius = max(4f * thick, 0.06f * length)
-        val front = max(0.34f, sqrt(6f * neckRadius * height) / length)
-        // A wider bend uses more of the spine per wave at the same safe radius.
-        val waves = (length / (Math.PI.toFloat() * sqrt(2f * radius * drawnWidth))).coerceIn(1f, 2.4f)
-        val amplitude = minOf(
-            1.12f, Math.PI.toFloat() * waves * drawnWidth / length,
-            0.45f * length / (tau * waves * radius),
-        )
+        val front = max(0.34f - 0.14f * compact, sqrt(6f * neckRadius * height) / length)
+        val descentWaves = (length / (Math.PI.toFloat() * sqrt(2f * descentRadius * drawnWidth))).coerceIn(1f, 2.4f)
+        // Each full heading wave lays two opposite bends. The radius sets how much length each can use.
+        val restWaves = (length / (9f * restRadius)).coerceIn(1.25f, 1.5f)
+        val waves = descentWaves + compact * (restWaves - descentWaves)
+        val descentSway = minOf(1.12f, Math.PI.toFloat() * descentWaves * drawnWidth / length,
+            0.45f * length / (tau * descentWaves * descentRadius))
+        val restSway = min(1.85f + 0.18f * roll + 0.12f * stir * canCreep, length / (4f * restWaves * restRadius))
         val tail = pieces * 3
         next[tail] = 0f
         next[tail + 1] = restChain[tail + 1] + settled * (ground + radii[pieces] - restChain[tail + 1])
@@ -438,14 +463,15 @@ internal class BodyBend private constructor(
             val dy = restChain[o + 4] - restChain[o + 1]
             val dz = restChain[o + 5] - restChain[o + 2]
             val across = hypot(dx, dz)
-            // The head faces forward. A moving wave and a broad coil share the bends without folding them back.
+            // The neck faces forward while the rest of the spine lies in alternating bends.
             val wave = sin(tau * (waves * u - beat))
-            val sweep = amplitude * (1f + 0.25f * stir * canCreep) * wave + 1.1f * roll * (u - 0.45f)
+            val round = kotlin.math.asin(0.98f * wave) / kotlin.math.asin(0.98f)
+            val sweep = wave * descentSway * (1f - compact) + round * restSway * compact
             val neck = smooth(u / front)
             val back = Math.PI.toFloat()
             val drawnYaw = if (across < len * 1e-4f) back else atan2(-dz, dx)
-            val straight = if (drawnYaw < 0f) -back else back
-            val turn = (straight - drawnYaw + neck * sweep.coerceIn(-1.2f, 1.2f) + (1f - neck) * gaze) * progress
+            val base = if (drawnYaw < 0f) -back else back
+            val turn = (base - drawnYaw + neck * sweep + (1f - neck) * gaze) * progress
             val yaw = drawnYaw + turn
             if (i == 0) frameHeading += turn
             val wantedDy = radii[i + 1] - radii[i] + raised(end) - raised(start)
@@ -462,14 +488,25 @@ internal class BodyBend private constructor(
                     dz * (restChain[b + 5] - restChain[b + 2])) / (len * other)
                 val drawn = acos(dot.coerceIn(-1f, 1f))
                 val bound = max(drawn * (1f - progress), (len + other) / (2f * radius))
-                val angle = acos((ux * forwardX + uy * forwardY + uz * forwardZ).coerceIn(-1f, 1f))
-                if (angle > bound && angle < Math.PI.toFloat() - 1e-4f) {
-                    val denominator = sin(angle)
-                    val a = sin(angle - bound) / denominator
-                    val k = sin(bound) / denominator
-                    ux = forwardX * a + ux * k
-                    uy = forwardY * a + uy * k
-                    uz = forwardZ * a + uz * k
+                val alignment = (ux * forwardX + uy * forwardY + uz * forwardZ).coerceIn(-1f, 1f)
+                if (acos(alignment) > bound) {
+                    val sx = ux - alignment * forwardX
+                    val sy = uy - alignment * forwardY
+                    val sz = uz - alignment * forwardZ
+                    val side = hypot(hypot(sx, sy), sz)
+                    // Rotate in the plane of the two tangents. At a hairpin the plane is undefined.
+                    val k = if (side > 1e-3f) sin(bound) / side else 0f
+                    val a = if (side > 1e-3f) cos(bound) else 1f
+                    ux = forwardX * a + sx * k
+                    uy = forwardY * a + sy * k
+                    uz = forwardZ * a + sz * k
+                    // Leave the ground profile in charge of the settled height. A lateral bend at the
+                    // shoulder should not drag the head or the underside away from the ground profile.
+                    val horizontal = hypot(ux, uz)
+                    uy += compact * (sin(pitch) - uy)
+                    val flat = sqrt(max(0f, 1f - uy * uy))
+                    ux = flat * if (horizontal > 1e-5f) ux / horizontal else cos(yaw)
+                    uz = flat * if (horizontal > 1e-5f) uz / horizontal else -sin(yaw)
                 }
             }
             forwardX = ux; forwardY = uy; forwardZ = uz
@@ -477,19 +514,29 @@ internal class BodyBend private constructor(
             next[o + 1] = next[o + 4] - len * uy
             next[o + 2] = next[o + 5] - len * uz
         }
-        var x = 0f; var z = 0f; var up = 0f
+        var up = 0f
+        var top = Float.NEGATIVE_INFINITY
+        var left = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var near = Float.POSITIVE_INFINITY
+        var far = Float.NEGATIVE_INFINITY
         for (j in 0..pieces) {
             val o = j * 3
-            x += restChain[o] - next[o]
-            z += restChain[o + 2] - next[o + 2]
             val drawnLow = restChain[o + 1] - radii[j]
             up = max(up, min(ground, drawnLow) - (next[o + 1] - radii[j]))
+            top = max(top, next[o + 1])
+            left = min(left, next[o]); right = max(right, next[o])
+            near = min(near, next[o + 2]); far = max(far, next[o + 2])
         }
+        // Set the chain on the floor as far as the drawn ceiling allows, without changing any link.
+        up = min(up, drawnTop - top)
+        val x = drawnMiddleX - 0.5f * (left + right)
+        val z = drawnMiddleZ - 0.5f * (near + far)
         for (j in 0..pieces) {
             val o = j * 3
-            chain[o] = next[o] + x / joints
+            chain[o] = next[o] + x
             chain[o + 1] = next[o + 1] + up
-            chain[o + 2] = next[o + 2] + z / joints
+            chain[o + 2] = next[o + 2] + z
         }
         return frameHeading
     }
@@ -551,7 +598,7 @@ internal class BodyBend private constructor(
         tiltX: Float = 0f, tiltZ: Float = 0f,
     ) {
         val step = dt.coerceIn(0f, 0.05f)
-        if (head.isNotEmpty()) {
+        if (!comesDown && head.isNotEmpty()) {
             val want = turnHead.coerceIn(-maxHeadYaw, maxHeadYaw)
             val most = min(MAX_HEAD_RATE, HEAD_SPEED / headReach) * step
             headYaw += (want - headYaw).coerceIn(-most, most)
@@ -708,7 +755,11 @@ internal class BodyBend private constructor(
      * (`outPos`, canonical) is on the whole; the neck passes over. No head goes into the ground.
      */
     fun hold(binds: Collection<PartRig.SkinBinding>, ground: Float) {
-        if (comesDown) return
+        if (comesDown && winds) {
+            // The first link already carries the skull as one. Clamp its posed underside without fitting a second turn.
+            clampGroundHead(binds, ground)
+            return
+        }
         for (k in necks.indices) {
             val from = DoubleArray(3); val to = DoubleArray(3)
             var total = 0.0
@@ -762,6 +813,28 @@ internal class BodyBend private constructor(
                         bind.outPos[o + i] += w * (there - bind.outPos[o + i])
                     }
                 }
+            }
+        }
+    }
+
+    private fun clampGroundHead(binds: Collection<PartRig.SkinBinding>, ground: Float) {
+        var lift = 0f
+        for (bind in binds) {
+            val level = bind.bend?.takeIf { bind.skin == null }?.level?.firstOrNull() ?: continue
+            for (v in level.indices) {
+                if (level[v] < CORE) continue
+                val y = v * 3 + 1
+                lift = max(lift, min(ground, bind.basePos[y]) - bind.outPos[y])
+            }
+        }
+        if (lift <= 0f) return
+        for (bind in binds) {
+            val level = bind.bend?.level?.firstOrNull() ?: continue
+            val onSkin = bind.skin?.bend?.level?.firstOrNull()
+            val piece = bind.pieceOf
+            for (v in level.indices) {
+                val w = if (onSkin != null && piece != null) onSkin[bind.detailAnchors[piece[v]].skinVertex] else level[v]
+                bind.outPos[v * 3 + 1] += smooth(w / CORE) * lift
             }
         }
     }
@@ -945,6 +1018,7 @@ internal class BodyBend private constructor(
         private const val GROUND_HOLD = 2f
         private const val GROUND_FLOW = 3f
         private const val GROUND_STAGGER = 0.35f
+        private const val GROUND_REST_HZ = 0.035f
         /** In mean radii: three times its thickness. */
         private const val BEND_RADIUS_LIVING = 6f
         /** A circle reaches this share of its length across and a little more. */

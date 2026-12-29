@@ -7,10 +7,12 @@ import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.form.LegOrder
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.PI
 import kotlin.math.sin
 
 private const val EASE_SEC = 0.30f
+private const val MEADOW_GRASS_HEIGHT = 0.25f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
 private const val BRAKE_PER_SEC = 0.6f
@@ -222,18 +224,23 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         if (winds) {
             val motion = life!!.motion
             val posture = life.posture
-            bend!!.weave(
+            val spine = bend!!
+            val look = if (spine.comesDown && headCanon != null && spine.taken >= 1f) {
+                atan2(spine.restChain[2] - headCanon[2], headCanon[0] - spine.restChain[0])
+            } else life.headYaw
+            spine.weave(
                 dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
-                life.can.creep, life.can.rear, life.can.coil, ground = pr.rig.groundY, look = life.headYaw,
+                life.can.creep, life.can.rear, life.can.coil, ground = pr.rig.groundY, look = look,
+                grassDepth = if (spine.comesDown) MEADOW_GRASS_HEIGHT / k else 0f,
             )
         }
         life?.longBody = if (winds) bend!!.winding else 0f
         val shaped = !winds && form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null && !walkingPose) {
-            val turn = if (life.long) -life.headYaw * uncurled else 0f
+            val turn = if (life.long && bend?.comesDown != true) -life.headYaw * uncurled else 0f
             val spread = life.spread * (1f - 0.35f * flapWeight)
             stance?.update(dt, life.tip, life.lean, spread, turn, if (winds) 0f else life.rise * uncurled, if (winds) 0f else life.curl * uncurled)
             strokeClock += dt.coerceIn(0f, 0.05f) * STROKES * life.motion.tempo

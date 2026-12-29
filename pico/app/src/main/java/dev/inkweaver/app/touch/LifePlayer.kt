@@ -623,8 +623,11 @@ class LifePlayer(
             if (pressed) endShow()
             else if (!galloping && !flying && activeSteps.isEmpty()) {
                 showing = false
-                // Then back to them.
-                lookBackOnce(0f)
+                if (thing && motion.carry == MotionCarry.ROLL && feat == Feat.GALLOP) {
+                    // Present the drawn side again after the roll, from where it came to a stop.
+                    visitorTurn = wrapAngle(initialHeading + atan2(headZ - atZ, headX - atX) - PI.toFloat() / 2f)
+                    lookLeft = LOOK_ONCE_SEC
+                } else lookBackOnce(0f)
             }
             return
         }
@@ -1717,7 +1720,16 @@ class LifePlayer(
 
     /** The eyes lead the neck. Once the visitor is beyond its reach, it goes back to its own gaze. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
-        if (!alive || thing) return
+        if (!alive) return
+        if (thing) {
+            if (lookLeft > 0f) {
+                lookLeft -= dt
+                if (!goalOn && !faceOn && spin == 0f && activeSteps.isEmpty()) {
+                    faceOn = true; watching = true; faceTo = visitorTurn
+                }
+            }
+            return
+        }
         val busy = own?.active == true
         val person = !busy || own?.lookBack == true || headSpeed > OWN_STARTLED
         val error = wrapAngle(toward - heading - faceOff)
