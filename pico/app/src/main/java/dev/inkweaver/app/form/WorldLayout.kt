@@ -115,6 +115,10 @@ class WorldLayout private constructor(
         internal const val TURN_DRAWN = 15f
         /** The widest bearing at which a house of the village is set, so that all are in the first view. */
         internal const val VILLAGE_VIEW = 0.65f
+        /** Where there is no room in [VILLAGE_VIEW], a house still in the first view. */
+        private const val VILLAGE_EDGE = 0.74f
+        /** The size of a house that has no room in the first view as it was asked. */
+        private const val VILLAGE_SMALL = 0.65f
         /** Radians between two houses as the person sees them. */
         private const val APART = 0.14f
         /** Metres by which the third of three houses has to stand off the line of the other two. */
@@ -707,12 +711,14 @@ class WorldLayout private constructor(
             // What the person drew stands where it was drawn.
             val loose = houses.filter { items[it].piece == 0 && !items[it].adrift && !items[it].drawnScenery }
                 .sortedBy { fromStart(items[it].x, items[it].z) }
-            // Low stock dressing that nobody asked for gives way to a house; a set of pieces goes or stays whole.
-            val low = { it: WorldItem -> it.kind !in SkyPlan.BUILDINGS && it.kind !in SkyPlan.TREES && !it.drawnScenery && it.kind.height * it.scale < 1.4f }
+            // Low stock dressing and rocks that nobody asked for give way to a house; a set of pieces goes or stays whole.
+            val low = { it: WorldItem -> it.kind !in SkyPlan.BUILDINGS && it.kind !in SkyPlan.TREES && !it.drawnScenery &&
+                    (it.kind == WorldKind.ROCK || it.kind == WorldKind.SCHOLAR_ROCK || it.kind.height * it.scale < 1.4f) }
             val dressing: MutableSet<WorldItem> = Collections.newSetFromMap(IdentityHashMap())
             items.drop(planned).filterTo(dressing) { item -> low(item) && (item.piece == 0 || items.all { it.piece != item.piece || low(it) }) }
             // One asked house beside drawn ones is staged too, so that it does not complete a row.
-            if (loose.size > 1 || loose.isNotEmpty() && items.any { it.kind == WorldKind.HOUSE && it.drawnScenery }) stage(loose, dice, paths, dressing)
+            val staged = loose.size > 1 || loose.isNotEmpty() && items.any { it.kind == WorldKind.HOUSE && it.drawnScenery }
+            if (staged) stage(loose, dice, paths, dressing)
 
             // The nearest is always the long low one; the tall and the small one take the places behind it by chance.
             val swap = dice.next() < 0.5f
@@ -751,8 +757,11 @@ class WorldLayout private constructor(
                 // Above the clouds the meadow is small: no tree is moved there.
                 if (summit == null && abs(bearing(items[nearest])) <= 0.9f) frame(nearest, paths)
                 mist(loose.maxBy { fromStart(items[it].x, items[it].z) })
+            }
+            // A house that was staged may stand where low dressing was: what it covers is left out.
+            if (staged) {
                 val built = loose.map { items[it] }
-                val covered = dressing.filter { thing -> built.any { overlaps(it, thing) } }
+                val covered = dressing.filter { thing -> built.any { overlaps(it, thing) || inFront(thing, it) } }
                 items.removeAll { item -> covered.any { it === item || item.piece > 0 && it.piece == item.piece } }
             }
         }
@@ -761,45 +770,59 @@ class WorldLayout private constructor(
             (path.points.indices step 2).any { hypot(item.x - path.points[it], item.z - path.points[it + 1]) < item.core + path.width / 2 }
         }
 
-        /** Each house keeps to the side where it was, as near to its own bearing as the place allows. */
+        /**
+         * A house that already stands in plain sight keeps its place. One that is out of view, hidden, behind another
+         * house or third in a row is moved, to the side where it was and as near to its own bearing as the place allows.
+         */
         private fun stage(loose: List<Int>, dice: Random, paths: List<WorldPath>, dressing: Set<WorldItem>) {
             val set = items.filterTo(ArrayList()) { it.kind == WorldKind.HOUSE && it.drawnScenery }
-            loose.forEachIndexed { rank, i ->
+            fun covers(a: WorldItem, b: WorldItem) =
+                abs(bearing(a) - bearing(b)) < max(APART, 0.8f * (a.core / fromStart(a.x, a.z) + b.core / fromStart(b.x, b.z)))
+            // Those that may stay are known first, so that the moved ones make way for them.
+            val kept = loose.filter { i ->
                 val house = items[i]
-                // The nearest stays if it is near and in view already: it has its place.
-                if (rank == 0 && abs(bearing(house)) <= VILLAGE_VIEW && fromStart(house.x, house.z) <= VILLAGE_NEAR + 3f && !inRow(house, set)) {
-                    set.add(house)
-                    return@forEachIndexed
-                }
-                val band = when (rank) {
-                    0 -> VILLAGE_NEAR - 1f..VILLAGE_NEAR + 1f
-                    1 -> VILLAGE_MIDDLE
+                // The last one also has to give the village its depth.
+                val least = if (i == loose.last() && loose.size > 1) {
+                    minOf(1.35f * fromStart(items[loose.first()].x, items[loose.first()].z), VILLAGE_BACK.start)
+                } else 0f
+                (abs(bearing(house)) <= VILLAGE_VIEW && fromStart(house.x, house.z) in least..VILLAGE_BACK.endInclusive &&
+                        !hidden(house, dressing) && !inRow(house, set) && set.none { covers(house, it) }).also { if (it) set.add(house) }
+            }
+            loose.forEachIndexed { rank, i ->
+                if (i in kept) return@forEachIndexed
+                val house = items[i]
+                val band = when {
+                    rank == 0 -> VILLAGE_NEAR - 1f..VILLAGE_NEAR + 1f
+                    rank < loose.lastIndex -> VILLAGE_MIDDLE
                     else -> VILLAGE_BACK
                 }
                 val wanted = band.start + (band.endInclusive - band.start) * dice.next()
                 val own = atan2(house.x, VIEWER_Z - house.z)
-                fun at(turn: Int, step: Int, view: Float, least: Float, most: Float): WorldItem {
-                    val bearing = (own + 0.07f * (if (turn % 2 == 0) turn / 2 else -(turn + 1) / 2)).coerceIn(-view, view)
+                fun at(turn: Int, step: Int, view: Float, size: Float, least: Float, most: Float): WorldItem {
+                    val bearing = (own.coerceIn(-view, view) + 0.07f * (if (turn % 2 == 0) turn / 2 else -(turn + 1) / 2)).coerceIn(-view, view)
                     val far = (wanted + 0.8f * (if (step % 2 == 0) step / 2 else -(step + 1) / 2)).coerceIn(least, most)
-                    return house.copy(x = sin(bearing) * far, z = VIEWER_Z - cos(bearing) * far)
+                    return house.copy(x = sin(bearing) * far, z = VIEWER_Z - cos(bearing) * far, scale = house.scale * size)
                 }
                 fun free(it: WorldItem, apart: Boolean = true) = fits(it, moved = house, giving = dressing) && clearOfPaths(it, paths) &&
                         (summit?.onTop(it.x, it.z, SkyPlan.foot(it)) ?: true) &&
                         items.none { other -> other !== house && other.kind in SkyPlan.BUILDINGS && hypot(it.x - other.x, it.z - other.z) < it.core + other.core } &&
-                        !inRow(it, set) && (!apart || set.none { other ->
-                            abs(bearing(it) - bearing(other)) < max(APART, 0.8f * (it.core / fromStart(it.x, it.z) + other.core / fromStart(other.x, other.z)))
-                        })
+                        !inRow(it, set) && (!apart || set.none { other -> covers(it, other) })
                 // In the first view if it can be, anywhere round it if not. In each, its own distance first, then nearer;
                 // farther only for want of room beside the walking ring, and never beyond the end of the village.
                 val close = VILLAGE_NEAR - 1f
                 val reaches = listOf(band, close..minOf(band.endInclusive, VILLAGE_MIDDLE.endInclusive), close..VILLAGE_RING, close..VILLAGE_BACK.endInclusive)
-                fun places(view: Float) = sequence {
-                    for (reach in reaches) for (turn in 0..24) for (step in 0..24) yield(at(turn, step, view, reach.start, reach.endInclusive))
+                fun places(view: Float, size: Float = 1f) = sequence {
+                    // Enough turns to get from one edge of the view to the other.
+                    for (reach in reaches) for (turn in 0..(4 * view / 0.07f).toInt()) for (step in 0..24) yield(at(turn, step, view, size, reach.start, reach.endInclusive))
                 }
-                // A place in plain sight if there is one.
-                val moved = listOf(VILLAGE_VIEW, 0.9f, PI.toFloat()).firstNotNullOfOrNull { view ->
-                    places(view).firstOrNull { free(it) && !hidden(it) } ?: places(view).firstOrNull { free(it) }
-                } ?: places(PI.toFloat()).firstOrNull { free(it, apart = false) } ?: house
+                // A place in plain sight if there is one: rather a smaller house in the first view than a hidden one or none.
+                val first = listOf(VILLAGE_VIEW to 1f, VILLAGE_EDGE to 1f, VILLAGE_VIEW to VILLAGE_SMALL, VILLAGE_EDGE to VILLAGE_SMALL)
+                fun find(views: List<Pair<Float, Float>>, clear: Boolean) = views.firstNotNullOfOrNull { (view, size) ->
+                    places(view, size).firstOrNull { free(it) && !(clear && hidden(it, dressing)) }
+                }
+                val round = listOf(0.9f to 1f, PI.toFloat() to 1f)
+                val moved = find(first, clear = true) ?: find(first, clear = false) ?: find(round, clear = true) ?: find(round, clear = false)
+                    ?: places(PI.toFloat()).firstOrNull { free(it, apart = false) } ?: house
                 items[i] = moved
                 set.add(moved)
                 // What sits on the roof goes with its house.
@@ -812,12 +835,14 @@ class WorldLayout private constructor(
             }
         }
 
-        /** Whether something tall that is no tree stands between the person and [house]. */
-        private fun hidden(house: WorldItem) = items.any {
-            it.kind != WorldKind.HOUSE && !it.kind.airborne && it.kind !in SkyPlan.TREES && it.kind.height * it.scale >= 1.4f &&
-                fromStart(it.x, it.z) < fromStart(house.x, house.z) &&
-                abs(bearing(it) - bearing(house)) < (it.core + house.core) / fromStart(house.x, house.z)
-        }
+        /** Whether something that stays stands between the person and [house]; what is [giving] is taken away. */
+        private fun hidden(house: WorldItem, giving: Set<WorldItem>) = items.any { it !in giving && inFront(it, house) }
+
+        /** Whether [thing], tall and no tree, stands between the person and the middle half of [house]. */
+        private fun inFront(thing: WorldItem, house: WorldItem) =
+            thing.kind != WorldKind.HOUSE && !thing.kind.airborne && thing.kind !in SkyPlan.TREES && thing.kind.height * thing.scale >= 1.4f &&
+                fromStart(thing.x, thing.z) < fromStart(house.x, house.z) &&
+                abs(bearing(thing) - bearing(house)) < thing.core / fromStart(thing.x, thing.z) + 0.5f * house.core / fromStart(house.x, house.z)
 
         private fun bearing(item: WorldItem) = atan2(item.x, VIEWER_Z - item.z)
 
@@ -846,7 +871,10 @@ class WorldLayout private constructor(
             if (items.size >= limit || fromStart(house.x, house.z) < VILLAGE_BACK.start - 1f) return
             val a = bearing(house)
             val d = fromStart(house.x, house.z) - house.core
-            items.add(WorldItem(WorldKind.CLOUD, sin(a) * d, 0.2f, VIEWER_Z - cos(a) * d, 0f, 0.35f))
+            val x = sin(a) * d
+            val z = VIEWER_Z - cos(a) * d
+            // What flies keeps its height, so the mist is set on the ground of its own spot.
+            items.add(WorldItem(WorldKind.CLOUD, x, land.height(x, z) + 0.2f, z, 0f, 0.35f))
         }
 
         private fun add(item: WorldItem) {

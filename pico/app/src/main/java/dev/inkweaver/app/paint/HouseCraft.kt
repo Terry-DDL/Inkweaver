@@ -14,6 +14,7 @@ import dev.inkweaver.app.paint.StandingBrush.eaveShadedBox
 import dev.inkweaver.app.paint.StandingBrush.mixColor
 import dev.inkweaver.app.paint.StandingBrush.shadedBox
 import kotlin.math.PI
+import kotlin.math.abs
 
 /**
  * One family of three houses: a long low one with a side wing, a tall narrow one with an upper window and a small one
@@ -26,6 +27,8 @@ internal object HouseCraft {
     const val LONG = 0
     const val TALL = 1
     const val SMALL = 2
+    /** The washing hangs in a plane of its own before the long wall, where no roof has a corner. */
+    private const val WASHING_Z = 1.4f
 
     private val windows: List<List<Buildings.Window>> = List(VARIANTS) { variant ->
         val m = mirror(variant)
@@ -33,9 +36,9 @@ internal object HouseCraft {
         fun side(x: Float, y: Float, z: Float, w: Float, h: Float) =
             Buildings.Window(m * x, y, z, w, h, yaw = m * TURN / 4, lit = false, panes = 2)
         when (variant % SHAPES) {
-            LONG -> listOf(front(-1.05f, 0.95f, 0.475f, 0.27f, 0.27f), front(0f, 0.95f, 0.475f, 0.27f, 0.27f), front(1.15f, 0.7f, 1.375f, 0.22f, 0.2f))
+            LONG -> listOf(front(-1.10f, 0.95f, 0.475f, 0.27f, 0.27f), front(0f, 0.95f, 0.475f, 0.27f, 0.27f), front(1.15f, 0.7f, 1.375f, 0.22f, 0.2f))
             TALL -> listOf(front(0f, 1.95f, 0.545f, 0.34f, 0.27f), front(0.5f, 0.8f, 0.675f, 0.24f, 0.26f), side(0.875f, 1.95f, 0f, 0.22f, 0.24f))
-            else -> listOf(front(0.38f, 0.85f, 0.675f, 0.24f, 0.23f), side(0.875f, 0.9f, -0.1f, 0.2f, 0.2f))
+            else -> listOf(front(0.41f, 0.85f, 0.675f, 0.24f, 0.23f), side(0.875f, 0.9f, -0.1f, 0.2f, 0.2f))
         }
     }
 
@@ -136,7 +139,7 @@ internal object HouseCraft {
         for (side in floatArrayOf(-1f, 1f)) {
             val p = vertex(x + side * wide, 1.1f, back); val q = vertex(x + side * wide, 1.1f, front - 0.15f)
             val r = vertex(x + side * wide, high - 0.07f, back)
-            if (side > 0) triangle(p, q, r) else triangle(p, r, q)
+            if (side > 0) triangle(p, r, q) else triangle(p, q, r)
         }
     }
 
@@ -160,12 +163,12 @@ internal object HouseCraft {
     private fun ItemBuilder.washing(side: Float) {
         if (level > 2) return
         solid(line = 0.4f) {
-            for (x in floatArrayOf(0.65f, 1.85f)) shadedBox(side * x, 0.72f, 1.4f, 0.03f, 0.72f, 0.03f, WOOD_WALNUT, WOOD_CEDAR)
+            for (x in floatArrayOf(0.65f, 1.85f)) shadedBox(side * x, 0.72f, WASHING_Z, 0.03f, 0.72f, 0.03f, WOOD_WALNUT, WOOD_CEDAR)
             color(WOOD_WALNUT)
-            box(side * 1.25f, 1.42f, 1.4f, 0.62f, 0.01f, 0.01f)
-            shadedBox(side * 0.9f, 1.15f, 1.4f, 0.15f, 0.26f, 0.012f, 0xd8d0bc, 0xf0e9d8)
-            shadedBox(side * 1.25f, 1.23f, 1.4f, 0.12f, 0.18f, 0.012f, 0x33506a, 0x52728c)
-            shadedBox(side * 1.6f, 1.12f, 1.4f, 0.16f, 0.29f, 0.012f, 0xa8594a, 0xc2766a)
+            box(side * 1.25f, 1.42f, WASHING_Z, 0.62f, 0.01f, 0.01f)
+            shadedBox(side * 0.9f, 1.15f, WASHING_Z, 0.15f, 0.26f, 0.012f, 0xd8d0bc, 0xf0e9d8)
+            shadedBox(side * 1.25f, 1.23f, WASHING_Z, 0.12f, 0.18f, 0.012f, 0x33506a, 0x52728c)
+            shadedBox(side * 1.6f, 1.12f, WASHING_Z, 0.16f, 0.29f, 0.012f, 0xa8594a, 0xc2766a)
         }
     }
 
@@ -229,6 +232,8 @@ internal object HouseCraft {
             if (piece.litPaper) continue
             val colors = piece.mesh.colors
             for (i in colors.indices step 3) {
+                // A blue garment on the line is no roof tile.
+                if (abs(piece.mesh.positions[i + 2] - WASHING_Z) <= 0.02f) continue
                 if (colors[i + 2] <= colors[i] * 1.3f) continue
                 val light = (colors[i] + colors[i + 1] + colors[i + 2]) / 3f
                 for (k in 0..2) colors[i + k] = (light * tone[k] / mean).coerceIn(0f, 1f)

@@ -80,12 +80,14 @@ class VillageTest {
             // Drawn houses stand as deep as they were drawn; only the asked ones are set near and far.
             if (all.any { it.drawnScenery }) continue
             asked++
-            if (far.max() > far.min() * 1.15f) deep++
+            // The walking ring lets no house in the first view stand much under 17 m and none goes beyond 24 m, so 1.35
+            // times the nearest cannot always be had: then the farthest has to stand where the back begins, at 20 m.
+            if (far.max() >= minOf(far.min() * 1.35f, 20f)) deep++
         }
         assertTrue("only $villages villages", villages >= 12)
         assertEquals("rows of three", 0, inRow)
         assertTrue("$seen of $stood houses in the first view", seen * 10 >= stood * 8)
-        assertTrue("$deep of $asked villages reach from near to far", asked >= 6 && deep * 10 >= asked * 6)
+        assertTrue("$deep of $asked villages reach from near to far", asked >= 6 && deep * 10 >= asked * 8)
     }
 
     @Test
@@ -159,6 +161,30 @@ class VillageTest {
                 WorldLayout.fromStart(it.x, it.z) < 14f && abs(atan2(it.x, WorldLayout.VIEWER_Z - it.z)) <= 0.9f
             }
             assertTrue("no house near in view at $seed", near >= 1)
+        }
+    }
+
+    @Test
+    fun askedHousesAreSeenBehindTheBeing() {
+        val cat = java.io.File("src/test/resources/motion/lantern-cat.json").readText()
+        val worlds = mutableListOf("lantern cat" to (DesignParser.parse(cat) as DesignResult.Success).design)
+        val skin = Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f)
+        val being = listOf<Part>(Ball(P3(0f, 1f, 0f), P3(0.6f, 0.6f, 0.6f), false, 0.1f, false, 0xefe4cf))
+        for ((ground, ridge) in listOf(Ground.GRASS to Ridge.HILLS, Ground.GRASS to Ridge.KARST, Ground.SNOW to Ridge.PEAKS)) {
+            val plan = WorldPlan(Mood.NOON, ground, ridge, SkyLight.SUN, listOf(Scatter(WorldKind.HOUSE, 3), Scatter(WorldKind.ROCK, 4)), emptyList())
+            worlds += "$ground $ridge" to FormDesign("", "", DesignKind.LANDSCAPE, null, skin, being, emptyList(), plan)
+        }
+        val rng = Random(TestSeed.value)
+        for ((name, design) in worlds) repeat(12) {
+            val seed = rng.nextLong(1, 1_000_000)
+            val items = WorldLayout.of(design, seed).items
+            fun bearing(it: WorldItem) = atan2(it.x, WorldLayout.VIEWER_Z - it.z)
+            fun far(it: WorldItem) = WorldLayout.fromStart(it.x, it.z)
+            val seen = items.count { house ->
+                house.kind == WorldKind.HOUSE && abs(bearing(house)) <= 0.75f && far(house) > WorldLayout.VIEWER_Z &&
+                    items.none { "ROCK" in it.kind.name && it.kind.height * it.scale >= 1.4f && far(it) < far(house) && abs(bearing(it) - bearing(house)) < it.core / far(it) }
+            }
+            assertTrue("$seen houses seen in $name at $seed", seen >= 2)
         }
     }
 
