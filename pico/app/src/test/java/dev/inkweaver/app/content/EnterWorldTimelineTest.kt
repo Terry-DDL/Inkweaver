@@ -17,7 +17,7 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun theScrollIsStruckAtOnceAndTearsOnlyWhenTheWorldIsUp() {
+    fun theSheetStaysAndThePaperWindsUntilTheWorldIsReady() {
         for (load in listOf(0f, 1f, 7f)) {
             val tl = EnterWorldTimeline()
             tl.onEnter()
@@ -25,81 +25,66 @@ class EnterWorldTimelineTest {
             advance(tl, 0.1f)
             assertTrue("not struck", tl.waySec > 0.05f)
             advance(tl, load)
-            assertEquals("torn before the world is there", 0f, tl.wayOut, 0f)
+            assertEquals(0f, tl.worldOpacity, 0f)
+            assertEquals(EnterWorldTimeline.deskLeft(tl.waySec), tl.paperOpacity, 1e-6f)
+            assertEquals(1f, tl.windOpacity, 0f)
             assertTrue(tl.onWorldUploaded(gen))
-            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - load) + EnterWorldTimeline.PART_SECONDS + 0.2f)
-            assertEquals(1f, tl.wayOut, 0f)
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - load) + EnterWorldTimeline.UNSEEN_INK_SECONDS + 0.2f)
             assertEquals(1f, tl.worldOpacity, 0f)
+            assertEquals(0f, tl.paperOpacity, 0f)
         }
     }
 
     @Test
-    fun slowBuildKeepsWorldHiddenUntilUploadThenRunsFadeSwellHoldBloom() {
+    fun anAnswerBeforeTheOwnWorldIsDrawnStillTakesItsPlace() {
+        // The own world is up at once, when cached, or only after the first turns.
+        for (uploaded in listOf(0f, EnterWorldTimeline.OPEN_SECONDS + 0.5f)) {
+            val tl = EnterWorldTimeline()
+            tl.onEnter(waitForAi = true)
+            advance(tl, uploaded)
+            assertTrue(tl.onWorldUploaded(tl.generation))
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - uploaded) + 0.2f)
+            assertTrue("drawn already", tl.worldOpacity <= EnterWorldTimeline.SEEN_OPACITY)
+            assertTrue("upload=$uploaded", tl.takeBack())
+            assertEquals(0f, tl.worldOpacity, 0f)
+            assertEquals(0f, tl.revealSec, 0f)
+        }
+        // The answer comes while the own world is still going up.
         val tl = EnterWorldTimeline()
-        tl.onEnter()
-        val gen = tl.generation
-
-        // Simulate a slow 3.0 s build/upload before onWorldUploaded fires.
-        advance(tl, 3.0f)
-        assertEquals(EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
-        assertEquals(0f, tl.worldOpacity, 1e-4f)
-        assertEquals("struck: the sheet is one with the scroll", 0f, tl.paperOpacity, 1e-4f)
-        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
-        assertEquals(0f, tl.bloomProgress, 1e-4f)
-        assertTrue("Expected waiting ink spread to advance", tl.inkWaitProgress > 0.9f)
-
-        // Upload completes: fade starts strictly at 0 -> 1, swell/bloom still waiting.
-        assertTrue(tl.onWorldUploaded(gen))
-        assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
-        assertEquals(0f, tl.worldOpacity, 1e-4f)
-        assertEquals(0f, tl.paperOpacity, 1e-4f)
-
-        // The cocoon closes; then the world comes up behind it.
-        advance(tl, 3.5f)
-        assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
-        assertTrue("Expected the world half up behind the paper, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
-        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
-        assertEquals(0f, tl.bloomProgress, 1e-4f)
-
-        // Finish fade -> enters SWELL_AND_HOLD with fresh swell & full 1.0 s pure ink hold.
-        advance(tl, 0.5f)
-        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
-        assertEquals(1f, tl.worldOpacity, 1e-3f)
-        assertEquals(0f, tl.paperOpacity, 1e-3f)
-        assertEquals(0f, tl.bloomProgress, 1e-4f)
-
-        // Halfway through ink hold: swollen to full depth, still 100% pure ink.
-        advance(tl, 0.70f)
-        assertEquals(1f, tl.swellScaleZ, 1e-3f)
-        assertEquals(0f, tl.bloomProgress, 1e-4f)
-        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
-
-        // To the middle of the bloom.
-        advance(tl, 2.45f)
-        assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
-        assertEquals(0.50f, tl.bloomProgress, 0.06f)
-
-        // Complete bloom.
-        advance(tl, 2.4f)
-        assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
-        assertEquals(1f, tl.bloomProgress, 1e-4f)
+        tl.onEnter(waitForAi = true)
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.2f)
+        assertTrue(tl.takeBack())
     }
 
     @Test
-    fun theWayInTakesAboutSevenSecondsAndTheDeskLeavesFirst() {
+    fun aDrawnOwnWorldIsNotGivenUp() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter(waitForAi = true)
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.6f)
+        assertTrue(tl.worldOpacity > EnterWorldTimeline.SEEN_OPACITY)
+        assertFalse(tl.takeBack())
+    }
+
+    @Test
+    fun aReadyWorldComesUpInInkAfterTheFirstTurnsThenBlooms() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
-        advance(tl, 1.0f)
-        assertEquals(0f, tl.paperOpacity, 1e-3f)
-        assertEquals("the world is still behind the paper", 0f, tl.worldOpacity, 1e-3f)
-        advance(tl, 5.45f)
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS - 0.2f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
-        assertTrue(tl.wayOut in 0.3f..0.6f)
-        advance(tl, 0.7f)
-        assertEquals(1f, tl.worldOpacity, 1e-3f)
-        assertEquals(1f, tl.wayOut, 0f)
+        assertEquals(0f, tl.worldOpacity, 0f)
+        advance(tl, 1.0f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
+        assertTrue(tl.worldOpacity in 0.1f..0.6f)
+        assertEquals(0f, tl.bloomProgress, 0f)
+        advance(tl, EnterWorldTimeline.UNSEEN_INK_SECONDS - 0.8f + 0.5f * EnterWorldTimeline.BLOOM_SECONDS)
+        assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
+        assertEquals(0.5f, tl.bloomProgress, 0.06f)
+        assertTrue(tl.windOpacity in 0.1f..0.9f)
+        advance(tl, 0.5f * EnterWorldTimeline.BLOOM_SECONDS + 0.2f)
+        assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
+        assertEquals(0f, tl.windOpacity, 0f)
     }
 
     @Test
@@ -125,7 +110,7 @@ class EnterWorldTimelineTest {
         tl.onEnter()
         val gen2 = tl.generation
         assertTrue(tl.onWorldUploaded(gen2))
-        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + 0.4f * EnterWorldTimeline.BLOOM_SECONDS)
+        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.UNSEEN_INK_SECONDS + 0.4f * EnterWorldTimeline.BLOOM_SECONDS)
         assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
         assertTrue(tl.bloomProgress in 0.35f..0.45f)
 
@@ -152,7 +137,7 @@ class EnterWorldTimelineTest {
     private fun steady() = EnterWorldTimeline().also {
         it.onEnter()
         it.onWorldUploaded(it.generation)
-        advance(it, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
+        advance(it, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.UNSEEN_INK_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
         assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase)
     }
 

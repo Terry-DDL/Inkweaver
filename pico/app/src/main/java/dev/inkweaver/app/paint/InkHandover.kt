@@ -10,6 +10,10 @@ import dev.inkweaver.app.content.smoothstep
  * Pure Kotlin, backed by [Metamorphosis].
  */
 internal object InkHandover {
+    /** In ink the old land gives way only as far as the new one stands, so that no moment shows less. */
+    fun leavingInk(layer: PaintLayer, k: Float): Float =
+        if (layer == PaintLayer.SCULPTURE) leaving(layer, k) else 1f - arriving(layer, k)
+
     /** Full standing height stays constant; staggered opacity carries the transition within headset budget (IW-82). */
     fun leaving(layer: PaintLayer, k: Float): Float = Metamorphosis.oldLayerOpacity(layer, k)
 

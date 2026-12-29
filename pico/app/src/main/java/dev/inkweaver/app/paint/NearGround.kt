@@ -27,7 +27,7 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     private val pictures = SurfacePictures<NearGroundKey, TextureResource>(
         showInk = { bind(parts[INK], it) },
         showColor = { for ((i, p) in parts.withIndex()) if (i != INK) bind(p, it) },
-        showCover = { bind(parts.last(), it) },
+        showCover = { bind(parts[WHOLE], it) },
         close = { it.close() },
     )
     private val meshes = ArrayList<MeshResource>()

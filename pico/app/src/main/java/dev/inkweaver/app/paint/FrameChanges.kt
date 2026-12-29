@@ -98,10 +98,6 @@ internal class SchoolCadence {
     }
 }
 
-/** Ranges rise farthest first, divided into three steps over their mounted distance span. */
-internal fun rangeStep(distance: Float, near: Float, far: Float): Int =
-    if (far - near < 1f) 0 else ((far - distance) / (far - near) * 3f).toInt().coerceIn(0, 2)
-
 /** Pose slots and instance IDs belong to the mounted mover for its entire visit. */
 internal class MoverFrames(base: List<InstancePose>, schooling: Boolean) {
     class School(val members: IntArray) {

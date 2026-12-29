@@ -70,7 +70,6 @@ import com.pico.spatial.ui.input.pointer.position3d
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
-import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
@@ -1200,11 +1199,10 @@ fun HomeStage(
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
-            paperDeskProp.takeRods(paperProxy.rodsOut)
-            paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
+            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
-            worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
-            worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > WorldInMaking.at(WorldInMaking.Part.RANGE)))
+            worldController.paperPlace.setShown(w < 0.999f)
+            worldController.paperPlace.setRangesShown(true)
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
@@ -1212,7 +1210,7 @@ fun HomeStage(
                 )
                 worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
-                worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
+                worldController.animate(moverTimeSec, head, frame.waitingInk)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])
             }
         },

@@ -583,17 +583,6 @@ internal class SharedEnvironment(
         setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) water * ripK * w else 0f)
     }
 
-    /** While the world is being made: only [ground] and [skyK] of ground and sky are there yet. After [apply], in every frame. */
-    fun unmade(ground: Float, skyK: Float, w: Float) {
-        setOpacity(skyInkEnt, skyInkMat, skyK * w)
-        celest?.let { setOpacity(it.ink, it.inkMat, skyK * w) }
-        setOpacity(cloudHighEnt, cloudHighMat, cloudBaseHigh * skyK)
-        setOpacity(cloudLowEnt, cloudLowMat, cloudBaseLow * skyK)
-        setOpacity(groundInkEnt, groundInkMat, ground * w)
-        nearGround.apply(0f, ground * w, 0f, false, false)
-        setOpacity(rippleInkEnt, rippleInkMat, if (ripplesShown) ground * w else 0f)
-    }
-
     /** Rotates the two sky cloud layers slowly at distinct speeds so depth reads clearly over time. */
     fun advanceClouds(timeSec: Float) {
         if (!cloudsAllowed) return

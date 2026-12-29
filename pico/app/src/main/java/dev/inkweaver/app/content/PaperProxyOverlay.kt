@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.resource.MeshModel
 import dev.inkweaver.app.paint.PreparedMeshData
-import dev.inkweaver.app.paint.WorldInMaking
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
@@ -36,10 +35,9 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
-import kotlin.math.cos
 
 /**
- * Owns the 3D paper-proxy quad and stroke-spread waiting overlay used during Enter/Return
+ * Owns the 3D paper-proxy quad and thin winding paper used during Enter/Return
  * transitions so `AttachmentPanelComponent` is never faded over the 3D world.
  *
  * Uses Compose [CanvasDrawScope] calling the exact same `drawMargin`, `drawInkStroke`,
@@ -56,11 +54,8 @@ internal class PaperProxyOverlay {
 
     private var quadMesh: MeshResource? = null
     private var proxyMat: UnlitMaterial? = null
-    private var waitMat: UnlitMaterial? = null
     private var proxyTex: TextureResource? = null
-    private var waitTex: TextureResource? = null
     private var proxyEntity: Entity? = null
-    private var waitEntity: Entity? = null
 
     private var rollMat: UnlitMaterial? = null
     private val stripMeshes = ArrayList<MeshResource>()
@@ -68,8 +63,6 @@ internal class PaperProxyOverlay {
 
     private var scroll: ScrollWayIn? = null
     private var heart: HeartLines? = null
-    /** How far the cocoon has drawn back into depth; it only ever grows on the way in. */
-    private var drawnBack = 0f
     private var linesOf: List<InkStroke> = emptyList()
     private var handedOver = false
 
@@ -93,39 +86,14 @@ internal class PaperProxyOverlay {
             components[ModelComponent::class.java]?.isVisible = false
         }
 
-        val blankTex = WorldTextures.uploadBitmap(
-            Bitmap.createBitmap(IntArray(16 * 16), 16, 16, Bitmap.Config.ARGB_8888).apply {
-                isPremultiplied = false
-            },
-            "inkweaver_paper_wait_blank",
-            premultiplied = false,
-        )
-        val wMat = PaintedBatchRenderer.makeMaterial(
-            tex = blankTex,
-            sampler = sampler,
-            blending = BlendingMode.TRANSPARENT,
-            culling = MaterialCullingMode.NONE,
-            depthWrite = false,
-            opacity = 0f,
-        )
-        val wEnt = ModelEntity(mesh, wMat).apply {
-            setName("InkPaperWaitWash")
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 101)
-            components[ModelComponent::class.java]?.isVisible = false
-        }
-
         attachStrips(addEntity)
         val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
         scroll = way
         heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
-        waitMat = wMat
-        waitTex = blankTex
         proxyEntity = pEnt
-        waitEntity = wEnt
         addEntity(pEnt)
-        addEntity(wEnt)
     }
 
     /** The sheet in upright bands, so that it can open from its middle as far as the two rods have parted. */
@@ -185,9 +153,6 @@ internal class PaperProxyOverlay {
     /** A frame's share of the cocoon's meshes; true once all of them are there. */
     fun buildAhead(): Boolean = scroll?.build(1) == true
 
-    /** The wood of the cocoon is out: the desk's rods are these now. */
-    val rodsOut: Boolean get() = scroll?.rodsOut == true
-
     /** Shows the middle [open] share of the last snapshot; below zero nothing of it. */
     fun showRolled(open: Float) {
         for ((i, strip) in strips.withIndex()) {
@@ -210,11 +175,6 @@ internal class PaperProxyOverlay {
         proxyMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
         rollMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
 
-        val spreadBmp = renderInkSpreadBitmap(strokes, bounds)
-        val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", premultiplied = false)
-        waitTex?.close()
-        waitTex = newSpreadTex
-        waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
         // Once: the same paper and the same land for every drawing.
         scroll?.paint { WorldTextures.uploadBitmap(ScrollPainting.bake(brushes, ScrollPainting.standIn()), "inkweaver_scroll_painting") }
         prepareLines(strokes, bounds)
@@ -224,19 +184,17 @@ internal class PaperProxyOverlay {
     fun update(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray? = null) {
         val paperOpacity = frame.paperOpacity.coerceIn(0f, 1f)
         val worldOpacity = frame.worldOpacity.coerceIn(0f, 1f)
-        val inkWaitProgress = frame.inkWaitProgress
-        val waitElapsedSec = frame.waitElapsedSec
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         showWayIn(proxyActive, frame, phase, being)
-        // From the seal on, a working cocoon takes the place of the flat paper.
-        val struck = proxyActive && (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
-            scroll?.painted == true
-        val showProxy = proxyActive && !struck && paperOpacity > 0.005f
-        val lift = (1f - paperOpacity) * 0.36f + worldOpacity * 0.16f
+        // The sheet goes as the desk does, both as the timeline says.
+        val sheet = paperOpacity
+        val showProxy = proxyActive && sheet > 0.005f
+        // It stands still through the wait, or its lines would be seen twice behind the floating ones.
+        val lift = smoothstep(EnterWorldTimeline.INK_WAIT_MOST, 1f, worldOpacity) * 0.52f
         val proxyZ = c.z - lift
         proxyEntity?.let { ent ->
             ent.components[ModelComponent::class.java]?.isVisible = showProxy
-            proxyMat?.setOpacity(if (showProxy) paperOpacity else 0f)
+            proxyMat?.setOpacity(if (showProxy) sheet else 0f)
             if (showProxy) {
                 // Smooth continuous forward drift into the waiting world (-Z is forward in world space).
                 PaintedBatchRenderer.setTransform(
@@ -246,68 +204,31 @@ internal class PaperProxyOverlay {
                 )
             }
         }
-
-        // Ink wash begins immediately on press, breathes gently throughout even slow builds (never freezes at t=2.2s), and fades cleanly with paperOpacity during FADING_IN.
-        val waitActive = showProxy &&
-            (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
-            (inkWaitProgress > 0.005f || waitElapsedSec > 0.005f)
-        waitEntity?.let { ent ->
-            val pulse = 0.5f - 0.5f * cos((waitElapsedSec.coerceAtLeast(inkWaitProgress * 2.2f)) * 2.6f)
-            val swell = (0.36f + 0.58f * pulse)
-            val wa = if (waitActive) (swell * paperOpacity).coerceIn(0f, 0.92f) else 0f
-            ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
-            waitMat?.setOpacity(wa)
-            if (wa > 0.01f) {
-                val washLift = (0.04f + 0.10f * pulse)
-                PaintedBatchRenderer.setTransform(
-                    ent,
-                    pos = Vector3(c.x, c.y + lift * 0.16f + washLift * 0.22f, proxyZ + 0.012f - washLift * 0.35f),
-                    scale = Vector3(1f + 0.08f * lift + 0.11f * pulse),
-                )
-            }
-        }
     }
 
-    /** The cocoon and the person's lines from the seal until the being has them. */
+    /** The thin paper, and the person's lines from the moment the world shows until the being has them. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray?) {
-        val entering = phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN
-        val inWorld = phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD || phase == EnterWorldTimeline.Phase.WAITING_INK ||
-            phase == EnterWorldTimeline.Phase.HANDING_OVER || phase == EnterWorldTimeline.Phase.BLOOMING
-        if (entering) handedOver = false
-        if (phase == EnterWorldTimeline.Phase.ENTERING_BUILD) drawnBack = 0f
+        if (phase == EnterWorldTimeline.Phase.ENTERING_BUILD) handedOver = false
         val back = frame.returnSec
         val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
+        // By silk the winding runs backwards.
+        val wound = if (back >= 0f) (frame.waySec - back).coerceAtLeast(0f) else frame.waySec
+        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, frame.worldOpacity)
         if (proxyActive && back >= 0f) {
-            // The crushed seal: the silk closes round again and unwinds down to the sheet, and the rods come home.
-            val unwound = smoothstep(0.6f, 2.6f, back)
-            val there = smoothstep(0f, 0.6f, back) * (1f - smoothstep(2.3f, 2.75f, back))
-            val s = CocoonMotion.WIND_SECONDS * (1f - unwound)
-            scroll?.show(s, 0f, there)
-            // The being goes back into its lines where it stands, and they go home to the sheet with the silk.
+            // The being goes back into its lines where it stands, and they go home to the sheet with the paper.
             val home = smoothstep(1.3f, 2.6f, back)
             heart?.show(smoothstep(0.1f, 0.7f, back) * (1f - smoothstep(2.6f, 2.8f, back)), 2f * (1f - home), 1f - home, being3)
             return
         }
-        // Back by the key during the way in: what is there stays as it is and goes as the sheet comes back.
-        val returning = phase == EnterWorldTimeline.Phase.RETURNING
-        val there = proxyActive && (entering || inWorld || returning)
-        val fade = if (returning) 1f - frame.paperOpacity.coerceIn(0f, 1f) else 1f
-        val s = frame.waySec
-        val making = frame.makingElapsedSec
-        val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING) frame.bloomProgress else 0f
-        if (!returning) drawnBack = maxOf(drawnBack, WorldInMaking.drawnBack(making), smoothstep(0f, 0.7f, colour))
-        // While the world is not up, fine threads go on winding.
-        val waiting = if (entering) smoothstep(CocoonMotion.WIND_SECONDS - 1f, CocoonMotion.WIND_SECONDS + 2f, s) * (1f - frame.wayOut) else 0f
-        // In a world that stands whole none of it is left.
-        val gone = !there || phase == EnterWorldTimeline.Phase.HANDING_OVER && frame.inColour
-        // Back by the key the wood goes home the way it came.
-        val rodS = if (returning) minOf(s, CocoonMotion.WIND_SECONDS) * (1f - frame.paperOpacity.coerceIn(0f, 1f)) else s
-        val melt = smoothstep(CocoonMotion.WIND_SECONDS, CocoonMotion.WIND_SECONDS + 6f, s)
-        scroll?.show(if (gone) -1f else s, drawnBack, fade, waiting, rodS, melt)
-        val going = maxOf(frame.handover, smoothstep(0f, 0.25f, colour))
-        val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, going)
-        heart?.show(alpha * fade, s, going, being3)
-        if (frame.handover >= 0.98f || colour >= 0.3f) handedOver = true
+        val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
+        val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING || phase == EnterWorldTimeline.Phase.STEADY) frame.bloomProgress else 0f
+        val going = smoothstep(0.15f, 0.8f, colour)
+        // The strokes stay the longest: they lift off the sheet as the outlines come, and go into the being.
+        // While the paper winds they lie on the sheet over it, so that it does not turn them pale.
+        val kept = maxOf(smoothstep(0.5f, 4f, frame.waySec), smoothstep(0f, 0.4f, frame.revealSec))
+        val alpha = if (!there || handedOver) 0f else kept * (1f - smoothstep(0.55f, 1f, going))
+        heart?.show(alpha * frame.returnFade, frame.revealSec, going, being3)
+        if (colour >= 0.8f) handedOver = true
     }
 
     /** The lines of the drawing alone, as thick wet ink. */
@@ -355,15 +276,12 @@ internal class PaperProxyOverlay {
         heart?.release(); heart = null
         linesOf = emptyList()
         proxyMat?.close(); proxyMat = null
-        waitMat?.close(); waitMat = null
         quadMesh?.close(); quadMesh = null
         proxyTex?.close(); proxyTex = null
-        waitTex?.close(); waitTex = null
         rollMat?.close(); rollMat = null
         stripMeshes.forEach { it.close() }; stripMeshes.clear()
         strips.clear()
         proxyEntity = null
-        waitEntity = null
     }
 
     private fun renderInkLayerImage(strokes: List<InkStroke>, w: Int, h: Int): ImageBitmap {
@@ -408,42 +326,5 @@ internal class PaperProxyOverlay {
             }
         }
         return imageBitmap.asAndroidBitmap()
-    }
-
-    private fun renderInkSpreadBitmap(
-        strokes: List<InkStroke>,
-        bounds: CanvasPanelBounds,
-        w: Int = 540,
-        h: Int = 340,
-    ): Bitmap {
-        val imageBitmap = ImageBitmap(w, h)
-        val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
-        val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
-        val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
-        CanvasDrawScope().draw(
-            density = Density(1f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = ComposeCanvas(imageBitmap),
-            size = Size(w.toFloat(), h.toFloat()),
-        ) {
-            translate(left = bounds.left * sx, top = bounds.top * sy) {
-                for ((sw, alpha) in listOf(54f to 28f / 255f, 32f to 46f / 255f, 16f to 68f / 255f)) {
-                    val washColor = Color(0xFF24201C).copy(alpha = alpha)
-                    for (stroke in strokes) {
-                        if (stroke.points.isEmpty()) continue
-                        if (stroke.points.size == 1) {
-                            drawCircle(washColor, radius = sw * 0.5f, center = metrics.paperToCanvas(stroke.points[0]))
-                        } else {
-                            drawPath(
-                                path = buildSmoothStrokePath(stroke.points, metrics),
-                                color = washColor,
-                                style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        return imageBitmap.asAndroidBitmap().apply { isPremultiplied = false }
     }
 }
