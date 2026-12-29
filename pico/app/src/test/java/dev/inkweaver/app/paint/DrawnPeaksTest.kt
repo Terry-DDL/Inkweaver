@@ -338,6 +338,96 @@ class DrawnPeaksTest {
         }
     }
 
+    @Test
+    fun singleDrawnPeakStaysWithinSightlineAndFullStatureAcrossRandomSeeds() {
+        val random = Random(TestSeed.value)
+        repeat(80) { trial ->
+            val scale = 14f + random.nextFloat() * 11f
+            val places = (-2..2).joinToString(",") { n ->
+                val kind = if (n == 0) "mountain" else "pine"
+                val s = if (n == 0) scale else 0.8f + random.nextFloat() * 0.4f
+                val x = n * (4f + random.nextFloat() * 4f)
+                val z = -20f - random.nextFloat() * 25f
+                """{"k":"$kind","x":$x,"z":$z,"s":$s}"""
+            }
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[$places]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val subject = world.worldItems.filter { it.drawnScenery }
+            val mountain = subject.single { it.kind == WorldKind.MOUNTAIN }
+            val vertices = subject.flatMap { item ->
+                world.itemRanges.getValue(item).filter { !it.batch.transparent && it.batch.texture == PaintTexture.GRAIN }.flatMap { range ->
+                    (range.from until range.to).map { v ->
+                        val p = range.batch.positions
+                        floatArrayOf(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
+                    }
+                }
+            }
+            val peak = vertices.maxBy { it[1] }
+            val rise = Math.toDegrees(atan2(peak[1] - 1.6f, hypot(peak[0], 7f - peak[2])).toDouble())
+            assertTrue("trial $trial (seed=$seed, scale=$scale) peak rise $rise deg outside 35..50", rise in 35.0..50.0)
+            val stature = (peak[1] - mountain.y) / mountain.scale
+            assertTrue("trial $trial peak shrank to $stature of its scale", stature >= 0.94f)
+        }
+    }
+
+    @Test
+    fun crownCapContinuesWashWithoutStepAndStrokesNeverFormBlades() {
+        val random = Random(TestSeed.value)
+        for (variant in 0 until WorldKit.variants(WorldKind.MOUNTAIN)) repeat(8) {
+            val seed = random.nextLong(1L, 1_000_000L)
+            val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level = 0, seed = seed, drawn = true, waterfall = true)
+            val rock = mesh.pieces.first()
+            val pos = rock.mesh.positions
+            val nrm = rock.mesh.normals
+            val col = (rock.pigment as Pigment.Each).colors
+
+            // Colocated vertices where the broken crown cap meets the upper wall must continue the wash smoothly.
+            val wallTop = ArrayList<Int>()
+            val capTop = ArrayList<Int>()
+            for (i in pos.indices step 3) {
+                if (pos[i + 1] < 0.78f) continue
+                if (nrm[i + 1] > 0.75f) capTop.add(i) else if (nrm[i + 1] < 0.50f) wallTop.add(i)
+            }
+            var jumpSum = 0.0
+            var pairs = 0
+            for (ci in capTop) {
+                val cx = pos[ci]; val cy = pos[ci + 1]; val cz = pos[ci + 2]
+                val match = wallTop.firstOrNull { wi ->
+                    abs(pos[wi] - cx) < 1e-4f && abs(pos[wi + 1] - cy) < 1e-4f && abs(pos[wi + 2] - cz) < 1e-4f
+                } ?: continue
+                val dr = col[ci] - col[match]
+                val dg = col[ci + 1] - col[match + 1]
+                val db = col[ci + 2] - col[match + 2]
+                jumpSum += kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+                pairs++
+            }
+            val meanJump = if (pairs > 0) jumpSum / pairs else 0.0
+            assertTrue("variant $variant seed $seed crown cap jumps from wall wash (mean RGB diff=$meanJump over $pairs pairs)",
+                pairs >= 4 && meanJump < 0.09)
+
+            // No cunfa brushwork or waterfall thread triangle may spike off the rock as a long blade.
+            fun checkEdges(name: String, positions: FloatArray, indices: IntArray, maxEdge: Float) {
+                for (t in indices.indices step 3) {
+                    val a = indices[t] * 3; val b = indices[t + 1] * 3; val c = indices[t + 2] * 3
+                    for (v in intArrayOf(a, b, c)) {
+                        assertTrue("$name non-finite coord", positions[v].isFinite() && positions[v + 1].isFinite() && positions[v + 2].isFinite())
+                    }
+                    fun edge(u: Int, v: Int): Float {
+                        val dx = positions[u] - positions[v]
+                        val dy = positions[u + 1] - positions[v + 1]
+                        val dz = positions[u + 2] - positions[v + 2]
+                        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                    }
+                    val longest = maxOf(edge(a, b), edge(b, c), edge(c, a))
+                    assertTrue("variant $variant seed $seed $name blade edge $longest > $maxEdge", longest <= maxEdge)
+                }
+            }
+            checkEdges("cunfa/pines", mesh.pieces[1].mesh.positions, mesh.pieces[1].mesh.indices, 0.30f)
+            for (fol in mesh.foliage) checkEdges("waterfall", fol.positions, fol.indices, 0.30f)
+        }
+    }
+
     private fun paint(ground: String, seed: Long, vararg places: String): PaintedWorld {
         val design = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"$ground","place":[${places.joinToString()}]}}""")
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed)

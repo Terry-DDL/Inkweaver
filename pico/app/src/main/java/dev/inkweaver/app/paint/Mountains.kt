@@ -390,7 +390,7 @@ internal object Mountains {
                     height = 1.0f, radiusX = d.range(0.32f, 0.40f), radiusZ = d.range(0.28f, 0.34f),
                     topRatio = d.range(0.11f, 0.17f), ridgeLen = d.range(0.08f, 0.14f), yaw = yaw,
                     leanDir = side * d.range(0.15f, 0.65f), leanAmt = d.range(0.04f, 0.09f),
-                    saddleDip = 0f, crownTiltX = d.range(-0.06f, 0.06f), crownTiltZ = d.range(-0.04f, 0.04f),
+                    saddleDip = 0f, crownTiltX = d.range(-0.06f, 0.06f), crownTiltZ = -abs(d.range(-0.04f, 0.04f)),
                     facets = 6, facetSharpness = 0.68f,
                     joints = makeJoints(3, 0.32f), ledges = makeLedges(3, 0.16f),
                     noiseSeed = seedInt(), farBias = 0f,
@@ -452,7 +452,7 @@ internal object Mountains {
                     height = 1.0f, radiusX = d.range(0.42f, 0.52f), radiusZ = d.range(0.30f, 0.38f),
                     topRatio = d.range(0.36f, 0.48f), ridgeLen = d.range(0.20f, 0.28f), yaw = yaw,
                     leanDir = side * 0.2f, leanAmt = d.range(0.03f, 0.07f),
-                    saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = d.range(-0.03f, 0.03f),
+                    saddleDip = 0f, crownTiltX = d.range(-0.05f, 0.05f), crownTiltZ = -abs(d.range(-0.03f, 0.03f)) - 0.02f,
                     facets = 6, facetSharpness = 0.72f,
                     joints = makeJoints(4, 0.32f), ledges = makeLedges(3, 0.15f),
                     noiseSeed = seedInt(), farBias = 0f,
@@ -514,7 +514,7 @@ internal object Mountains {
                     height = 1.0f, radiusX = d.range(0.32f, 0.40f), radiusZ = d.range(0.26f, 0.34f),
                     topRatio = d.range(0.14f, 0.22f), ridgeLen = d.range(0.14f, 0.20f), yaw = yaw,
                     leanDir = if (side > 0f) PI.toFloat() - 0.2f else 0.2f, leanAmt = d.range(0.06f, 0.11f),
-                    saddleDip = 0f, crownTiltX = side * 0.06f, crownTiltZ = d.range(-0.03f, 0.03f),
+                    saddleDip = 0f, crownTiltX = side * 0.06f, crownTiltZ = -abs(d.range(-0.03f, 0.03f)),
                     facets = 6, facetSharpness = 0.68f,
                     joints = makeJoints(3, 0.30f), ledges = makeLedges(3, 0.15f),
                     noiseSeed = seedInt(), farBias = 0.04f,
@@ -569,14 +569,14 @@ internal object Mountains {
                 ),
             )
             Character.LEANING_CLIFF -> listOf(
-                // P0: Dramatic overhanging cantilevered cliff spire.
+                // P0: Dramatic overhanging cantilevered cliff spire (leans sideways across the sky, never toward the viewer).
                 CragSpec(
                     character = Character.LEANING_CLIFF,
                     ox = -side * d.range(0.10f, 0.16f), oz = d.range(0.02f, 0.08f),
-                    height = 1.0f, radiusX = d.range(0.34f, 0.42f), radiusZ = d.range(0.28f, 0.34f),
+                    height = 1.0f, radiusX = d.range(0.34f, 0.42f), radiusZ = d.range(0.30f, 0.36f),
                     topRatio = d.range(0.20f, 0.30f), ridgeLen = d.range(0.14f, 0.22f), yaw = yaw,
-                    leanDir = if (side > 0f) 0.12f else PI.toFloat() - 0.12f, leanAmt = d.range(0.28f, 0.38f),
-                    saddleDip = 0f, crownTiltX = side * 0.07f, crownTiltZ = d.range(-0.03f, 0.03f),
+                    leanDir = (if (side > 0f) -0.12f else PI.toFloat() + 0.12f) + yaw, leanAmt = d.range(0.28f, 0.38f),
+                    saddleDip = 0f, crownTiltX = side * 0.07f, crownTiltZ = -abs(d.range(-0.03f, 0.03f)) - 0.02f,
                     facets = 6, facetSharpness = 0.72f,
                     joints = makeJoints(3, 0.32f), ledges = makeLedges(3, 0.15f),
                     noiseSeed = seedInt(), farBias = 0f,
@@ -690,13 +690,13 @@ internal object Mountains {
         val seed = spec.noiseSeed
 
         // Broken jagged rock crown (asymmetric fractured teeth & tilted caprock — never a smooth cone).
-        val crownNoise = Noise.ridged(ca * 3.8f + 4.2f, sa * 2.3f + seed * 0.13f, seed, 3)
-        val crownStep = if (ca > 0.22f) 0.06f else if (ca < -0.30f) -0.08f else 0.0f
+        val crownNoise = Noise.ridged(ca * 2.6f + 4.2f, sa * 1.6f + seed * 0.13f, seed, 2)
+        val crownStep = 0.06f * Painter.step(0.14f, 0.34f, ca) - 0.08f * Painter.step(-0.22f, -0.42f, ca)
         val saddleCut = if (spec.saddleDip > 0f) {
             spec.saddleDip * (1f - min(1f, abs(ca) / 0.65f)).pow(1.35f)
         } else 0f
         val crownTilt = (ca * spec.crownTiltX + sa * spec.crownTiltZ) * (1f - u).pow(1.4f)
-        val crownVar = (0.93f + 0.18f * (crownNoise - 0.5f) + crownStep - saddleCut).coerceIn(0.54f, 1.07f)
+        val crownVar = (0.93f + 0.16f * (crownNoise - 0.5f) + crownStep - saddleCut).coerceIn(0.54f, 1.04f)
 
         // Angular polygonal rock faces with crisp vertical ridge corners.
         val sector = TURN / spec.facets
@@ -782,7 +782,8 @@ internal object Mountains {
 
         val yFrac = (1f - u).pow(0.96f)
         val footEase = Painter.step(1.0f, 0.84f, u)
-        val rawY = spec.height * (yFrac * Painter.mix(crownVar, 1f, u.pow(1.15f)) + crownTilt) + ledgeDipY * footEase
+        val crownMod = (yFrac * Painter.mix(crownVar, 1f, u.pow(1.15f)) + crownTilt).coerceAtMost(1.03f)
+        val rawY = spec.height * crownMod + ledgeDipY * footEase
         val y = if (u >= 0.999f) -0.004f else (rawY * (1f - 0.90f * Painter.step(0.88f, 1.0f, u))).coerceAtLeast(-0.004f)
 
         val cy = cos(spec.yaw); val sy = sin(spec.yaw)
@@ -819,7 +820,6 @@ internal object Mountains {
         peakH: Float,
         nyHint: Float,
         isShelf: Boolean,
-        isCrown: Boolean,
         out: FloatArray,
     ) {
         val hNorm = (p.y / max(peakH, 0.1f)).coerceIn(0f, 1f)
@@ -856,7 +856,6 @@ internal object Mountains {
         val shelfPatch = Painter.step(-0.18f, 0.28f, n2 + 0.10f) * p.shelfWeight
         var mineralW = max(minRaw * (0.84f + 0.12f * (1f - p.steepVal * 0.30f)), p.ledgeDrip * (0.36f + 0.48f * minRaw) * shelfPatch)
         mineralW = max(mineralW, p.cleftRunoff * 0.80f * Painter.step(0.14f, 0.48f, localH))
-        if (isCrown) mineralW = max(mineralW, 0.78f + 0.18f * n2)
         if (isShelf) mineralW = (mineralW + 0.24f * shelfPatch * Painter.step(0.14f, 0.34f, localH)).coerceAtMost(0.92f)
         mineralW = (mineralW * mistClear).coerceIn(0f, 0.94f)
 
@@ -867,7 +866,6 @@ internal object Mountains {
         azShare += p.cleftVal * 0.54f + p.cleftRunoff * 0.28f
         azShare -= p.ledgeDrip * 0.58f + Painter.step(0.78f, 0.30f, localH) * 0.32f
         if (isShelf) azShare -= 0.42f * p.shelfWeight
-        if (isCrown) azShare = max(azShare, 0.50f + 0.38f * wash.azuriteShare)
         azShare = azShare.coerceIn(0.04f, 0.92f)
 
         // 4. Fine rock-fall painterly brushwork grain concentrated in cleft flanks and shaded hollows.
@@ -886,8 +884,8 @@ internal object Mountains {
         // 7. Localized patchy mineral jade-moss on sunlit/upper shelves & broken crowns (never a continuous horizontal belt).
         val flatUp = Painter.step(0.48f, 0.80f, nyHint)
         val mossPatch = Painter.step(-0.14f, 0.26f, n2 + 0.08f)
-        val shelfFactor = if (isCrown) 0.56f else (p.shelfWeight * p.shelfWeight * (0.45f + 0.55f * minRaw))
-        val mossW = if (isShelf || isCrown) {
+        val shelfFactor = p.shelfWeight * p.shelfWeight * (0.45f + 0.55f * minRaw)
+        val mossW = if (isShelf) {
             ((0.30f + 0.30f * mossPatch) * shelfFactor * mistClear * (1f - p.cleftVal * 0.55f)).coerceIn(0f, 0.58f)
         } else {
             (flatUp * mossPatch * 0.24f * mistClear).coerceIn(0f, 0.34f)
@@ -997,7 +995,7 @@ internal object Mountains {
                         val sB = (s + 1) % sides
                         val ny = faceNormalY(grid[rA][s], grid[rA + 1][s], grid[rA + 1][sB])
                         val shelfHere = (isShelfBand && pt.shelfWeight > 0.35f) || ny > 0.52f
-                        paintVertex(pt, spec, peakH, if (shelfHere) max(ny, 0.78f) else ny, shelfHere, false, col)
+                        paintVertex(pt, spec, peakH, if (shelfHere) max(ny, 0.78f) else ny, shelfHere, col)
                         color(col[0], col[1], col[2])
                         verts[ri][ci] = vertex(pt.x, pt.y, pt.z)
                     }
@@ -1026,7 +1024,7 @@ internal object Mountains {
         val topRing = IntArray(sides)
         for (s in 0 until sides) {
             val pt = grid[0][s]
-            paintVertex(pt, spec, peakH, nyHint = 0.88f, isShelf = false, isCrown = true, col)
+            paintVertex(pt, spec, peakH, nyHint = 0.88f, isShelf = false, col)
             color(col[0], col[1], col[2])
             topRing[s] = vertex(pt.x, pt.y, pt.z)
         }
@@ -1050,12 +1048,12 @@ internal object Mountains {
         val footRing = IntArray(sides)
         for (s in 0 until sides) {
             val pt = grid[rings][s]
-            paintVertex(pt, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, col)
+            paintVertex(pt, spec, peakH, nyHint = -1f, isShelf = false, col)
             color(col[0], col[1], col[2])
             footRing[s] = vertex(pt.x, pt.y, pt.z)
         }
         val footCenter = EvalPoint(spec.ox, -0.004f, spec.oz, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false)
-        paintVertex(footCenter, spec, peakH, nyHint = -1f, isShelf = false, isCrown = false, col)
+        paintVertex(footCenter, spec, peakH, nyHint = -1f, isShelf = false, col)
         color(col[0], col[1], col[2])
         val bottom = vertex(spec.ox, -0.004f, spec.oz)
         for (s in 0 until sides) {
@@ -1098,7 +1096,7 @@ internal object Mountains {
             lerp(p00.shelfWeight, p01.shelfWeight, p10.shelfWeight, p11.shelfWeight),
             false,
         )
-        paintVertex(interp, skin.spec, peakH = 1f, nyHint = nyHint, isShelf = false, isCrown = false, out = out)
+        paintVertex(interp, skin.spec, peakH = 1f, nyHint = nyHint, isShelf = false, out = out)
     }
 
     /**
@@ -1237,7 +1235,8 @@ internal object Mountains {
                 var sx = ty * nMid[2] - tz * nMid[1]
                 var sy = tz * nMid[0] - tx * nMid[2]
                 var sz = tx * nMid[1] - ty * nMid[0]
-                val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-6f)
+                val sl = sqrt(sx * sx + sy * sy + sz * sz)
+                if (sl < tLen * 0.15f) continue
                 val halfW = d.range(0.0015f, 0.0026f) * sizeScale * (if (denseShade) 1.05f else 0.78f) / sl
                 sx *= halfW; sy *= halfW; sz *= halfW
 
@@ -1354,18 +1353,18 @@ internal object Mountains {
             // Cluster pines asymmetrically on one ridge side of the crown so they read as a natural windswept grove.
             val clusterAngle = d.range(-1.2f, 1.2f) + (if (sIdx % 2 == 0) 0f else PI.toFloat() * 0.55f)
             for (pIdx in 0 until nPines) {
-                val u = if (pIdx == 0) 0.018f else d.range(0.020f, 0.11f)
+                val u = if (pIdx == 0) 0.032f else d.range(0.032f, 0.12f)
                 val a = clusterAngle + (pIdx - (nPines - 1) * 0.5f) * d.range(0.28f, 0.48f) + d.range(-0.12f, 0.12f)
                 val pt = onSkin(skin, u, a, nrm)
                 if (pt[1] < spec.height * 0.64f) continue
 
                 // Delicate miniature far-pine stature (tells monumental peak scale without looking bulky).
-                val heightBias = if (pIdx == 0) 1.12f else d.range(0.68f, 0.96f)
-                val h = d.range(0.025f, 0.040f) * heightBias * (0.88f + 0.16f * spec.height)
+                val heightBias = if (pIdx == 0) 1.0f else d.range(0.68f, 0.96f)
+                val h = d.range(0.024f, 0.038f) * heightBias * (0.88f + 0.16f * spec.height)
                 val wind = side * h * d.range(0.14f, 0.32f)
-                val windZ = d.range(-0.12f, 0.12f) * h
+                val windZ = -d.range(0.0f, 0.12f) * h
                 val bx = pt[0]; val by = pt[1] - 0.004f; val bz = pt[2]
-                val tx = bx + wind; val ty = by + h; val tz = bz + windZ
+                val tx = bx + wind; val ty = min(by + h, spec.height * 1.045f); val tz = bz + windZ
 
                 // Keep pines as fine dark calligraphic ink strokes (Painter's distance mist already fades far peaks).
                 val farFade = (Painter.step(0.28f, -0.34f, bz) * 0.22f + spec.farBias * 0.34f).coerceIn(0f, 0.42f)
@@ -1468,30 +1467,34 @@ internal object Mountains {
         var prevL = -1; var prevR = -1
         for (i in 0..steps) {
             val t = i.toFloat() / steps
-            val before = pts[max(0, i - 1)]; val after = pts[min(steps, i + 1)]
-            val tx = after[0] - before[0]; val ty = after[1] - before[1]; val tz = after[2] - before[2]
             val n = nrm[i]
-            var sx = ty * n[2] - tz * n[1]
-            var sy = tz * n[0] - tx * n[2]
-            var sz = tx * n[1] - ty * n[0]
-            val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-7f)
-            val w = width * sin(t * PI.toFloat()).coerceAtLeast(0f) / sl
-            sx *= w; sy *= w; sz *= w
             val px = pts[i][0] + n[0] * STROKE_LIFT
             val py = pts[i][1] + n[1] * STROKE_LIFT
             val pz = pts[i][2] + n[2] * STROKE_LIFT
             if (i == 0 || i == steps) {
                 val tip = fol.vertex(px, py, pz, col, ink)
-                if (i == steps) fol.triangle(prevL, prevR, tip)
+                if (i == steps && prevL >= 0 && prevL != prevR) fol.triangle(prevL, prevR, tip)
                 prevL = tip; prevR = tip
             } else {
+                val before = pts[i - 1]; val after = pts[i + 1]
+                val tx = after[0] - before[0]; val ty = after[1] - before[1]; val tz = after[2] - before[2]
+                val tLen = sqrt(tx * tx + ty * ty + tz * tz)
+                var sx = ty * n[2] - tz * n[1]
+                var sy = tz * n[0] - tx * n[2]
+                var sz = tx * n[1] - ty * n[0]
+                val sl = sqrt(sx * sx + sy * sy + sz * sz)
+                if (tLen < 1e-4f || sl < tLen * 0.15f) continue
+                val w = width * sin(t * PI.toFloat()).coerceAtLeast(0f) / sl
+                sx *= w; sy *= w; sz *= w
                 val l = fol.vertex(px - sx, py - sy, pz - sz, col, ink)
                 val r = fol.vertex(px + sx, py + sy, pz + sz, col, ink)
-                if (i == 1) {
-                    fol.triangle(prevL, r, l)
-                } else {
-                    fol.triangle(prevL, prevR, r)
-                    fol.triangle(prevL, r, l)
+                if (prevL >= 0) {
+                    if (prevL == prevR) {
+                        fol.triangle(prevL, r, l)
+                    } else {
+                        fol.triangle(prevL, prevR, r)
+                        fol.triangle(prevL, r, l)
+                    }
                 }
                 prevL = l; prevR = r
             }
