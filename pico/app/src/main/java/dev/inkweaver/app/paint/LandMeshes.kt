@@ -24,14 +24,41 @@ internal class LandMeshes private constructor(
         near.forEach { it.close() }
     }
 
-    companion object {
-        fun upload(data: LandData): LandMeshes {
-            fun up(mesh: PreparedMeshData, name: String) = PaintedBatchRenderer.uploadMesh(mesh, "inkweaver_land_$name")
+    /**
+     * [data] going up, one mesh in each step: all of them in one step held the main thread for a quarter of a second.
+     * [done] gets the whole set after the last step. [close] frees what is up of a set that is not whole, and ends it.
+     */
+    class Upload(data: LandData, done: (LandMeshes) -> Unit) : AutoCloseable {
+        private var up = ArrayList<MeshResource>()
+        private var over = false
+        val steps: List<UploadTask>
+
+        init {
+            val parts = listOf("disc" to data.disc) + data.rings.mapIndexed { i, m -> "ring_$i" to m } +
+                data.near.mapIndexed { i, m -> "near_$i" to m }
             fun count(mesh: PreparedMeshData) = mesh.model.triangleIndices.size / 3
-            return LandMeshes(
-                up(data.disc, "disc"), data.rings.mapIndexed { i, m -> up(m, "ring_$i") }, data.near.mapIndexed { i, m -> up(m, "near_$i") },
-                count(data.disc), data.rings.map(::count), data.near.map(::count),
-            )
+            steps = parts.mapIndexed { i, (name, mesh) ->
+                UploadTask("mesh_land_$name") {
+                    if (over) return@UploadTask
+                    up += PaintedBatchRenderer.uploadMesh(mesh, "inkweaver_land_$name")
+                    if (i < parts.lastIndex) return@UploadTask
+                    over = true
+                    val rings = 1 + data.rings.size
+                    done(
+                        LandMeshes(
+                            up[0], up.subList(1, rings).toList(), up.subList(rings, up.size).toList(),
+                            count(data.disc), data.rings.map(::count), data.near.map(::count),
+                        ),
+                    )
+                    up = ArrayList()
+                }
+            }
+        }
+
+        override fun close() {
+            over = true
+            up.forEach { it.close() }
+            up = ArrayList()
         }
     }
 }
