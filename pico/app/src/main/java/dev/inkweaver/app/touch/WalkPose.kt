@@ -86,7 +86,9 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
     }
     // One end higher than the other tips the trunk: over a short one that swings the body like a lever, so only so
     // far; what is left of the movement, both ends make together.
-    val over = (gestureFront - gestureRear).let { it - it.coerceIn(-GESTURE_PITCH * long, GESTURE_PITCH * long) }
+    val span = max(long, 2f * round).coerceAtLeast(spec.legLength)
+    val pitchRoom = GESTURE_PITCH * long * (long / span)
+    val over = (gestureFront - gestureRear).let { it - it.coerceIn(-pitchRoom, pitchRoom) }
     low[0] += gestureRear + 0.5f * over
     low[1] += gestureFront - 0.5f * over
     // Legs together, the whole body gathers and springs; in pairs, it rocks. Only while it goes.
@@ -101,8 +103,10 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
         val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
         low[end] = max(low[end], min(least, 0f))
     }
-    dyRear.to(low[0], 9f * quick, dt)
-    dyFront.to(low[1], 9f * quick, dt)
+    // Torso pitch carries the ends of the body and every foot beyond them.
+    val bodyQuick = min(quick, sqrt(G / (max(spec.legLength, long) + 2f * round)))
+    dyRear.to(low[0], 9f * bodyQuick, dt)
+    dyFront.to(low[1], 9f * bodyQuick, dt)
 }
 
 /** Trunk, neck, head, legs and what hangs, from the feet. */
@@ -123,6 +127,8 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     carry(dt, quick, spec.legLength, ankles, aloft)
     bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
     give = 0f
+    // The folded pose has moving footholds. Recompute the hip correction from their current positions.
+    if (folds && risen < 1f) rise.fill(0f)
     val often = max(rate, 0.5f * sqrt(G / (leg * size)))
     // Nobody bounces on the spot: the flight dies with the speed.
     val flying = running * stepping.at * smooth((speed / sqrt(G * leg * size) - 0.35f) / 0.6f)
@@ -130,7 +136,7 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     else (flying * G / (often * often) / size * Gait.mix(gait.bounce(phase, 1), gait.bounce(phase, 2), (pace - 1f).coerceIn(0f, 1f)))
         .coerceIn(-0.08f * leg, 0.12f * leg)
     trunk()
-    if (!aloft && pose != Stand.REAR && flight < 0f) {
+    if (!aloft && flight < 0f) {
         // It begins to come down before a leg comes to its end, so that it never drops.
         // At a run a foot stands only a short time: it looks no farther ahead than that.
         val soon = (0.4f - 0.28f * running) / quick
@@ -156,6 +162,8 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
  * [soon] is how many seconds it looks ahead.
  */
 internal fun Walker.tooHigh(f: Foot, now: FloatArray, soon: Float): Float {
+    // Raised forelegs do not carry weight. The grounded hind legs still limit the pose.
+    if (raised(f)) return 0f
     // It comes and goes with the weight of the leg: none in the middle of the swing.
     val landing = soon > 0f && f.swinging && f.s > 0.5f
     val counts = if (landing) smooth(4f * f.s - 2f) else counts(f)
@@ -176,9 +184,11 @@ internal fun Walker.tooHigh(f: Foot, now: FloatArray, soon: Float): Float {
     val aside = hypot(ax + backX * soon - hip[0], az + backZ * soon - hip[2])
     val up = hip[1] - ay
     val d = hypot(aside, up)
-    if (d <= STRAIGHT * f.length) return 0f
-    val long = soften(d, f.length)
-    return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * f.length * f.length))).coerceAtLeast(0f)
+    // While rising, a leg can only bear weight at its current length.
+    val length = (f.leg.upper + f.leg.lower) * f.stretched
+    if (d <= STRAIGHT * length) return 0f
+    val long = soften(d, length)
+    return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * length * length))).coerceAtLeast(0f)
 }
 
 internal fun Walker.rise(ankles: Array<FloatArray>): Boolean {
@@ -202,7 +212,13 @@ internal fun Walker.tooLow(f: Foot, ankle: FloatArray): Float {
     val hip = posedPoint
     moveInto(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2], hip)
     val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
-    return counts(f) * max(lowest(f.leg, aside, f.stretched) - (hip[1] - ankle[1]), 0f)
+    val up = hip[1] - ankle[1]
+    val ground = counts(f) * (lowest(f.leg, aside, f.stretched) - up).coerceAtLeast(0f)
+    if (!folds || risen >= 1f) return ground
+    // Open the drawn fold by raising the hip while the foot keeps its place.
+    val drawn = min(BodySpec.distance(f.leg.hip, f.leg.ankle), 0.8f * f.length)
+    val standing = sqrt(max(0f, drawn * drawn - aside * aside)) - up
+    return max(ground, standing)
 }
 
 /** The least height of a hip over its ankle, [aside] of it: the bones fold no more, or the knee is on the ground. */
@@ -324,12 +340,23 @@ internal fun Walker.head(dt: Float, quick: Float) {
         var ry = dy + (up - (now[1] - chest[1])).coerceIn(-most, most)
         // A head drawn resting low comes up with the body.
         if (folds) ry += smooth(risen) * (RAISED * len - dy).coerceIn(0f, most)
-        // A gesture bends the neck, down when positive.
-        val nx = rx * cos(gestureHead) + ry * sin(gestureHead)
-        ry = ry * cos(gestureHead) - rx * sin(gestureHead)
+        // Gestures use the same range as the neck's other pitch motion.
+        val pitch = gestureHead.coerceIn(-NECK_BEND, NECK_BEND)
+        val nx = rx * cos(pitch) + ry * sin(pitch)
+        ry = ry * cos(pitch) - rx * sin(pitch)
         rx = nx
         val scale = len / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
         rx *= scale; ry *= scale; rz *= scale
+        if (attachment.lowestY.isFinite()) {
+            // The head turns only in yaw. Keep its underside above the floor by pitching at the neck root.
+            val floor = minOf(0f, spec.ground, attachment.lowestY)
+            val clear = (floor - attachment.lowestY + head[1] - now[1]).coerceAtMost(len)
+            if (ry < clear) {
+                val along = sqrt((len * len - clear * clear).coerceAtLeast(0f))
+                val azimuth = kotlin.math.atan2(rz, rx)
+                rx = along * cos(azimuth); rz = along * sin(azimuth); ry = clear
+            }
+        }
         val neck = spec.neckBone + 2 * i
         if (len > 1e-5f) {
             place(neck, chest, 0, now, 0, dx, dy, dz, 0f, 0f, 1f, rx, ry, rz, 0f, 0f, 1f)
@@ -357,35 +384,21 @@ internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean,
         tz += (hip[2] + (l.ankle[2] - l.hip[2]) - tz) * w
     }
     val s = flight
-    val v = landing
-    if (s >= 0f || v >= 0f) {
+    if (s >= 0f) {
         val xs = spec.legs.map { it.hip[0] }
         // Of one pair alone both legs push off and hang behind.
         val front = xs.max() - xs.min() > 0.1f * spec.legLength && l.hip[0] > 0.5f * (xs.max() + xs.min())
-        val u = if (s >= 0f) s else 1f
         // Way (forward, up) and length of the leg as shares: hind legs stretch back then come under, front ones tuck then reach.
-        val turnTo = smooth(if (front) (u - 0.3f) / 0.35f else (u - 0.55f) / 0.4f)
+        val turnTo = smooth(if (front) (s - 0.3f) / 0.35f else (s - 0.55f) / 0.4f)
         val wayX = if (front) Gait.mix(0.55f, 0.6f, turnTo) else Gait.mix(-0.85f, 0.15f, turnTo)
         val wayY = if (front) Gait.mix(-0.6f, -0.8f, turnTo) else Gait.mix(-0.5f, -1f, turnTo)
         val reach = f.length * if (front) Gait.mix(0.55f, 0.95f, turnTo) else Gait.mix(0.98f, 0.7f, turnTo)
         val far = reach / hypot(wayX, wayY)
-        val w = if (s >= 0f) smooth(s * 5f) else 1f - smooth(v * 2f)
+        val w = smooth(s * 5f)
         tx += (hip[0] + wayX * far - tx) * w
         // No foot goes under the ground it left or comes to.
         ty += (max(hip[1] + wayY * far, ankle[1]) - ty) * w
         tz += (hip[2] + (l.ankle[2] - l.hip[2]) - tz) * w
-    }
-    if (folds && risen < 1f && !aloft && !f.swinging && !raised(f)) {
-        // Getting up, no leg folds more sharply than drawn: its foot stays out until the hip is high enough.
-        val ox = tx - hip[0]
-        val oz = tz - hip[2]
-        val out = hypot(ox, oz)
-        val drawn = min(BodySpec.distance(l.hip, l.ankle), 0.8f * f.length)
-        val want = sqrt(max(drawn * drawn - (hip[1] - ty) * (hip[1] - ty), 0f))
-        if (out > 1e-4f && want > out) {
-            val more = want / out
-            tx = hip[0] + ox * more; tz = hip[2] + oz * more
-        }
     }
     var ux = tx - hip[0]
     var uy = ty - hip[1]

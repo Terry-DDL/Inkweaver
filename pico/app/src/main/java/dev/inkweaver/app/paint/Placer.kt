@@ -84,10 +84,16 @@ internal class Placer(
     private val viewer = if (p.item.drawnScenery) NearOutline.visitor else CENTER
     private val c = cos(yaw)
     private val s = sin(yaw)
-    /** On a slope the plinth of a building reaches down to the ground; the layout has set the building on its terrace. */
-    private val skirtFloor = if (!land.flat && !p.item.adrift && p.item.kind in WorldLayout.TERRACED) {
-        min(WorldLayout.around(p.item, land).min(), land.lowest(p.item.x, p.item.z, WorldLayout.footing(p.item))) - 0.12f * p.item.scale
-    } else Float.POSITIVE_INFINITY
+    /** Extend the buried base under terraces and wide landforms when their footprint crosses a slope. */
+    private val skirtFloor = when {
+        land.flat || p.item.adrift -> Float.POSITIVE_INFINITY
+        p.item.kind in WorldLayout.TERRACED ->
+            min(WorldLayout.around(p.item, land).min(), land.lowest(p.item.x, p.item.z, WorldLayout.footing(p.item))) - 0.12f * p.item.scale
+        // Drawn peaks already have their foot placed by the scenery layout, where touch samples it.
+        p.item.kind == WorldKind.MOUNTAIN && !p.item.drawnScenery ->
+            land.lowest(p.item.x, p.item.z, 0.5f * p.item.core) - 0.02f * p.item.scale
+        else -> Float.POSITIVE_INFINITY
+    }
 
     fun add(mesh: ItemMesh, nearOutline: ((PaintedBatch) -> Unit)? = null) {
         val warm = nearOutline?.let { NearOutline.buffer(layer, sways) }
@@ -189,10 +195,11 @@ internal class Placer(
     private fun place(v: FloatArray): FloatArray {
         val out = FloatArray(v.size)
         val k = p.item.scale
+        val foot = if (p.item.kind == WorldKind.MOUNTAIN) 0f else -0.01f
         for (i in v.indices step 3) {
             out[i] = (v[i] * c + v[i + 2] * s) * k * p.item.widthScale + p.item.x
             val localY = v[i + 1] * p.item.heightScale
-            out[i + 1] = if (localY < -0.01f) min(localY * k + p.item.y, skirtFloor) else localY * k + p.item.y
+            out[i + 1] = if (localY < foot) min(localY * k + p.item.y, skirtFloor) else localY * k + p.item.y
             out[i + 2] = (v[i + 2] * c - v[i] * s) * k * p.item.depthScale + p.item.z
         }
         return out

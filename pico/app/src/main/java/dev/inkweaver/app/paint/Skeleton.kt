@@ -144,6 +144,33 @@ internal class Skeleton private constructor(
     /** Whether [identity] is the piece of a leg that carries its hip. */
     fun hasHip(identity: LegIdentity): Boolean = identity in identities
 
+    internal val boneCount get() = pivotFree.boneCount
+
+    /** Keep the head, leg caps and the trunk over the hips on their original bones during smoothing. */
+    internal fun fixedSkin(weights: Weights, points: FloatArray, shell: IntArray?, radii: FloatArray): BooleanArray {
+        fun near(v: Int, i: Int, radius: Float): Boolean {
+            val hip = legs[i].hip
+            val x = points[v * 3] - hip[0]
+            val y = points[v * 3 + 1] - hip[1]
+            val z = points[v * 3 + 2] - hip[2]
+            return radius > 0f && x * x + y * y + z * z <= radius * radius
+        }
+        return BooleanArray(points.size / 3) { v ->
+            val offset = v * SLOTS
+            val dominant = (offset until offset + SLOTS).maxBy { weights.share[it] }
+            val bone = weights.bone[dominant]
+            if (bone in pivotFree.neckBone until pivotFree.firstLegBone && (bone - pivotFree.neckBone) % 2 == 1) {
+                return@BooleanArray true
+            }
+            val owner = shell?.get(v) ?: LegShells.ANY
+            when {
+                owner >= 0 -> near(v, owner, radii[owner])
+                owner == LegShells.TRUNK -> radii.indices.any { near(v, it, radii[it] * HELD) }
+                else -> false
+            }
+        }
+    }
+
     /** Makes leg [i] turn about (x, y, z), in the body's own space: the centre of its shell's head. */
     fun turnAbout(i: Int, x: Float, y: Float, z: Float) = legs[i].turnAbout(x, y, z)
 
@@ -225,6 +252,21 @@ internal class Skeleton private constructor(
             } else {
                 add(best, 1f - mix)
                 if (other >= 0 && mix > 0f) add(other, mix)
+            }
+            // Keep the round cap of a leg rigid where it turns inside the haunch.
+            if (of >= 0 && heads != null && heads[of] > 0f) {
+                val hip = legs[of].hip
+                val d = hypot(hypot(x - hip[0], y - hip[1]), z - hip[2])
+                val hold = (2f - d / heads[of]).coerceIn(0f, 1f)
+                if (hold > 0f) {
+                    val upper = firstLeg + 3 * of
+                    val offset = v * SLOTS
+                    val slot = (0 until SLOTS).firstOrNull { bone[offset + it] == upper }
+                        ?: (0 until SLOTS).minBy { share[offset + it] }
+                    for (k in 0 until SLOTS) share[offset + k] *= 1f - hold
+                    bone[offset + slot] = upper
+                    share[offset + slot] += hold
+                }
             }
             // The haunch goes with the piece of trunk that carries the hip, or it would slide off the head of the leg
             // when the neck or the next piece turns.
@@ -570,7 +612,13 @@ internal class Skeleton private constructor(
             if (shapes.none { it.owner == TRUNK }) shapes += Shape(rear[0], rear[1], rear[2], front[0], front[1], front[2], 0.2f, 0.2f, 1f, 1f, TRUNK)
             val feetOf = HashMap<LegIdentity, Int>()
             for ((i, leg) in whole.withIndex()) leg.third?.let { feetOf[it] = i }
-            return Skeleton(shapes, trunk, heads, specLegs, joints.map { it.identity }, chains, pieces, feetOf, ground)
+            val groundedHeads = heads.mapIndexed { i, head ->
+                val lowest = shapes.filter { it.owner == headBone(i) }.minOf {
+                    min(it.ay - it.ra * it.sy, it.by - it.rb * it.sy)
+                }
+                BodySpec.Head(head.center, head.root, head.trunkPiece, lowest)
+            }
+            return Skeleton(shapes, trunk, groundedHeads, specLegs, joints.map { it.identity }, chains, pieces, feetOf, ground)
         }
 
         /**

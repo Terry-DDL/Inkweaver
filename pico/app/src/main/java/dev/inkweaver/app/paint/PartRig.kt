@@ -122,7 +122,12 @@ class PreparedPartRig internal constructor(
                     // along.
                     if (shell >= 0) ownership[i] = legOf[shell].takeIf { it >= 0 } ?: Skeleton.NO_LEG
                 }
-                skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null })
+                skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null }).also { weights ->
+                    if (bind.onSkin == null) bind.edgeIndices?.let { indices ->
+                        val fixed = skeleton.fixedSkin(weights, bind.basePos, ownership, shellRadii)
+                        rig.smoothWeights(weights.bone, weights.share, indices, skeleton.boneCount, fixed)
+                    }
+                }
             } else {
                 // A detail goes in one piece with the patch of skin it sits on.
                 val from = of(skin)
@@ -233,7 +238,7 @@ internal class PartRig private constructor(
         val weights: FloatArray,
         val vertexCount: Int,
         val restDesignPos: FloatArray = basePos.copyOf(),
-        edgeIndices: IntArray? = null,
+        internal val edgeIndices: IntArray? = null,
     ) {
         val outPos = restDesignPos.copyOf()
         var bend: BodyBend.Binding? = null
@@ -529,7 +534,9 @@ internal class PartRig private constructor(
      * half of the mean of its neighbours on the mesh, so two vertices of one triangle never follow very different bones.
      * A pass reads only the one before it, so its vertices are shared out among the processor's cores.
      */
-    private fun smoothWeights(joints: IntArray, weights: FloatArray, indices: IntArray) {
+    internal fun smoothWeights(
+        joints: IntArray, weights: FloatArray, indices: IntArray, boneCount: Int = bones.size, fixed: BooleanArray? = null,
+    ) {
         val vc = joints.size / 4
         val degree = IntArray(vc)
         for (i in indices) degree[i] += 2
@@ -551,7 +558,7 @@ internal class PartRig private constructor(
         repeat(SMOOTHINGS) {
             val readJ = fromJ; val readW = fromW; val writeJ = toJ; val writeW = toW
             IntStream.range(0, shares).parallel().forEach { n ->
-                smoothShare(vc * n / shares, vc * (n + 1) / shares, first, near, readJ, readW, writeJ, writeW)
+                smoothShare(vc * n / shares, vc * (n + 1) / shares, first, near, readJ, readW, writeJ, writeW, boneCount, fixed)
             }
             fromJ = writeJ; toJ = readJ
             fromW = writeW; toW = readW
@@ -563,15 +570,15 @@ internal class PartRig private constructor(
     /** One pass of [smoothWeights] over the vertices from [start] up to [end]. */
     private fun smoothShare(
         start: Int, end: Int, first: IntArray, near: IntArray,
-        fromJ: IntArray, fromW: FloatArray, toJ: IntArray, toW: FloatArray,
+        fromJ: IntArray, fromW: FloatArray, toJ: IntArray, toW: FloatArray, boneCount: Int, fixed: BooleanArray?,
     ) {
-        val acc = FloatArray(bones.size)
+        val acc = FloatArray(boneCount)
         // The bones with a weight at this vertex, so that the others are not looked through.
-        val met = IntArray(bones.size)
+        val met = IntArray(boneCount)
         for (v in start until end) {
             val o = v * 4
             val from = first[v]; val to = first[v + 1]
-            if (from == to) {
+            if (from == to || fixed?.get(v) == true) {
                 for (k in 0 until 4) { toJ[o + k] = fromJ[o + k]; toW[o + k] = fromW[o + k] }
                 continue
             }
@@ -1135,6 +1142,7 @@ internal class PartRig private constructor(
                     prevMat[r * 4 + 3] = walker.bones[parent + 9 + r]
                 }
             }
+            val wagLength = if (mc.role == Role.WAG) mc.boneIndices.sumOf { bones[it].len.toDouble() }.toFloat() else 1f
             for ((seg, bi) in mc.boneIndices.withIndex()) {
                 val b = bones[bi]
                 val rx: Float; val ry: Float; val rz: Float
@@ -1152,13 +1160,17 @@ internal class PartRig private constructor(
                     }
                     Role.WAG -> {
                         rx = 0f
-                        ry = (0.16f + seg * 0.03f) * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.55f)
-                        rz = 0.03f * cos(tau * p * 2f - seg * 0.4f)
+                        // Share one wag across the modeled joints. Extra segments refine the curve instead of amplifying it.
+                        val share = b.len / wagLength
+                        ry = 0.16f * share * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.55f)
+                        rz = 0.03f * share * cos(tau * p * 2f - seg * 0.4f)
                     }
                     Role.SWAY -> {
-                        rx = 0.09f * sin(tau * p + mc.phaseOffset - seg * 0.45f)
+                        // With its weight off the ground the appendage trades its braced sway for a freer one.
+                        val sway = 1f + flapWeight
+                        rx = sway * 0.09f * sin(tau * p + mc.phaseOffset - seg * 0.45f)
                         ry = 0.04f * cos(tau * p + mc.phaseOffset)
-                        rz = 0.07f * sin(tau * p * 0.5f + mc.phaseOffset - seg * 0.35f)
+                        rz = sway * 0.07f * sin(tau * p * 0.5f + mc.phaseOffset - seg * 0.35f)
                     }
                     Role.WAVE -> {
                         rx = 0.10f * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.72f * waveFreq)

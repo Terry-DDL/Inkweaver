@@ -89,9 +89,15 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
         val skeleton = pr.rig.skeleton!!
         val floor = minOf(0f, pr.rig.groundY)
+        // The first solved stance can differ from the drawing, especially for splayed legs.
+        val takeWeight = Walker.smooth(walker.clock / EASE_SEC)
         for (bind in pr.bindingsByBatchIndex.values) {
             skeleton.skin(walker, pr.hung.getValue(bind), bind.basePos, bind.outPos, floor)
             pr.rig.frame.toDesignInPlace(bind.outPos)
+            if (takeWeight < 1f) for (i in bind.outPos.indices) {
+                val drawn = bind.restDesignPos[i]
+                bind.outPos[i] = drawn + (bind.outPos[i] - drawn) * takeWeight
+            }
         }
         posed = true
         return true
