@@ -314,6 +314,8 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
 private const val PATH_FAR_M = 2.4f
 internal const val PATH_WORDS_M = 0.35f
 internal const val GRASS_M = 0.12f
+/** The words about the ground are no steeper under the eyes than this drop for each metre away. */
+internal const val LOOK_DOWN = 0.55f
 /** The example runs so much farther off than the words, so that it is seen over them. */
 internal const val DASH_BEYOND_M = 0.9f
 private const val PATH_ASIDE = 0.5f

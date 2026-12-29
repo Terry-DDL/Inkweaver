@@ -1087,7 +1087,9 @@ fun HomeStage(
                     val at = beforeThem(eyes, seen.fx, seen.fz, stands)
                     val example = beforeThem(eyes, seen.fx, seen.fz, stands, DASH_BEYOND_M)
                     tip = P3(example.first, groundY[0] + GRASS_M, example.second)
-                    P3(at.first, groundY[0] + PATH_WORDS_M, at.second)
+                    // Over the grass, but never so far under the eyes of a tall one that it is out of sight.
+                    val far = kotlin.math.hypot(at.first - eyes.x, at.second - eyes.z)
+                    P3(at.first, maxOf(groundY[0] + PATH_WORDS_M, eyes.y - LOOK_DOWN * far), at.second)
                 }
                 Step.FOLLOW -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
                 Step.STORY -> scrollRest?.let { P3(it.x, it.y + 0.2f, it.z) }
