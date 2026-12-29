@@ -188,6 +188,72 @@ class BodyBendTest {
     }
 
     @Test
+    fun bellySupportsSoftBodiesWithLowTrim() {
+        val firstSeed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 4581
+        for (seed in firstSeed until firstSeed + 24) {
+            val random = Random(seed)
+            val limb = body(seed)
+            for (i in 1 until limb.nodes.size step 4) limb.nodes[i] += 0.25f
+            val rig = PartRig.create(design(limb), groundY = -0.4f)!!
+            val bend = rig.bend!!
+            assertTrue("seed $seed soft spine", bend.comesDown)
+            val rest = bend.restChain
+            val radius = 0.85f * limb.nodes[3]
+            val ringSize = 12
+            val rings = FloatArray(bend.joints * ringSize * 3)
+            for (j in 0 until bend.joints) {
+                val a = maxOf(0, j - 1) * 3
+                val b = minOf(bend.joints - 1, j + 1) * 3
+                val yaw = atan2(rest[b + 2] - rest[a + 2], rest[b] - rest[a])
+                val pitch = atan2(rest[b + 1] - rest[a + 1], hypot(rest[b] - rest[a], rest[b + 2] - rest[a + 2]))
+                for (k in 0 until ringSize) {
+                    val angle = k * (2f * Math.PI.toFloat() / ringSize)
+                    val side = radius * cos(angle)
+                    val up = radius * sin(angle)
+                    val o = (j * ringSize + k) * 3
+                    rings[o] = rest[j * 3] - side * sin(yaw) - up * sin(pitch) * cos(yaw)
+                    rings[o + 1] = rest[j * 3 + 1] + up * cos(pitch)
+                    rings[o + 2] = rest[j * 3 + 2] + side * cos(yaw) - up * sin(pitch) * sin(yaw)
+                }
+            }
+            val skin = rig.bindSmooth(rings)
+            val foot = (bend.joints - 2) * ringSize * 3
+            val fin = rings.copyOfRange(foot, foot + 9)
+            fin[4] = -0.2f - random.nextFloat() * 0.2f
+            val trim = rig.bindDetailsByComponent(fin, intArrayOf(0, 1, 2), skinBind = skin)
+            val batches = listOf(skin, trim)
+            val scale = 0.55f + random.nextFloat() * 0.8f
+            val sink = if (seed % 2 == 0) 0.025f else 0.004f
+            val slopeX = (random.nextFloat() - 0.5f) * 0.3f
+            val slopeZ = (random.nextFloat() - 0.5f) * 0.3f
+            fun gap(points: FloatArray, o: Int): Float =
+                (points[o + 1] - slopeX * points[o] - slopeZ * points[o + 2]) * scale
+            fun low(j: Int): Float = (0 until ringSize).minOf { gap(skin.outPos, (j * ringSize + it) * 3) }
+            repeat(300) { frame ->
+                val speed = if (frame < 220) 0f else 0.7f
+                val look = if (frame < 255) 0f else 0.5f
+                bend.weave(1f / 30f, .65f, 1.5f, false, speed, 0f, 0f, look = look)
+                for (bind in batches) {
+                    bind.copyCanonRestToOut()
+                    bend.apply(bind.bend!!, bind.outPos)
+                }
+                bend.plantBelly(batches, 0f, sink / scale, slopeX, slopeZ)
+                if (frame == 45) {
+                    val lowest = (0 until bend.joints).minOf(::low)
+                    assertTrue("seed $seed opening belly $lowest", abs(lowest) <= 0.03f)
+                }
+                if (frame >= 150) {
+                    for (j in (bend.joints * 2 / 3) until bend.joints) {
+                        val gap = low(j)
+                        assertTrue("seed $seed frame $frame station $j belly $gap", abs(gap) <= 0.03f)
+                    }
+                    assertTrue("seed $seed trim went through the floor", gap(trim.outPos, 3) >= -sink - 0.001f)
+                }
+            }
+        }
+    }
+
+    @Test
     fun descendingHairpinsKeepTheirLinkLengthsAndDrawnCeiling() {
         val seed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 3164
         val random = Random(seed)

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.touch.Walker
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Posture
@@ -8,11 +9,12 @@ import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.form.LegOrder
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private const val EASE_SEC = 0.30f
-private const val MEADOW_GRASS_HEIGHT = 0.25f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
 private const val BRAKE_PER_SEC = 0.6f
@@ -232,8 +234,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
-                life.can.creep, life.can.rear, life.can.coil, ground = pr.rig.groundY, look = look,
-                grassDepth = if (spine.comesDown) MEADOW_GRASS_HEIGHT / k else 0f,
+                life.can.creep, life.can.rear, life.can.coil, ground = 0f, look = look,
             )
         }
         life?.longBody = if (winds) bend!!.winding else 0f
@@ -252,7 +253,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!walkingPose && !eyesActive && !mouthActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
+        if (!winds && !walkingPose && !eyesActive && !mouthActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
             val changed = still()
             life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
             return changed
@@ -351,12 +352,36 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         if (life != null && own != null) {
             val all = pr.bindingsByBatchIndex.values
             for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
-            own.hold(all, pr.rig.groundY)
+            if (own.comesDown) {
+                plantBelly(pr, own, life)
+            } else {
+                own.hold(all, pr.rig.groundY)
+            }
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
         life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
         return true
+    }
+
+    /** The world floor expressed in the pitched, rolled and scaled coordinates of the skin. */
+    private fun plantBelly(pr: PreparedPartRig, bend: BodyBend, life: CreatureLife) {
+        val all = pr.bindingsByBatchIndex.values
+        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val pitch = life.pitchDeg * (PI.toFloat() / 180f)
+        val roll = life.rollDeg * (PI.toFloat() / 180f)
+        val verticalScale = life.scaleMul * squash * cos(pitch) * cos(roll)
+        // At a right angle local Y cannot move skin toward the floor.
+        if (verticalScale <= 0.001f) return
+        val floor = -life.offsetY / verticalScale
+        val width = life.scaleMul / sqrt(squash)
+        val dx = -width * sin(roll) * cos(pitch) / verticalScale
+        val dz = width * sin(pitch) / verticalScale
+        val frame = pr.rig.frame
+        val sink = if (life.ground == Ground.GRASS) 0.025f else 0.004f
+        bend.hold(all, floor)
+        bend.plantBelly(all, floor - dx * pivotX - dz * pivotZ, sink / verticalScale,
+            frame.toCanonX(dx, dz), frame.toCanonZ(dx, dz))
     }
 
     /**

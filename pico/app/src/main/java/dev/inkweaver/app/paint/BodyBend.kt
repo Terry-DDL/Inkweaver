@@ -69,7 +69,10 @@ internal class BodyBend private constructor(
      * [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain, [level] its share
      * in the levelling of every head.
      */
-    class Binding(val head: FloatArray, val share: FloatArray, val level: Array<FloatArray>)
+    class Binding(
+        val head: FloatArray, val share: FloatArray, val level: Array<FloatArray>,
+        val station: FloatArray?, val onBelly: BooleanArray?,
+    )
 
     /** Where the eyes are and how large the head is, and the lowest points of the head and of everything. */
     class Face(val eyeX: Float, val eyeY: Float, val size: Float, val headLow: Float, val low: Float)
@@ -214,6 +217,9 @@ internal class BodyBend private constructor(
     fun canWind(legs: Int, flying: Boolean): Boolean = winding > 0f && pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
 
     val comesDown: Boolean get() = groundProfile != null
+    private val skinFloor = FloatArray(if (comesDown) pieces * CONTACT_SAMPLES + 1 else 0)
+    private val skinShift = FloatArray(skinFloor.size)
+    private var contactStartsAt = 1f
 
     /** A line that folds back on itself over and over is a tangle and no spine: unrolled it would sprawl anywhere. */
     private val tangled = pieces > 0 && (0..2).sumOf { axis ->
@@ -232,13 +238,12 @@ internal class BodyBend private constructor(
     fun weave(
         dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float,
         canCreep: Float = 0.5f, canRear: Float = 0.5f, canCoil: Float = 0f, ground: Float = 0f, look: Float = 0f,
-        grassDepth: Float = 0f,
     ) {
         if (pieces < 3) return
         val step = dt.coerceIn(0f, 0.05f)
         lived += step
         if (groundProfile != null) {
-            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look, grassDepth)
+            settle(step, speed, rear, coil, canCreep, canRear, canCoil, ground, groundProfile, look)
             return
         }
         winds = true; bent = true; active = true
@@ -354,7 +359,7 @@ internal class BodyBend private constructor(
     /** Lay the spine from its free end, preserving each link as its heading and elevation change. */
     private fun settle(
         dt: Float, speed: Float, rear: Float, coil: Float, canCreep: Float, canRear: Float, canCoil: Float,
-        ground: Float, radii: FloatArray, look: Float, grassDepth: Float,
+        ground: Float, radii: FloatArray, look: Float,
     ) {
         val elapsed = lived - GROUND_HOLD
         taken = smooth(elapsed / GROUND_STAGGER)
@@ -388,7 +393,7 @@ internal class BodyBend private constructor(
         val right = clock.binarySearch(at).let { if (it >= 0) it else -it - 1 }.coerceIn(1, clock.lastIndex)
         val part = (at - clock[right - 1]) / (clock[right] - clock[right - 1])
         val poseTime = GROUND_FLOW * (right - 1 + part) / clock.lastIndex
-        turnSkin(layGround(poseTime, canCreep, ground, radii, living, grassDepth))
+        turnSkin(layGround(poseTime, canCreep, ground, radii, living))
     }
 
     /** Redistribute the descent time by its fastest joint's travel, preserving the same path and finish time. */
@@ -417,7 +422,7 @@ internal class BodyBend private constructor(
     }
 
     private fun layGround(
-        elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray, compact: Float = 0f, grassDepth: Float = 0f,
+        elapsed: Float, canCreep: Float, ground: Float, radii: FloatArray, compact: Float = 0f,
     ): Float {
         val settled = settlingProgress(elapsed / GROUND_FLOW, 0f)
         val tau = 2f * Math.PI.toFloat()
@@ -427,10 +432,11 @@ internal class BodyBend private constructor(
         // The neck is level at both ends, with opposite curvatures above and below its midpoint.
         val headRadius = max(thick, radii[0])
         val drawnRise = drawnHeight / 4f
-        val restRise = min(drawnRise, max(headRadius, grassDepth - radii[0]) + 0.5f * lift * headRadius)
+        val restRise = min(drawnRise, headRadius * (1f + 0.5f * lift))
         val height = drawnRise + compact * (restRise - drawnRise)
         val neckRadius = max(4f * thick, 0.06f * length)
         val front = max(0.34f - 0.14f * compact, sqrt(6f * neckRadius * height) / length)
+        contactStartsAt = front * pieces
         val descentWaves = (length / (Math.PI.toFloat() * sqrt(2f * descentRadius * drawnWidth))).coerceIn(1f, 2.4f)
         // Each full heading wave lays two opposite bends. The radius sets how much length each can use.
         val restWaves = (length / (9f * restRadius)).coerceIn(1.25f, 1.5f)
@@ -817,6 +823,64 @@ internal class BodyBend private constructor(
         }
     }
 
+    /**
+     * Fit the posed underside to the floor along the spine. Only the inner skin supplies support samples.
+     * Every layer follows the same correction field, including the details carried by that skin.
+     */
+    fun plantBelly(
+        binds: Collection<PartRig.SkinBinding>, floor: Float, sink: Float, slopeX: Float = 0f, slopeZ: Float = 0f,
+    ) {
+        if (!comesDown) return
+        fun floorAt(positions: FloatArray, o: Int) = floor + slopeX * positions[o] + slopeZ * positions[o + 2]
+        skinFloor.fill(Float.POSITIVE_INFINITY)
+        for (bind in binds) {
+            if (bind.skin != null || bind.onSkin != null) continue
+            val station = bind.bend?.station ?: continue
+            val belly = bind.bend?.onBelly ?: continue
+            for (v in station.indices) {
+                if (!belly[v]) continue
+                val j = Math.round(station[v] * CONTACT_SAMPLES)
+                val o = v * 3
+                skinFloor[j] = min(skinFloor[j], bind.outPos[o + 1] - floorAt(bind.outPos, o))
+            }
+        }
+        // Stand the drawn pose on its skin during the opening, then take up contact along the body as it descends.
+        val elapsed = lived - GROUND_HOLD
+        val landing = smooth(elapsed / GROUND_FLOW)
+        val opening = smooth(lived / GROUND_STAGGER)
+        val first = skinFloor.indexOfFirst { it.isFinite() }
+        if (first < 0) return
+        val place = -max(0f, skinFloor.min()) * opening
+        var left = first
+        var right = first
+        for (j in skinShift.indices) {
+            if (j > right) {
+                left = right
+                do { right++ } while (right < skinFloor.lastIndex && !skinFloor[right].isFinite())
+            }
+            val low = if (j <= first || !skinFloor[right].isFinite()) skinFloor[left] else {
+                skinFloor[left] + (skinFloor[right] - skinFloor[left]) * (j - left) / (right - left)
+            }
+            val neck = smooth(j.toFloat() / CONTACT_SAMPLES - contactStartsAt + 1f)
+            skinShift[j] = place * (1f - landing) - low * neck * landing
+        }
+        for (bind in binds) {
+            val station = bind.bend?.station ?: continue
+            val patch = bind.skin?.bend?.station
+            val piece = bind.pieceOf
+            for (v in station.indices) {
+                val along = if (patch != null && piece != null) patch[bind.detailAnchors[piece[v]].skinVertex] else station[v]
+                val s = along * CONTACT_SAMPLES
+                val j = s.toInt().coerceAtMost(skinShift.lastIndex - 1)
+                val o = v * 3 + 1
+                val y = bind.outPos[o] + skinShift[j] + (s - j) * (skinShift[j + 1] - skinShift[j])
+                val below = max(0f, floorAt(bind.outPos, o - 1) - y)
+                // Fold submerged trim into a shallow layer. The curve has unit slope at contact.
+                bind.outPos[o] = y + opening * (below - sink * below / (sink + below))
+            }
+        }
+    }
+
     private fun clampGroundHead(binds: Collection<PartRig.SkinBinding>, ground: Float) {
         var lift = 0f
         for (bind in binds) {
@@ -881,6 +945,8 @@ internal class BodyBend private constructor(
         val turn = FloatArray(n)
         val share = FloatArray(n * pieces)
         val level = Array(necks.size) { FloatArray(n) }
+        val stations = if (comesDown) FloatArray(n) else null
+        val belly = stations?.let { BooleanArray(n) }
         for (v in 0 until n) {
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
             if (head.isNotEmpty()) {
@@ -920,6 +986,14 @@ internal class BodyBend private constructor(
                 val q = 1f / (distance + SOFT * SOFT)
                 share[v * pieces + i] = q * q * q
             }
+            if (stations != null && belly != null && groundProfile != null) {
+                stations[v] = station
+                val j = station.toInt().coerceAtMost(pieces - 1)
+                val radius = groundProfile[j] + (station - j) * (groundProfile[j + 1] - groundProfile[j])
+                // Leave room for the blended skin at a joint, while rejecting spurs well outside the spine.
+                val reach = 1.35f * radius
+                belly[v] = nearest <= reach * reach && (level.firstOrNull()?.get(v) ?: 0f) < CORE
+            }
             // A winding body opens up where it was drawn folded against itself: skin goes only with its own stretch
             // of the spine, never with another one that merely passes close by.
             var own = 0
@@ -941,7 +1015,7 @@ internal class BodyBend private constructor(
                 share[v * pieces] += rigid
             }
         }
-        return Binding(turn, share, level)
+        return Binding(turn, share, level, stations, belly)
     }
 
     /** Moves the places in [positions], which already carry the walking pose. */
@@ -1018,6 +1092,7 @@ internal class BodyBend private constructor(
         private const val GROUND_HOLD = 2f
         private const val GROUND_FLOW = 3f
         private const val GROUND_STAGGER = 0.35f
+        private const val CONTACT_SAMPLES = 2
         private const val GROUND_REST_HZ = 0.035f
         /** In mean radii: three times its thickness. */
         private const val BEND_RADIUS_LIVING = 6f
