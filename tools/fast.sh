@@ -209,6 +209,7 @@ compile() { # <folder> <class path> <file list> [more words]
 [ -f "$OUT/lock" ] && kill -0 "$(cat "$OUT/lock")" 2>/dev/null && { echo "another lane of this clone is compiling"; exit 2; }
 echo $$ > "$OUT/lock"
 sources > "$OUT/sources.txt" || exit 1
+grep -q 'form/FormDesign.kt' "$OUT/sources.txt" || { echo "form/FormDesign.kt is not among the fast-lane sources"; exit 1; }
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 shasum) > "$OUT/now.sha"
 # Lines whose change reaches into unchanged classes.
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 grep -hE 'const val|inline fun') > "$OUT/now.inline"
