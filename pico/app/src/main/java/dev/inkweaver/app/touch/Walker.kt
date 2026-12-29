@@ -41,8 +41,8 @@ class BodySpec(
     /** The lowest skin of the trunk between the legs as drawn, or NaN when nothing is known of the skin. */
     val belly: Float = Float.NaN,
 ) {
-    /** [root] is the point where this neck joins its trunk piece. */
-    class Head(val center: FloatArray, val root: FloatArray, val trunkPiece: Int)
+    /** [root] joins the neck to the trunk. [lowestY] is the underside of the drawn head, when known. */
+    class Head(val center: FloatArray, val root: FloatArray, val trunkPiece: Int, val lowestY: Float = Float.NaN)
 
     /** [trunkPiece] carries the hip. [pole] is the way the knee bends. */
     class Leg(val trunkPiece: Int, val hip: FloatArray, val knee: FloatArray, val ankle: FloatArray, val pole: FloatArray) {

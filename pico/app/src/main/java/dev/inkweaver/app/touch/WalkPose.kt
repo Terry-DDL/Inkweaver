@@ -347,6 +347,16 @@ internal fun Walker.head(dt: Float, quick: Float) {
         rx = nx
         val scale = len / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
         rx *= scale; ry *= scale; rz *= scale
+        if (attachment.lowestY.isFinite()) {
+            // The head turns only in yaw. Keep its underside above the floor by pitching at the neck root.
+            val floor = minOf(0f, spec.ground, attachment.lowestY)
+            val clear = (floor - attachment.lowestY + head[1] - now[1]).coerceAtMost(len)
+            if (ry < clear) {
+                val along = sqrt((len * len - clear * clear).coerceAtLeast(0f))
+                val azimuth = kotlin.math.atan2(rz, rx)
+                rx = along * cos(azimuth); rz = along * sin(azimuth); ry = clear
+            }
+        }
         val neck = spec.neckBone + 2 * i
         if (len > 1e-5f) {
             place(neck, chest, 0, now, 0, dx, dy, dz, 0f, 0f, 1f, rx, ry, rz, 0f, 0f, 1f)

@@ -146,8 +146,8 @@ internal class Skeleton private constructor(
 
     internal val boneCount get() = pivotFree.boneCount
 
-    /** Keep the leg cap and the trunk over it on their original bones during smoothing. */
-    internal fun hipSkin(points: FloatArray, shell: IntArray, radii: FloatArray): BooleanArray {
+    /** Keep the head, leg caps and the trunk over the hips on their original bones during smoothing. */
+    internal fun fixedSkin(weights: Weights, points: FloatArray, shell: IntArray?, radii: FloatArray): BooleanArray {
         fun near(v: Int, i: Int, radius: Float): Boolean {
             val hip = legs[i].hip
             val x = points[v * 3] - hip[0]
@@ -155,8 +155,14 @@ internal class Skeleton private constructor(
             val z = points[v * 3 + 2] - hip[2]
             return radius > 0f && x * x + y * y + z * z <= radius * radius
         }
-        return BooleanArray(shell.size) { v ->
-            val owner = shell[v]
+        return BooleanArray(points.size / 3) { v ->
+            val offset = v * SLOTS
+            val dominant = (offset until offset + SLOTS).maxBy { weights.share[it] }
+            val bone = weights.bone[dominant]
+            if (bone in pivotFree.neckBone until pivotFree.firstLegBone && (bone - pivotFree.neckBone) % 2 == 1) {
+                return@BooleanArray true
+            }
+            val owner = shell?.get(v) ?: LegShells.ANY
             when {
                 owner >= 0 -> near(v, owner, radii[owner])
                 owner == LegShells.TRUNK -> radii.indices.any { near(v, it, radii[it] * HELD) }
@@ -606,7 +612,13 @@ internal class Skeleton private constructor(
             if (shapes.none { it.owner == TRUNK }) shapes += Shape(rear[0], rear[1], rear[2], front[0], front[1], front[2], 0.2f, 0.2f, 1f, 1f, TRUNK)
             val feetOf = HashMap<LegIdentity, Int>()
             for ((i, leg) in whole.withIndex()) leg.third?.let { feetOf[it] = i }
-            return Skeleton(shapes, trunk, heads, specLegs, joints.map { it.identity }, chains, pieces, feetOf, ground)
+            val groundedHeads = heads.mapIndexed { i, head ->
+                val lowest = shapes.filter { it.owner == headBone(i) }.minOf {
+                    min(it.ay - it.ra * it.sy, it.by - it.rb * it.sy)
+                }
+                BodySpec.Head(head.center, head.root, head.trunkPiece, lowest)
+            }
+            return Skeleton(shapes, trunk, groundedHeads, specLegs, joints.map { it.identity }, chains, pieces, feetOf, ground)
         }
 
         /**

@@ -124,7 +124,7 @@ class PreparedPartRig internal constructor(
                 }
                 skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null }).also { weights ->
                     if (bind.onSkin == null) bind.edgeIndices?.let { indices ->
-                        val fixed = ownership?.let { skeleton.hipSkin(bind.basePos, it, shellRadii) }
+                        val fixed = skeleton.fixedSkin(weights, bind.basePos, ownership, shellRadii)
                         rig.smoothWeights(weights.bone, weights.share, indices, skeleton.boneCount, fixed)
                     }
                 }
