@@ -718,23 +718,35 @@ class WorldSoundTest {
     }
 
     @Test
-    fun aPieceCutToWholeBarsIsJoinedAtItsEndAndRingsOut() {
+    fun aPieceWithARestIsPlayedToItsEndAndComesAgainAfterTheRest() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        val piece = MusicPiece.GOLD_THREAD
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 2.2f)
+        val states = ArrayList<Int>()
+        ticks(sound, fake, 3 * (piece.lengthSec + piece.restSec)) { states += it.musicPlayerCount }
+        assertTrue("never two at once", states.all { it <= 1 })
+        val runs = ArrayList<Pair<Int, Int>>()
+        for (s in states) if (runs.lastOrNull()?.first == s) runs[runs.size - 1] = s to runs.last().second + 1 else runs += s to 1
+        val rests = runs.filter { it.first == 0 }.map { it.second * 0.05f }
+        val plays = runs.dropLast(1).filter { it.first == 1 }.map { it.second * 0.05f }
+        assertTrue("rests $rests", rests.size >= 2 && rests.dropLast(1).all { it in piece.restSec - 1f..piece.restSec + 1f })
+        assertTrue("plays $plays", plays.all { it in piece.lengthSec - 4f..piece.lengthSec + 1f })
+        assertTrue("never faded out at its end", fake.controllers.filter { it.label.startsWith("mus_") }.flatMap { it.fades }.none { it.first == 0f })
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aLostPlayerOfAPieceWithARestComesBackAtOnce() {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake, MusicPlan.PIECES)
         sound.setPaperOpen(true)
-        ticks(sound, fake, 2.2f)
-        var both = 0f
-        var gap = 0f
-        ticks(sound, fake, 400f) {
-            if (it.musicPlayerCount == 2) both += 0.05f
-            if (it.musicPlayerCount == 0) gap += 0.05f
-        }
-        val a = fake.controllerFor("mus_gold_thread_0")
-        val b = fake.controllerFor("mus_gold_thread_1")
-        assertTrue("a ${a.playCount} b ${b.playCount}", a.playCount >= 2 && b.playCount >= 1)
-        assertTrue("two at once for $both s", both <= 0.3f)
-        assertEquals("a gap at the joint", 0f, gap, 1e-3f)
-        assertTrue("never faded out at the joint", (a.fades + b.fades).none { it.first == 0f })
+        ticks(sound, fake, 10f)
+        fake.controllerFor("mus_gold_thread_0").lost = true
+        ticks(sound, fake, 0.3f)
+        assertEquals(1, sound.musicPlayerCount)
         sound.release()
         fake.assertEverythingClosedOnce()
     }
@@ -763,7 +775,9 @@ class WorldSoundTest {
         sound.setPaperOpen(true)
         ticks(sound, fake, 3f)
         assertEquals("back at the desk it goes on", 1, sound.musicPlayerCount)
-        assertEquals(1, fake.controllerFor("mus_gold_thread_0").playCount)
+        val desk = fake.controllers.last { it.label.startsWith("mus_") && it.isPlaying }
+        assertEquals("where the world left it, not from the beginning", 1, desk.playCount)
+        assertEquals(1, desk.resumeCount)
         sound.release()
         fake.assertEverythingClosedOnce()
     }
@@ -1028,12 +1042,13 @@ class WorldSoundTest {
             }
         var positionMs = 0L
         override val playbackPositionMs: Long get() = positionMs
-        override val durationMs: Long get() = 64_000L
+        /** As long as the file it stands for. */
+        override val durationMs: Long get() = if ("gold_thread" in label) 120_200L else 64_000L
 
         fun advance(ms: Long) {
             if (!isPlaying || !label.startsWith("mus_")) return
             positionMs += ms
-            if (positionMs >= 64_000) isPlaying = false
+            if (positionMs >= durationMs) isPlaying = false
         }
         var initialVolume = -1f
         var currentVolume = 1f
@@ -1052,7 +1067,7 @@ class WorldSoundTest {
         override fun fade(targetVolume: Float, durationMs: Long) { fades += targetVolume to durationMs }
         override fun play() { isPlaying = !lost; positionMs = 0; playCount++ }
         override fun pause() { isPlaying = false; pauseCount++ }
-        override fun resume() { isPlaying = !lost && positionMs < 64_000; resumeCount++ }
+        override fun resume() { isPlaying = !lost && positionMs < durationMs; resumeCount++ }
         override fun stop() { isPlaying = false; stopCount++ }
         override fun close() { closeCount++ }
     }

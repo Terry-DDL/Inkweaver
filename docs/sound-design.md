@@ -51,7 +51,7 @@ and a test reads them from there.
 
 | Second | Picture | Sound |
 |---|---|---|
-| 0 | the seal | one soft low thud; the desk music is gone with it; then half a second of nothing |
+| 0 | the seal | one soft low thud; the desk music begins to fade and is gone at 1.8, under the rods and the paper |
 | 0.75 to 2.2 | the rods slide away, the sheet grows | dry wood, one rod in each ear; under it long paper |
 | 2.2 to 3.5 | two ribbons cross | the rustle goes with them from ear to ear, denser and lighter |
 | 3.1 to 6 | quicker, paler turns; mist | ever thinner, gone at 6 |
@@ -91,9 +91,9 @@ The phrases that come now and then fall silent while any music of another key so
 Music files are stereo 16-bit WAV at 32 kHz, played through `AmbientAudioComponent`. The SDK page on compressed files
 could not be read here; a web summary says ogg and mp3 load, which is not verified, so the kit stays WAV.
 
-The piece since 12-29 is "Gold Thread Pathway": 52 whole bars at 104 beats a minute, whose end is joined to its beginning
-(`joinMs`), because a cross-fade would sound its beat twice. It comes with the colour, stays 70 s in the world, fades over 6 s
-and leaves the world to its own sounds and the guqin phrases; at the desk it goes on where it was.
+The piece since 12-29 is "Gold Thread Pathway". It is no loop (`restSec`): played to its own end, then 25 s of nothing, then
+again. After the seal it fades out over 1.8 s under the rods and the paper; the wait has no music. The colour has it from the
+first note; after 70 s it fades over 6 s and leaves the world to its own sounds and the guqin phrases. At the desk it goes on.
 
 ## Which SDK component plays what
 
