@@ -41,4 +41,42 @@ class WayBackHandOverTest {
         assertEquals("then the panel alone", 0f, PaperProxyOverlay.paintedShare(active = false, held = false, shown = true, share = 1f), 0f)
         assertEquals("no sheet where none belongs", 0f, PaperProxyOverlay.paintedShare(active = false, held = true, shown = false, share = 1f), 0f)
     }
+
+    @Test fun theFloatingLinesAreHomeBeforeTheSheetShowsItsOwn() {
+        // Over the whole way back: wherever both can be seen, they lie on each other.
+        val timeline = inWorld()
+        timeline.onReturn(false)
+        var both = 0
+        repeat(400) {
+            timeline.tick(1f / 90f)
+            val fade = timeline.returnFade
+            if (timeline.phase != EnterWorldTimeline.Phase.RETURNING || fade < 0.05f || timeline.paperOpacity < 0.05f) return@repeat
+            both++
+            for (s in listOf(5f, 6f, 7.3f, 20f, 61f)) {
+                val home = PaperProxyOverlay.settled(fade)
+                assertTrue("rise, sheet ${timeline.paperOpacity}", HeartLines.risen(s, home) < 0.002f)
+                assertTrue("size, sheet ${timeline.paperOpacity}", HeartLines.grown(s, home) < 0.004f)
+            }
+        }
+        assertTrue("both are seen at some time", both > 0)
+        // At the start of the way they still float where they hung.
+        assertEquals(HeartLines.risen(20f, 0f), HeartLines.risen(20f, PaperProxyOverlay.settled(1f)), 0f)
+    }
+
+    @Test fun aFaintDeskCutsNothingOfTheWorldAway() {
+        for (silk in listOf(false, true)) {
+            val timeline = inWorld()
+            timeline.onReturn(silk)
+            var faint = 0
+            repeat(600) {
+                timeline.tick(1f / 90f)
+                if (timeline.worldOpacity > 0.005f) {
+                    faint++
+                    assertTrue("desk ${timeline.paperOpacity} over world ${timeline.worldOpacity}", !PaperDeskProp.writesDepth(timeline.paperOpacity))
+                }
+            }
+            assertTrue("the world is seen for a while", faint > 0)
+            assertTrue("the desk is solid in the end", PaperDeskProp.writesDepth(timeline.paperOpacity))
+        }
+    }
 }

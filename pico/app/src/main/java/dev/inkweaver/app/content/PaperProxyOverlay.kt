@@ -61,6 +61,12 @@ internal class PaperProxyOverlay {
         fun sheetWhole(paperOpacity: Float): Boolean = paperOpacity >= 0.999f
 
         /**
+         * How far the floating lines have settled onto the sheet, by what is left of them on the way back. They are
+         * there when half is left, before the sheet shows its own lines: the drawing is never seen twice.
+         */
+        fun settled(returnFade: Float): Float = smoothstep(0f, 0.5f, 1f - returnFade)
+
+        /**
          * How much of the painted sheet is seen. [active]: a way is under way, and it has [share]. [held]: the way back
          * is just over, and it stays whole until the panel, where [shown] says it belongs, is seen.
          */
@@ -257,7 +263,7 @@ internal class PaperProxyOverlay {
         val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
         // The strokes fade as the thing itself appears where they hang.
         val left = 1f - smoothstep(0.02f, 0.5f, frame.worldOpacity)
-        heart?.show(if (there) left * frame.returnFade else 0f, frame.waySec)
+        heart?.show(if (there) left * frame.returnFade else 0f, frame.waySec, settled(frame.returnFade))
     }
 
     /** The lines of the drawing alone, in the sheet's own ink. */

@@ -556,8 +556,11 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         false
     }
 
-    /** [s] seconds after the seal. Once the paper has gone the lines float a little larger and breathe very slightly. */
-    fun show(alpha: Float, s: Float) {
+    /**
+     * [s] seconds after the seal. Once the paper has gone the lines float a little larger and breathe very slightly.
+     * [home]: how far they have settled back onto the sheet.
+     */
+    fun show(alpha: Float, s: Float, home: Float = 0f) {
         if (alpha <= 0.004f) {
             stamp?.show(0f)
             for (line in lines) line.show(0f)
@@ -566,8 +569,8 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val calm = CocoonMotion.calm(s)
         stamp?.show(alpha * (1f - calm), Vector3(c.x, c.y, c.z + 0.004f))
-        val size = 1f + (0.05f + 0.006f * sin(s * 1.3f)) * calm
-        val rise = (0.023f + 0.008f * sin(s * 1.1f)) * calm
+        val size = 1f + grown(s, home)
+        val rise = risen(s, home)
         // A second skin gives the ink its body once no paper is behind it.
         for ((i, line) in lines.withIndex()) {
             val at = Vector3(c.x + centre.x, c.y + centre.y + rise, c.z + 0.004f - 0.001f * i)
@@ -590,6 +593,14 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         stamp = null
         stampTexture?.close()
         stampTexture = null
+    }
+
+    companion object {
+        /** By so much the floating lines are larger than on the sheet. */
+        fun grown(s: Float, home: Float): Float = (0.05f + 0.006f * sin(s * 1.3f)) * CocoonMotion.calm(s) * (1f - home)
+
+        /** So many metres they float above their place on the sheet. */
+        fun risen(s: Float, home: Float): Float = (0.023f + 0.008f * sin(s * 1.1f)) * CocoonMotion.calm(s) * (1f - home)
     }
 
     fun release() {
