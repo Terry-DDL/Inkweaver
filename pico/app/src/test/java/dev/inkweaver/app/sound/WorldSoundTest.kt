@@ -580,7 +580,7 @@ class WorldSoundTest {
 
     private fun musicSound(
         fake: FakeSoundBackend,
-        table: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
+        table: Map<MusicPlace, MusicPiece> = CROSS_FADED,
         seed: Int = 1,
     ) = WorldSound(originOffset, fake, kotlin.random.Random(seed), table, newWayIn = false).also { it.preloadNow() }
 
@@ -718,6 +718,57 @@ class WorldSoundTest {
     }
 
     @Test
+    fun aPieceCutToWholeBarsIsJoinedAtItsEndAndRingsOut() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 2.2f)
+        var both = 0f
+        var gap = 0f
+        ticks(sound, fake, 400f) {
+            if (it.musicPlayerCount == 2) both += 0.05f
+            if (it.musicPlayerCount == 0) gap += 0.05f
+        }
+        val a = fake.controllerFor("mus_gold_thread_0")
+        val b = fake.controllerFor("mus_gold_thread_1")
+        assertTrue("a ${a.playCount} b ${b.playCount}", a.playCount >= 2 && b.playCount >= 1)
+        assertTrue("two at once for $both s", both <= 0.3f)
+        assertEquals("a gap at the joint", 0f, gap, 1e-3f)
+        assertTrue("never faded out at the joint", (a.fades + b.fades).none { it.first == 0f })
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun theMusicComesWithTheColourAndThenLeavesTheWorldToItsOwnSounds() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 10f)
+        sound.onEnter()
+        sound.setPaperOpen(false)
+        sound.setPlan(musicPlan())
+        ticks(sound, fake, 5f)
+        assertEquals("nothing while one waits", 0, sound.musicPlayerCount)
+        sound.onBloom()
+        ticks(sound, fake, 0.5f)
+        assertEquals("the short silence of the colour", 0, sound.musicPlayerCount)
+        ticks(sound, fake, 3f)
+        assertEquals(MusicPiece.GOLD_THREAD, sound.activeMusicPiece)
+        ticks(sound, fake, SoundTuning.MUSIC_WORLD_SEC + SoundTuning.MUSIC_WORLD_FADE_MS / 1000f)
+        assertEquals("it has gone", 0, sound.musicPlayerCount)
+        ticks(sound, fake, 60f)
+        assertEquals("and stays away", 0, sound.musicPlayerCount)
+        sound.onReturn()
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 3f)
+        assertEquals("back at the desk it goes on", 1, sound.musicPlayerCount)
+        assertEquals(1, fake.controllerFor("mus_gold_thread_0").playCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
     fun theMusicGoesQuietInTheBackgroundAndComesBack() {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake)
@@ -754,7 +805,7 @@ class WorldSoundTest {
         val musicLoading = CompletableDeferred<Unit>()
         val finishMusic = CountDownLatch(1)
         val fake = FakeSoundBackend(beforeLoad = { name ->
-            if (name == "mus_lotus_pond_0") {
+            if (name == "mus_gold_thread_0") {
                 musicLoading.complete(Unit)
                 check(finishMusic.await(5, TimeUnit.SECONDS))
             }
@@ -795,7 +846,7 @@ class WorldSoundTest {
         val finishing = CompletableDeferred<Unit>()
         val finishLoad = CountDownLatch(1)
         val fake = FakeSoundBackend(beforeLoad = { name ->
-            if (name == "mus_lotus_pond_1") {
+            if (name == "mus_gold_thread_1") {
                 finishing.complete(Unit)
                 check(finishLoad.await(5, TimeUnit.SECONDS))
             }
@@ -1076,5 +1127,10 @@ class WorldSoundTest {
             for (a in assets) assertEquals("asset ${a.label} closeCount", 1, a.closeCount)
             for (e in entities) assertEquals("entity ${e.name} destroyCount", 1, e.destroyCount)
         }
+    }
+
+    private companion object {
+        /** A piece that cross-fades at its joint, at the desk only: what the layer has to be able to do whatever is chosen. */
+        val CROSS_FADED = mapOf(MusicPlace.DESK to MusicPiece.LOTUS_POND, MusicPlace.WAIT to MusicPiece.STAND_IN, MusicPlace.WORLD to MusicPiece.STAND_IN)
     }
 }

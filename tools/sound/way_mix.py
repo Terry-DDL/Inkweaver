@@ -61,7 +61,7 @@ def lay(out, at, name, gain, fade_in=0.0, out_at=None, out_for=0.0, loop=False, 
 def mix(answer):
     seconds = BEFORE + answer + 12.0
     out = [[0.0] * int(seconds * RATE) for _ in range(2)]
-    lay(out, -BEFORE, 'music_lotus_pond', tune('MUSIC_DESK_LEVEL'), 0.5, 0.0, tune('MUSIC_SEAL_FADE_MS') / 1000)
+    lay(out, -BEFORE, 'music_gold_thread', tune('MUSIC_DESK_LEVEL'), 0.5, 0.0, tune('MUSIC_SEAL_FADE_MS') / 1000)
     lay(out, 0.0, 'way_seal', volume('WAY_SEAL'))
     lay(out, 0.0, 'way_paper', volume('WAY_PAPER'), out_at=answer, out_for=tune('WAY_PAPER_FADE_MS') / 1000)
     if answer > 6.2:

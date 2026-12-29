@@ -91,6 +91,10 @@ The phrases that come now and then fall silent while any music of another key so
 Music files are stereo 16-bit WAV at 32 kHz, played through `AmbientAudioComponent`. The SDK page on compressed files
 could not be read here; a web summary says ogg and mp3 load, which is not verified, so the kit stays WAV.
 
+The piece since 12-29 is "Gold Thread Pathway": 52 whole bars at 104 beats a minute, whose end is joined to its beginning
+(`joinMs`), because a cross-fade would sound its beat twice. It comes with the colour, stays 70 s in the world, fades over 6 s
+and leaves the world to its own sounds and the guqin phrases; at the desk it goes on where it was.
+
 ## Which SDK component plays what
 
 Chosen from the PICO Spatial SDK audio documentation pages named below.

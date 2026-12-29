@@ -81,6 +81,9 @@ object SoundTuning {
     const val MUSIC_LEVEL_DOWN_MS = 600L
     const val MUSIC_LEVEL_UP_MS = 2500L
     const val MUSIC_CROSSFADE_MS = 3500L
+    /** So long the music stays in the world after the colour has come, and so slowly it goes. */
+    const val MUSIC_WORLD_SEC = 70.0f
+    const val MUSIC_WORLD_FADE_MS = 6000L
     const val MUSIC_RETRY_SEC = 0.5f
 
     const val STRIKE_CUE_MAX_DELAY_NS = 300_000_000L
