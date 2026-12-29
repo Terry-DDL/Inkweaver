@@ -385,7 +385,7 @@ class WorldSceneController {
         val p = bloomProgress.coerceIn(0f, 1f)
         val g = worldGather.coerceIn(0f, 1f)
         val h = if (next == null) 0f else handover.coerceIn(0f, 1f)
-        val shouldShow = w > 0.005f
+        val shouldShow = w > dev.inkweaver.app.content.EnterWorldTimeline.SEEN_OPACITY
         if (shouldShow != worldVisible || abs(g - lastGather) > 0.004f) {
             worldVisible = shouldShow
             lastGather = g

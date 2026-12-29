@@ -29,6 +29,8 @@ class EnterWorldTimeline {
     companion object {
         /** The paper has gone round a few times: the soonest the world shows. */
         const val OPEN_SECONDS = 3f
+        /** A world is seen only above this opacity: the renderer draws it, and it can no longer be given up. */
+        const val SEEN_OPACITY = 0.005f
         /** The soonest way in of a world that is ready. */
         const val WAY_IN_SECONDS = OPEN_SECONDS
         /** The way back by the crushed seal: the world unwinds and lies down on the sheet. */
@@ -214,8 +216,10 @@ class EnterWorldTimeline {
     /** True while nothing of the first world is seen: it is then given up, and another one goes up in its place. */
     fun takeBack(): Boolean {
         val early = phase == Phase.ENTERING_BUILD || phase == Phase.FADING_IN || phase == Phase.SWELL_AND_HOLD
-        if (!early || worldOpacity > 0f) return false
+        if (!early || worldOpacity > SEEN_OPACITY) return false
         phase = Phase.ENTERING_BUILD
+        worldOpacity = 0f
+        revealSec = 0f
         return true
     }
 

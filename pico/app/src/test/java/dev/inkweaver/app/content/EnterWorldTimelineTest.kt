@@ -36,6 +36,37 @@ class EnterWorldTimelineTest {
     }
 
     @Test
+    fun anAnswerBeforeTheOwnWorldIsDrawnStillTakesItsPlace() {
+        // The own world is up at once, when cached, or only after the first turns.
+        for (uploaded in listOf(0f, EnterWorldTimeline.OPEN_SECONDS + 0.5f)) {
+            val tl = EnterWorldTimeline()
+            tl.onEnter(waitForAi = true)
+            advance(tl, uploaded)
+            assertTrue(tl.onWorldUploaded(tl.generation))
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - uploaded) + 0.2f)
+            assertTrue("drawn already", tl.worldOpacity <= EnterWorldTimeline.SEEN_OPACITY)
+            assertTrue("upload=$uploaded", tl.takeBack())
+            assertEquals(0f, tl.worldOpacity, 0f)
+            assertEquals(0f, tl.revealSec, 0f)
+        }
+        // The answer comes while the own world is still going up.
+        val tl = EnterWorldTimeline()
+        tl.onEnter(waitForAi = true)
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.2f)
+        assertTrue(tl.takeBack())
+    }
+
+    @Test
+    fun aDrawnOwnWorldIsNotGivenUp() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter(waitForAi = true)
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 0.6f)
+        assertTrue(tl.worldOpacity > EnterWorldTimeline.SEEN_OPACITY)
+        assertFalse(tl.takeBack())
+    }
+
+    @Test
     fun aReadyWorldComesUpInInkAfterTheFirstTurnsThenBlooms() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
