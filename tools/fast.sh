@@ -42,6 +42,7 @@ import java.nio.file.*;
 import java.util.*;
 import org.jetbrains.kotlin.cli.jvm.compiler.*;
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement;
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.kotlin.config.CompilerConfiguration;
 import org.jetbrains.kotlin.lexer.KtTokens;
@@ -50,6 +51,7 @@ import org.jetbrains.kotlin.psi.*;
 class FastSources {
     private static final String APP = "dev.inkweaver.app.";
     private final Map<String, Set<Path>> owners = new HashMap<>();
+    private final Map<String, Set<Path>> extensions = new HashMap<>();
     private final Set<String> stubs = new HashSet<>();
     private final Map<Path, KtFile> files = new TreeMap<>();
 
@@ -79,7 +81,9 @@ class FastSources {
                         || named.hasModifier(KtTokens.PRIVATE_KEYWORD)) continue;
                     var name = named.getFqName().asString();
                     if (!stub) {
-                        owners.computeIfAbsent(name, key -> new HashSet<>()).add(path);
+                        var declarations = named instanceof KtCallableDeclaration callable
+                            && callable.getReceiverTypeReference() != null ? extensions : owners;
+                        declarations.computeIfAbsent(name, key -> new HashSet<>()).add(path);
                     } else {
                         stubs.add(name);
                         if (named instanceof KtClassOrObject type) {
@@ -134,6 +138,27 @@ class FastSources {
         return "";
     }
 
+    private static boolean canNameExtension(KtNameReferenceExpression name) {
+        var parent = name.getParent();
+        if (parent instanceof KtUserType || parent instanceof KtValueArgumentName) return false;
+        var use = parent instanceof KtCallExpression call && call.getCalleeExpression() == name ? call : name;
+        if (use.getParent() instanceof KtQualifiedExpression access && access.getSelectorExpression() == use) return true;
+        if (parent instanceof KtCallableReferenceExpression reference && reference.getReceiverExpression() != null) return true;
+
+        var text = name.getReferencedName();
+        // Local bindings take precedence over bare extension names.
+        for (PsiElement child = name; child != null; child = child.getParent()) {
+            if (child instanceof KtFunction function
+                && function.getValueParameters().stream().anyMatch(p -> text.equals(p.getName()))) return false;
+            if (child.getParent() instanceof KtBlockExpression) {
+                for (var sibling = child.getPrevSibling(); sibling != null; sibling = sibling.getPrevSibling()) {
+                    if (sibling instanceof KtNamedDeclaration local && text.equals(local.getName())) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private Set<Path> dependencies(KtFile file) {
         var needs = new HashSet<Path>();
         var imports = new HashMap<String, String>();
@@ -149,6 +174,7 @@ class FastSources {
             } else {
                 add(directive.isAllUnder() ? name + ".*" : name, needs);
                 if (!directive.isAllUnder()) {
+                    needs.addAll(extensions.getOrDefault(name, Set.of()));
                     imports.put(directive.getAliasName() == null ? fqName.shortName().asString() : directive.getAliasName(), name);
                 }
             }
@@ -156,7 +182,12 @@ class FastSources {
         for (var declaration : file.getDeclarations()) {
             for (var name : PsiTreeUtil.findChildrenOfType(declaration, KtNameReferenceExpression.class)) {
                 if (!imports.containsKey(name.getReferencedName())) {
-                    for (var pkg : packages) add(pkg + "." + name.getReferencedName(), needs);
+                    for (var pkg : packages) {
+                        var candidate = pkg + "." + name.getReferencedName();
+                        add(candidate, needs);
+                        var declaringFiles = extensions.get(candidate);
+                        if (declaringFiles != null && canNameExtension(name)) needs.addAll(declaringFiles);
+                    }
                 }
             }
             for (var access : PsiTreeUtil.findChildrenOfType(declaration, KtQualifiedExpression.class)) {
@@ -209,7 +240,14 @@ compile() { # <folder> <class path> <file list> [more words]
 [ -f "$OUT/lock" ] && kill -0 "$(cat "$OUT/lock")" 2>/dev/null && { echo "another lane of this clone is compiling"; exit 2; }
 echo $$ > "$OUT/lock"
 sources > "$OUT/sources.txt" || exit 1
-grep -q 'form/FormDesign.kt' "$OUT/sources.txt" || { echo "form/FormDesign.kt is not among the fast-lane sources"; exit 1; }
+missing=0
+for required in form/FormDesign.kt paint/PaintedWorld.kt; do
+  if ! grep -Fxq "app/src/main/java/dev/inkweaver/app/$required" "$OUT/sources.txt"; then
+    echo "$required is not among the fast-lane sources" >&2
+    missing=1
+  fi
+done
+[ "$missing" -eq 0 ] || exit 1
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 shasum) > "$OUT/now.sha"
 # Lines whose change reaches into unchanged classes.
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 grep -hE 'const val|inline fun') > "$OUT/now.inline"
