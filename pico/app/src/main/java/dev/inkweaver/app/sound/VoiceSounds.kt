@@ -25,7 +25,7 @@ object VoiceSounds {
         SoundEvent.VOICE_BIRD to 1.400000f,
         SoundEvent.VOICE_HORSE to 1.235167f,
         SoundEvent.VOICE_COW to 1.610917f,
-        SoundEvent.VOICE_ROAR to 1.137667f,
+        SoundEvent.VOICE_ROAR to 2.064542f,
         SoundEvent.VOICE_GROWL to 2.199958f,
         SoundEvent.VOICE_HISS to 0.900000f,
         SoundEvent.VOICE_SQUEAK to 0.400000f,

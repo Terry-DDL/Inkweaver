@@ -87,8 +87,9 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_HORSE("audio/voice_horse.wav"),
     VOICE_COW("audio/voice_cow.wav"),
 
-    /** Calls for the families with no recording, our own synthesis. */
+    /** Two deep field roars, from two different recordings. */
     VOICE_ROAR("audio/voice_roar_1.wav", "audio/voice_roar_2.wav"),
+    /** Calls shaped in the repo where no field recording is used. */
     VOICE_GROWL("audio/voice_growl_1.wav", "audio/voice_growl_2.wav"),
     VOICE_HISS("audio/voice_hiss_1.wav", "audio/voice_hiss_2.wav"),
     VOICE_SQUEAK("audio/voice_squeak_1.wav", "audio/voice_squeak_2.wav"),
