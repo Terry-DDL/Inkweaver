@@ -72,7 +72,7 @@ internal object InkAwake {
     val BORN = floatArrayOf(8f, 10.5f, 13f)
     private const val RUN_SECONDS = 2.2f
     /** A hill ends this far beside the middle of the sheet, inside what is seen without turning the head. */
-    const val FAR_END = 1.22f
+    const val FAR_END = 0.93f
     /** How far a wave carries the line to each side, along each of the two ways of the sheet. */
     const val WAVE = 0.011f
     /** By this share the line swells and thins as a wave passes. */
@@ -286,6 +286,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val body: Array<FloatArray>
     private val reaches: Array<IntArray>
     private val flipped: Array<BooleanArray>
+    /** The places of each stroke where it turns so sharply that only a round dab keeps it whole. */
+    private val corners: Array<IntArray>
     /** Of a small thing that moves as one: the place whose wave all of it takes; null where each point has its own. */
     private val anchors: Array<FloatArray?>
     private val waveX: Array<FloatArray>
@@ -381,6 +383,19 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         waveX = Array(strokes.size) { FloatArray(strokes[it].x.size) }
         waveY = Array(strokes.size) { FloatArray(strokes[it].x.size) }
         ridges = if (strokes.isEmpty()) emptyList() else ridges(java.util.Random((midX * 9973f + midY * 7919f + whole * 613f).toLong()))
+        var spare = MOST_TRIANGLES - SCENE_TRIANGLES -
+            strokes.sumOf { if (it.x.size == 1) fineness.drop else 2 * (it.x.size - 1) + 2 * fineness.cap }
+        corners = Array(strokes.size) { i ->
+            val stroke = strokes[i]
+            val found = ArrayList<Int>()
+            var p = 1
+            while (p < stroke.x.size - 1 && spare >= fineness.drop) {
+                val ax = stroke.x[p] - stroke.x[maxOf(0, p - 2)]; val ay = stroke.y[p] - stroke.y[maxOf(0, p - 2)]
+                val bx = stroke.x[minOf(stroke.x.size - 1, p + 2)] - stroke.x[p]; val by = stroke.y[minOf(stroke.x.size - 1, p + 2)] - stroke.y[p]
+                if (ax * bx + ay * by < SHARP * hypot(ax, ay) * hypot(bx, by)) { found += p; spare -= fineness.drop; p += 2 } else p++
+            }
+            found.toIntArray()
+        }
         line = lineBuffer()
         threads = sceneBuffer()
     }
@@ -430,7 +445,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             for (k in 0 until corners) { indices += vertices; indices += vertices + 1 + k; indices += vertices + 1 + (k + 1) % rim }
             vertices += rim + 1
         }
-        for (s in strokes) {
+        for ((i, s) in strokes.withIndex()) {
             val n = s.x.size
             if (n == 1) { fan(fineness.drop, true); continue }
             for (p in 0 until n - 1) {
@@ -441,6 +456,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             vertices += n * 2
             fan(fineness.cap, false)
             fan(fineness.cap, false)
+            repeat(corners[i].size) { fan(fineness.drop, true) }
         }
         return AwakeBuffer(vertices, indices.toIntArray())
     }
@@ -487,8 +503,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             return FloatArray(RIDGE_COLUMNS) { c ->
                 val q = c / (RIDGE_COLUMNS - 1f)
                 var h = 0f
-                for (k in 0 until summits) h = maxOf(h, tall[k] * exp(-(abs(q - at[k]) / wide[k]).pow(1.3f)))
-                h += 0.045f * sin(q * 31f + turn) + 0.03f * sin(q * 67f + 2f * turn)
+                for (k in 0 until summits) h = maxOf(h, tall[k] * exp(-(abs(q - at[k]) / wide[k]).pow(1.7f)))
+                h += 0.035f * sin(q * 29f + turn) + 0.02f * sin(q * 53f + 2f * turn)
                 // Every ridge begins and ends at its level, so that the next one goes on from there.
                 h.coerceIn(0f, 1f) * InkAwake.smooth(0f, 0.16f, q) * InkAwake.smooth(0f, 0.16f, 1f - q)
             }
@@ -510,10 +526,11 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val source = sources.firstOrNull { it.thread == hill }
         val side = source?.side ?: if (hill == 1) -1f else 1f
         val root = source?.let { side * (cx + (strokes[it.stroke].x[it.point] + it.ox - midX) * size) }
-        if (hill == 2) return side * ((root ?: 0f) + 0.45f).coerceAtMost(1f) to side * NEAR_END
+        if (hill == 2) return side * ((root ?: 0f) + 0.35f).coerceAtMost(0.75f) to side * NEAR_END
         // Clear of the drawing, as far as that leaves a hill its width.
         val edge = if (hill == 0) rightmost * size else -leftmost * size
-        val start = maxOf(edge + 0.03f, (root ?: 0f) + 0.12f).coerceIn(0.36f, 0.82f)
+        val start = maxOf(edge + 0.03f, (root ?: 0f) + 0.12f).coerceIn(0.34f, 0.62f)
+            .coerceAtLeast((root ?: 0f) + 0.04f).coerceAtMost(InkAwake.FAR_END - 0.22f)
         return side * start to side * InkAwake.FAR_END
     }
 
@@ -641,6 +658,10 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 val outY = if (end == 0) -tangentY else tangentY
                 fan(p, half(p), atan2(outY, outX) - 0.5f * PI.toFloat(), PI.toFloat(), fineness.cap, fineness.cap + 1)
             }
+            for (p in corners[i]) {
+                tone(p)
+                fan(p, half(p), 0f, TURN, fineness.drop, fineness.drop)
+            }
         }
     }
 
@@ -717,7 +738,22 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val x = InkAwake.mix(from, to, q)
             val base = foot + tall * (InkAwake.mix(before, ridge.level, InkAwake.smooth(0f, 1f, q)) + ridge.high * up)
             // It floats a little on the same water as the line.
-            val y = base + 0.45f * InkAwake.waveY(x, base, s) * away
+            ridgeX[c] = x
+            ridgeY[c] = base + 0.45f * InkAwake.waveY(x, base, s) * away
+        }
+        var nx = 0f; var ny = 1f
+        for (c in 0 until RIDGE_COLUMNS) {
+            val q = minOf(c / (RIDGE_COLUMNS - 1f), pen)
+            val at = q * (RIDGE_COLUMNS - 1)
+            val low = at.toInt().coerceAtMost(RIDGE_COLUMNS - 2)
+            val up = InkAwake.mix(ridge.outline[low], ridge.outline[low + 1], at - low)
+            val x = ridgeX[c]; val y = ridgeY[c]
+            // The line's two sides, across the way it runs, the first of them above.
+            val before = (c - 1).coerceAtLeast(0); val after = (c + 1).coerceAtMost(RIDGE_COLUMNS - 1)
+            val way = if (to >= from) 1f else -1f
+            val tx = (ridgeX[after] - ridgeX[before]) * way; val ty = (ridgeY[after] - ridgeY[before]) * way
+            val long = hypot(tx, ty)
+            if (long > 1e-5f) { nx = -ty / long; ny = tx / long }
             val turned = InkAwake.smooth(0f, 0.15f, q)
             val press = 1f + 0.3f * sin(q * 23f + n * 2f + t)
             // The brush's tip narrows where it is at work.
@@ -732,16 +768,18 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val depth = DEPTH_EACH * InkAwake.mix((n - 1).coerceAtLeast(0).toFloat(), n.toFloat(), turned)
             val farther = 1f + depth / SEEN_FROM
             val u = mirrored((q * abs(to - from) + t + n * 0.37f) / TEXTURE_METRES)
-            fun put(row: Int, high: Float, across: Float, alpha: Float) {
-                threads.put(first + c * RIDGE_ROWS + row, x * farther, EYE_Y + (high - EYE_Y) * farther, u, across, color, alpha, -depth)
+            fun put(row: Int, wide: Float, high: Float, across: Float, alpha: Float) {
+                threads.put(first + c * RIDGE_ROWS + row, wide * farther, EYE_Y + (high - EYE_Y) * farther, u, across, color, alpha, -depth)
             }
-            put(0, y + half, 0f, there)
-            put(1, y - half, 1f, there)
-            put(2, y, 0.5f, VEIL * there)
-            put(3, y - veil, 0.5f, 0f)
+            put(0, x + nx * half, y + ny * half, 0f, there)
+            put(1, x - nx * half, y - ny * half, 1f, there)
+            put(2, x, y, 0.5f, VEIL * there)
+            put(3, x, y - veil, 0.5f, 0f)
         }
     }
 
+    private val ridgeX = FloatArray(RIDGE_COLUMNS)
+    private val ridgeY = FloatArray(RIDGE_COLUMNS)
     private val pathX = FloatArray(COLUMNS)
     private val pathY = FloatArray(COLUMNS)
 
@@ -821,7 +859,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         const val COLUMNS = 56
         private const val ROWS = 5
         const val THREAD_POINTS = COLUMNS * ROWS
-        private const val RIDGE_COLUMNS = 40
+        private const val RIDGE_COLUMNS = 56
         /** Two along the ridge's line and two down its veil. */
         private const val RIDGE_ROWS = 4
         private const val RIDGE_POINTS = RIDGE_COLUMNS * RIDGE_ROWS
@@ -829,6 +867,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         /** A small thing that moves as one is no wider than this on the sheet. */
         private const val SMALL = 0.05f
         private const val TAPER = 0.16f
+        /** A line that turns by more than some fifty degrees turns sharply. */
+        private const val SHARP = 0.6f
         private const val TEXTURE_METRES = 0.16f
         private const val DARK = 0.99f
         private const val TURN = (2.0 * PI).toFloat()
@@ -846,15 +886,15 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
 
         /** Of the far hill, the middle one and the near ground: foot, and the height of its first three ridges. */
         private val HILL_FOOT = floatArrayOf(-0.19f, -0.27f, -0.66f)
-        private val HILL_HIGH = floatArrayOf(0.58f, 0.59f, 0.26f)
+        private val HILL_HIGH = floatArrayOf(0.56f, 0.57f, 0.26f)
         /** Ridge by ridge: where its ends lie, how far its summits rise above that, and when it is drawn. */
-        private val LEVEL = floatArrayOf(0.06f, 0.3f, 0.52f, 0.57f, 0.61f, 0.65f)
-        private val RISE = floatArrayOf(0.42f, 0.44f, 0.46f, 0.44f, 0.4f, 0.38f)
+        private val LEVEL = floatArrayOf(0.04f, 0.34f, 0.62f, 0.7f, 0.75f, 0.79f)
+        private val RISE = floatArrayOf(0.36f, 0.36f, 0.38f, 0.33f, 0.3f, 0.28f)
         private val FAR_TIMES = floatArrayOf(2.2f, 3.9f, 5.6f, 7.3f, 21f, 37f, 58f)
         private val NEAR_LEVEL = floatArrayOf(0f, 0.2f, 0.4f)
         private val NEAR_RISE = floatArrayOf(0.7f, 0.6f, 0.5f)
         private val NEAR_TIMES = floatArrayOf(2.2f, 4.7f, 7.2f, 50f)
-        private const val NEAR_END = 1.15f
+        private const val NEAR_END = 0.9f
         /** A thread falls or rises no more than so much of its way. */
         private const val STEEPEST = 0.4f
         /** Farther ridges are finer and paler. */
@@ -863,7 +903,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         /** The light veil under a ridge's line, of the line's strength. */
         private const val VEIL = 0.24f
         private const val DEPTH_EACH = 0.06f
-        private const val HAIR = 0.0016f
+        private const val HAIR = 0.0022f
 
         fun lengthOf(s: AwakeStroke): Float {
             var sum = 0f

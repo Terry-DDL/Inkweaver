@@ -516,7 +516,7 @@ class InkAwakeTest {
                         low = minOf(low, up); high = maxOf(high, up)
                         out = maxOf(out, Math.toDegrees(kotlin.math.atan((abs(x) / away).toDouble())).toFloat())
                     }
-                    assertTrue("hill $hill reaches $out degrees aside at $s, seed ${seed + k}", out in 30f..44f)
+                    assertTrue("hill $hill reaches $out degrees aside at $s, seed ${seed + k}", out in 28f..40f)
                     assertTrue("hill $hill is ${high - low} degrees high at $s, seed ${seed + k}", high - low in 17f..28f)
                     assertTrue("hill $hill from $low to $high at $s, seed ${seed + k}", low > -44f && high < 44f)
                 }
