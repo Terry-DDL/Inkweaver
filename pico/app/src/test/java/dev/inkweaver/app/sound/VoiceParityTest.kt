@@ -65,6 +65,55 @@ class VoiceParityTest {
         assertTrue("seed=$seed, ${wrong.size} rows differ:\n" + wrong.take(12).joinToString("\n"), wrong.isEmpty())
     }
 
+    /**
+     * The mouth at a touch, against what the trunk did (same commit, written by this same [mouth]). A thing and a
+     * being with an animal voice of its own move it exactly as before. A being that was given a call by us has a
+     * longer mouth where its call is longer, but never opens it less, later or shorter than the trunk did.
+     */
+    @Test
+    fun theMouthKeepsTheTrunkAndIsNeverLessForAChosenCall() {
+        val trunk = javaClass.getResource("/sound/trunk-mouths.txt")!!.readText().trim().lines()
+            .associate { it.substringBefore(": ") to it.substringAfter(": ") }
+        assertEquals(TRUNK_ROWS, trunk.size)
+        fun numbers(row: String) = row.split(' ').map { it.substringAfter('=').toInt() }
+        val plainTrunk = listOf(VoiceFamily.NONE, VoiceFamily.BELL, VoiceFamily.WOOD, VoiceFamily.STRING, VoiceFamily.WATER, VoiceFamily.WIND)
+        val table = StringBuilder()
+        val wrong = ArrayList<String>()
+        for (family in VoiceFamily.entries) for (living in listOf(true, false)) for (size in listOf(0.2f, 0.5f, 0.85f)) {
+            for (legs in listOf(0, 4)) {
+                val key = "$family ${if (living) "living" else "thing"} $size $legs"
+                val now = mouth(family, living, size, legs, seed)
+                table.append("$key: $now\n")
+                // A family the trunk did not have is held against the trunk's plain call of the same being.
+                val old = trunk[key] ?: trunk.getValue("NONE ${if (living) "living" else "thing"} $size $legs")
+                val (peak, opensAt, until) = numbers(now)
+                val (oldPeak, oldOpensAt, oldUntil) = numbers(old)
+                val holds = if (living && (family in plainTrunk || key !in trunk)) {
+                    peak >= oldPeak - 1 && opensAt <= oldOpensAt && until >= oldUntil
+                } else now == old || key !in trunk
+                if (!holds) wrong += "$key: $now, trunk $old"
+            }
+        }
+        java.io.File("build/mouth-parity.txt").writeText(table.toString())
+        assertTrue("seed=$seed, ${wrong.size} rows differ:\n" + wrong.take(12).joinToString("\n"), wrong.isEmpty())
+    }
+
+    /** A hand on it while it still calls at the opening of the world: the mouth opens again at once. */
+    @Test
+    fun aTouchDuringTheOpeningCallOpensTheMouth() {
+        for (family in VoiceFamily.entries) for (size in listOf(0.2f, 0.5f, 0.85f)) for (legs in listOf(0, 4)) {
+            val life = CreatureLife(design(family, true, size, call = false), radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = legs)
+            life.firstSeen = true
+            var time = 0f
+            fun frame() { time += MOUTH_STEP; life.advance(time, floatArrayOf(0f, 1.6f, 6f)) }
+            repeat(20) { frame() }
+            life.forwardTouch(Any(), 0f, FAR)
+            var peak = 0f
+            repeat(15) { frame(); peak = maxOf(peak, life.mouthOpen) }
+            assertTrue("seed=$seed $family $size $legs: peak=$peak", peak >= 0.4f)
+        }
+    }
+
     @Test
     fun angerNeverGivesAThingAnAnimalCall() {
         for (family in listOf(VoiceFamily.WATER, VoiceFamily.WIND, VoiceFamily.BELL, VoiceFamily.WOOD, VoiceFamily.STRING)) {
@@ -104,6 +153,25 @@ class VoiceParityTest {
         return "event=$event opens=${yes(opens)} near=${yes(near)} touch=${yes(touched)} idle=${yes(idle)} sign=${yes(signSounds)}"
     }
 
+    /** How the mouth takes a touch: how far it opens, when it is half open, and how long it stays open. */
+    private fun mouth(family: VoiceFamily, living: Boolean, size: Float, legs: Int, seed: Long): String {
+        val life = CreatureLife(design(family, living, size, call = false), radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = legs)
+        var time = 0f
+        fun frame() { time += MOUTH_STEP; life.advance(time, FAR) }
+        repeat(300) { frame() }
+        life.forwardTouch(Any(), 0f, FAR)
+        var peak = 0f
+        var half = -1
+        var open = 0
+        for (i in 1..200) {
+            frame()
+            if (life.mouthOpen > peak) peak = life.mouthOpen
+            if (half < 0 && life.mouthOpen >= 0.4f) half = i
+            if (life.mouthOpen > 0f) open = i
+        }
+        return "peak=${(peak * 100).toInt()} opensAt=${half * 10} until=${open * 10}"
+    }
+
     private class Run(val life: CreatureLife) {
         private var time = 0f
         fun calls(head: FloatArray, seconds: Float): Boolean {
@@ -133,6 +201,7 @@ class VoiceParityTest {
 
     private companion object {
         const val STEP = 0.05f
+        const val MOUTH_STEP = 0.01f
         /** Fifteen families of the trunk, living or thing, three sizes, with and without legs. */
         const val TRUNK_ROWS = 180
         val FAR = floatArrayOf(30f, 1.6f, 30f)

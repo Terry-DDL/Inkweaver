@@ -77,8 +77,15 @@ object VoiceSounds {
     }
 
     /** Shapes a [LifeVoice] call with volume scale and SDK playback speed from `size` + `voice.pitch`. */
-    fun callCue(voice: LifeVoice, size: Float = 0.4f, gainScale: Float = 1f): SoundCue? {
-        val ev = eventFor(voice, size) ?: return null
+    fun callCue(voice: LifeVoice, size: Float = 0.4f, gainScale: Float = 1f): SoundCue? =
+        cue(eventFor(voice, size), voice, size, gainScale)
+
+    /** The same for a mounted call: its stored event, not looked up again. */
+    fun callCue(call: MountedVoice, size: Float, gainScale: Float): SoundCue? =
+        cue(call.event.takeUnless { size.isNaN() }, call.voice, size, gainScale)
+
+    private fun cue(ev: SoundEvent?, voice: LifeVoice, size: Float, gainScale: Float): SoundCue? {
+        if (ev == null) return null
         val sizePitch = SoundTuning.PITCH_SMALL + (SoundTuning.PITCH_LARGE - SoundTuning.PITCH_SMALL) * size.coerceIn(0f, 1f)
         val speed = (sizePitch * (1f + voice.pitch.coerceIn(-1f, 1f) * SoundTuning.VOICE_PITCH_RANGE))
             .coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX)

@@ -26,6 +26,7 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
 import dev.inkweaver.app.sound.MountedVoice
+import dev.inkweaver.app.sound.SoundCue
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.SoundTuning
 import dev.inkweaver.app.sound.VoiceSounds
@@ -530,6 +531,8 @@ internal class CreatureLife(
     /** Live mouth openness in `0..1` driven by calls from [Mind], touch, and [VoiceSounds] (IW-99d). */
     var mouthOpen = 0f; private set
     private var callElapsedSec = -1f
+    private var callAttackSec = 0f
+    private var callNeverLate = false
     private var callDurationSec = 0f
     private var callStrength = 0f
     private var callPulses = 1
@@ -896,14 +899,15 @@ internal class CreatureLife(
     }
 
     private fun beginMouthCall(gainScale: Float) {
-        val cue = VoiceSounds.callCue(call.voice, plan.size, gainScale)
-        val speed = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
+        fun speedOf(cue: SoundCue?) = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
+        fun lasting(baseSec: Float, speed: Float) = (baseSec / speed).coerceIn(0.32f, 1.35f)
+        val speed = speedOf(VoiceSounds.callCue(call, plan.size, gainScale))
         val (baseSec, pulses) = when (call.event) {
             SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
             SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
             SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
             SoundEvent.VOICE_ROAR, SoundEvent.VOICE_GROWL, SoundEvent.VOICE_COW -> 0.94f to 1
-            else -> 0.58f to 1
+            else -> PLAIN_CALL_SEC to 1
         }
         val mindBoost = when {
             player.mind.rushed -> 1.15f
@@ -911,7 +915,18 @@ internal class CreatureLife(
             player.mind.character == Character.SHY -> 0.84f
             else -> 1.0f
         }
-        callDurationSec = (baseSec / speed).coerceIn(0.32f, 1.35f)
+        callDurationSec = lasting(baseSec, speed)
+        callAttackSec = callDurationSec * CALL_ATTACK
+        // A call chosen here, or of a family with no older mouth of its own, may hold the mouth open longer than a
+        // plain call, but never opens it later or closes it sooner than that one.
+        callNeverLate = call.voice.family != plan.voice.family || call.voice.family !in OWN_MOUTH
+        if (callNeverLate) {
+            // A family that is newer than the plain call had no sound of its own to set the pace of that one.
+            val before = plan.voice.takeUnless { it.family in NEWER }?.let { VoiceSounds.callCue(it, plan.size, gainScale) }
+            val plain = lasting(PLAIN_CALL_SEC, speedOf(before))
+            callDurationSec = max(callDurationSec, plain)
+            callAttackSec = minOf(callAttackSec, plain * CALL_ATTACK)
+        }
         callStrength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
         callPulses = pulses
         callElapsedSec = 0f
@@ -929,13 +944,16 @@ internal class CreatureLife(
             return
         }
         val u = (callElapsedSec / callDurationSec).coerceIn(0f, 1f)
-        val attack = ((u / 0.14f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val attack = ((callElapsedSec / callAttackSec).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
         val release = (((1f - u) / 0.22f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val one = 0.82f + 0.18f * sin(u * PI.toFloat())
         val carrier = if (callPulses == 2) {
             // Two crisp vocal syllables in a single call envelope.
-            0.52f + 0.48f * kotlin.math.abs(sin(u * 2f * PI.toFloat()))
+            val two = 0.52f + 0.48f * kotlin.math.abs(sin(u * 2f * PI.toFloat()))
+            // Up to the top of the first syllable, a call that must not be late opens as one syllable does.
+            if (callNeverLate && u < 0.25f) max(one, two) else two
         } else {
-            0.82f + 0.18f * sin(u * PI.toFloat())
+            one
         }
         mouthOpen = (attack * release * carrier * callStrength).coerceIn(0f, 1f)
     }
@@ -944,6 +962,15 @@ internal class CreatureLife(
         /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
         const val STROKE_NEAR = 0.3f
+        /** The mouth of a call with no family of its own, in seconds, and the part of a call in which it opens. */
+        private const val PLAIN_CALL_SEC = 0.58f
+        private const val CALL_ATTACK = 0.14f
+        private val NEWER = setOf(VoiceFamily.GRUNT, VoiceFamily.BLEAT, VoiceFamily.CROAK, VoiceFamily.SONG)
+        /** A voice of these, named by the answer, moves the mouth in its own time, also where that is short. */
+        private val OWN_MOUTH = setOf(
+            VoiceFamily.MEOW, VoiceFamily.BARK, VoiceFamily.CHIRP, VoiceFamily.NEIGH, VoiceFamily.MOO,
+            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK,
+        )
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f
