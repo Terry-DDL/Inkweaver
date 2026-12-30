@@ -1,11 +1,22 @@
 package dev.inkweaver.app.sound
 
+import dev.inkweaver.app.form.Ball
+import dev.inkweaver.app.form.Box
+import dev.inkweaver.app.form.LegGuard
 import dev.inkweaver.app.form.LifeDefaults
 import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.Part
+import dev.inkweaver.app.form.PartMove
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.Voice
 import dev.inkweaver.app.form.VoiceFamily
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * The one-shot sound for each sound family (IW-33/IW-40) and legacy [Voice]. Every non-silent family, including
@@ -15,6 +26,7 @@ object VoiceSounds {
     private val AUTHORED = setOf(
         VoiceFamily.MEOW, VoiceFamily.BARK, VoiceFamily.CHIRP, VoiceFamily.NEIGH, VoiceFamily.MOO,
         VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK,
+        VoiceFamily.GRUNT, VoiceFamily.BLEAT, VoiceFamily.CROAK, VoiceFamily.SONG,
     )
     private val ASSIGNABLE = setOf(VoiceFamily.NONE, VoiceFamily.WATER, VoiceFamily.WIND)
 
@@ -47,6 +59,10 @@ object VoiceSounds {
         VoiceFamily.GROWL -> SoundEvent.VOICE_GROWL
         VoiceFamily.HISS -> SoundEvent.VOICE_HISS
         VoiceFamily.SQUEAK -> SoundEvent.VOICE_SQUEAK
+        VoiceFamily.GRUNT -> SoundEvent.VOICE_GRUNT
+        VoiceFamily.BLEAT -> SoundEvent.VOICE_BLEAT
+        VoiceFamily.CROAK -> SoundEvent.VOICE_CROAK
+        VoiceFamily.SONG -> SoundEvent.VOICE_SONG
         VoiceFamily.BELL -> SoundEvent.CHIME
         VoiceFamily.WOOD -> SoundEvent.FX_WOOD
         VoiceFamily.STRING -> SoundEvent.GUQIN_PLUCK
@@ -55,9 +71,9 @@ object VoiceSounds {
         VoiceFamily.NONE -> null
     }
 
-    /** A call already carrying legs uses size and kind. Otherwise the authored family. */
+    /** The call stored on [voice]. Size no longer chooses another event. */
     fun eventFor(voice: LifeVoice, size: Float): SoundEvent? {
-        if (voice.legs >= 0) return kindCall(voice, size)
+        if (size.isNaN()) return null
         return eventFor(voice.family)
     }
 
@@ -79,18 +95,40 @@ object VoiceSounds {
         winged: Boolean,
         water: Boolean,
         movesItself: Boolean,
+        thickOverLength: Float = 0f,
+        legOverLength: Float = Float.POSITIVE_INFINITY,
     ): String? {
-        if (voice.legs < 0 && voice.family in AUTHORED) return signWord(eventFor(voice.family)!!)
-        if (!movesItself || voice.family !in ASSIGNABLE) return null
-        val heard = heardVoice(voice, size, legs, winged, water, true)
-        val event = eventFor(heard, size) ?: return null
+        val heard = resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength)
+        val event = eventFor(heard.family) ?: return null
+        if (!event.name.startsWith("VOICE_")) return null
         return signWord(event)
     }
 
     /**
-     * Keeps an authored family. A thing that moves by itself, and whose family is none or water or wind,
-     * takes a call from its size and kind.
+     * The one place a call is chosen. An authored family stays. A body that moves, with no call of its own,
+     * takes one from its size, legs and proportions, and that choice is what is stored.
      */
+    fun resolve(
+        voice: LifeVoice,
+        size: Float,
+        legs: Int,
+        winged: Boolean,
+        water: Boolean,
+        movesItself: Boolean,
+        thickOverLength: Float = 0f,
+        legOverLength: Float = Float.POSITIVE_INFINITY,
+    ): LifeVoice {
+        if (voice.legs < 0 && voice.family in AUTHORED) return voice.copy(legs = -1)
+        if (!movesItself || voice.family !in ASSIGNABLE) return voice.copy(legs = -1)
+        val carried = voice.copy(
+            legs = if (voice.legs >= 0) voice.legs else legs.coerceAtLeast(0),
+            winged = voice.winged || winged,
+            water = voice.water || water || voice.family == VoiceFamily.WATER,
+        )
+        return carried.copy(family = familyOf(kindCall(carried, size, thickOverLength, legOverLength)), legs = -1)
+    }
+
+    /** Same as [resolve]. Callers that already asked for the heard voice keep this name. */
     fun heardVoice(
         voice: LifeVoice,
         size: Float,
@@ -98,16 +136,9 @@ object VoiceSounds {
         winged: Boolean,
         water: Boolean,
         movesItself: Boolean,
-    ): LifeVoice {
-        if (voice.legs < 0 && voice.family in AUTHORED) return voice
-        if (!movesItself || voice.family !in ASSIGNABLE) return voice
-        val carried = voice.copy(
-            legs = if (voice.legs >= 0) voice.legs else legs.coerceAtLeast(0),
-            winged = voice.winged || winged,
-            water = voice.water || water || voice.family == VoiceFamily.WATER,
-        )
-        return carried.copy(family = familyOf(kindCall(carried, size)))
-    }
+        thickOverLength: Float = 0f,
+        legOverLength: Float = Float.POSITIVE_INFINITY,
+    ): LifeVoice = resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength)
 
     fun signWord(event: SoundEvent): String = when (event) {
         SoundEvent.VOICE_CAT -> "Meow"
@@ -126,11 +157,18 @@ object VoiceSounds {
         else -> "Call"
     }
 
-    private fun kindCall(voice: LifeVoice, size: Float): SoundEvent {
+    private fun kindCall(
+        voice: LifeVoice,
+        size: Float,
+        thickOverLength: Float,
+        legOverLength: Float,
+    ): SoundEvent {
         val s = size.coerceIn(0f, 1f)
         if (voice.water) return if (s >= 0.7f) SoundEvent.VOICE_SONG else SoundEvent.VOICE_CROAK
         if (voice.winged) return SoundEvent.VOICE_BIRD
         val legs = voice.legs
+        val stout = legs >= 4 && thickOverLength >= 0.5f && legOverLength.isFinite() && legOverLength <= thickOverLength
+        if (stout) return SoundEvent.VOICE_GRUNT
         return when {
             legs >= 4 && s >= 0.7f -> SoundEvent.VOICE_ROAR
             legs >= 4 && s >= 0.55f -> SoundEvent.VOICE_GRUNT
@@ -152,8 +190,12 @@ object VoiceSounds {
         SoundEvent.VOICE_BIRD -> VoiceFamily.CHIRP
         SoundEvent.VOICE_HORSE -> VoiceFamily.NEIGH
         SoundEvent.VOICE_COW -> VoiceFamily.MOO
-        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_CROAK, SoundEvent.VOICE_SONG -> VoiceFamily.ROAR
-        SoundEvent.VOICE_GROWL, SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_GRUNT -> VoiceFamily.GROWL
+        SoundEvent.VOICE_ROAR -> VoiceFamily.ROAR
+        SoundEvent.VOICE_GROWL -> VoiceFamily.GROWL
+        SoundEvent.VOICE_GRUNT -> VoiceFamily.GRUNT
+        SoundEvent.VOICE_BLEAT -> VoiceFamily.BLEAT
+        SoundEvent.VOICE_CROAK -> VoiceFamily.CROAK
+        SoundEvent.VOICE_SONG -> VoiceFamily.SONG
         SoundEvent.VOICE_HISS -> VoiceFamily.HISS
         SoundEvent.VOICE_SQUEAK -> VoiceFamily.SQUEAK
         else -> VoiceFamily.NONE
@@ -215,7 +257,99 @@ object VoiceSounds {
 
     /** The sound a legacy [Voice] plays, or null when silent. */
     fun eventFor(voice: Voice): SoundEvent? = eventFor(LifeDefaults.voiceFrom(voice))
+
+    /**
+     * Thickness against length, and the longest leg against that same length.
+     * Legs and wings are left out of the body, so a long stride is not counted as a thick trunk.
+     */
+    fun proportions(parts: List<Part>): BodyProportions {
+        var legCount = 0
+        var longestLeg = 0f
+        for (part in parts) {
+            if (!LegGuard.isLeg(part)) continue
+            val limb = part as Limb
+            legCount += if (limb.mirror) 2 else 1
+            val length = chainLength(limb)
+            if (length > longestLeg) longestLeg = length
+        }
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var minZ = Float.POSITIVE_INFINITY
+        var maxZ = Float.NEGATIVE_INFINITY
+        var any = false
+        fun expand(x0: Float, x1: Float, y0: Float, y1: Float, z0: Float, z1: Float, mirror: Boolean) {
+            minX = minOf(minX, x0); maxX = maxOf(maxX, x1)
+            minY = minOf(minY, y0); maxY = maxOf(maxY, y1)
+            minZ = minOf(minZ, z0); maxZ = maxOf(maxZ, z1)
+            if (mirror) {
+                minZ = minOf(minZ, -z1); maxZ = maxOf(maxZ, -z0)
+            }
+            any = true
+        }
+        for (part in parts) {
+            if (LegGuard.isLeg(part)) continue
+            when (part) {
+                is Limb -> {
+                    if (part.move == PartMove.FLAP || part.move == PartMove.WAG) continue
+                    var i = 0
+                    while (i + 3 < part.nodes.size) {
+                        val r = part.nodes[i + 3]
+                        val x = part.nodes[i]; val y = part.nodes[i + 1]; val z = part.nodes[i + 2]
+                        expand(x - r, x + r, y - r, y + r, z - r, z + r, part.mirror)
+                        i += 4
+                    }
+                }
+                is Ball -> if (!part.cut) {
+                    val c = part.center
+                    expand(
+                        c.x - part.radii.x, c.x + part.radii.x,
+                        c.y - part.radii.y, c.y + part.radii.y,
+                        c.z - part.radii.z, c.z + part.radii.z,
+                        part.mirror,
+                    )
+                }
+                is Box -> {
+                    val yaw = part.yaw * (PI.toFloat() / 180f)
+                    val c = abs(cos(yaw)); val s = abs(sin(yaw))
+                    val ex = part.half.x * c + part.half.z * s
+                    val ez = part.half.x * s + part.half.z * c
+                    val o = part.center
+                    expand(o.x - ex, o.x + ex, o.y - part.half.y, o.y + part.half.y, o.z - ez, o.z + ez, part.mirror)
+                }
+            }
+        }
+        if (!any) return BodyProportions(0f, Float.POSITIVE_INFINITY, legCount)
+        val spans = floatArrayOf(
+            (maxX - minX).coerceAtLeast(0f),
+            (maxY - minY).coerceAtLeast(0f),
+            (maxZ - minZ).coerceAtLeast(0f),
+        )
+        spans.sort()
+        val length = spans[2].coerceAtLeast(1e-3f)
+        val legOver = if (legCount == 0 || longestLeg <= 0f) Float.POSITIVE_INFINITY else longestLeg / length
+        return BodyProportions(spans[1] / length, legOver, legCount)
+    }
+
+    private fun chainLength(limb: Limb): Float {
+        val n = limb.nodes.size / 4
+        if (n < 2) return 0f
+        var length = 0f
+        for (i in 1 until n) {
+            val a = (i - 1) * 4
+            val b = i * 4
+            val dx = limb.nodes[b] - limb.nodes[a]
+            val dy = limb.nodes[b + 1] - limb.nodes[a + 1]
+            val dz = limb.nodes[b + 2] - limb.nodes[a + 2]
+            length += hypot(dx, hypot(dy, dz))
+        }
+        return length
+    }
 }
+
+/** How thick a body is against its length, and how long its longest leg is against that length. */
+data class BodyProportions(val thickOverLength: Float, val legOverLength: Float, val legs: Int)
 
 /** How a being feels as it calls: its calls as (seconds after, speed, volume) of the plain call. */
 enum class Feeling(val calls: List<Triple<Float, Float, Float>>) {

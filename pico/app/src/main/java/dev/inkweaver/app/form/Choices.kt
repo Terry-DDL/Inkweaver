@@ -25,15 +25,16 @@ fun choicesOf(design: FormDesign, canMove: Boolean, heard: LifeVoice? = null): L
 /** Resting a hand on a living being offers its call among the three signs. */
 internal fun withCall(design: FormDesign, base: List<Choice>, heard: LifeVoice? = null): List<Choice> {
     val word = callWord(design, heard) ?: return base.take(3)
-    if (base.any { it.step?.action == LifeAction.CALL }) return base.take(3)
-    val kept = base.filter { it.word != word }
-    val room = if (kept.size >= 3) kept.dropLast(1) else kept
-    return (room + Choice(word, step = LifeStep(LifeAction.CALL))).take(3)
+    val call = base.find { it.step?.action == LifeAction.CALL }
+    val callChoice = (call ?: Choice(word, step = LifeStep(LifeAction.CALL))).copy(word = word)
+    val others = base.filter { it.step?.action != LifeAction.CALL && it.word != word }
+    val room = if (others.size >= 3) others.dropLast(1) else others
+    return (room + callChoice).take(3)
 }
 
 private fun callWord(design: FormDesign, heard: LifeVoice? = null): String? {
     if (heard != null) {
-        val event = VoiceSounds.eventFor(heard, design.life?.size ?: 0.4f) ?: return null
+        val event = VoiceSounds.eventFor(heard.family) ?: return null
         if (!event.name.startsWith("VOICE_")) return null
         return VoiceSounds.signWord(event)
     }
@@ -46,7 +47,11 @@ private fun callWord(design: FormDesign, heard: LifeVoice? = null): String? {
     val water = voice.family == VoiceFamily.WATER ||
         design.world.setting == Setting.WATER ||
         design.world.setting == Setting.UNDERWATER
-    return VoiceSounds.livingWord(voice, life?.size ?: 0.4f, design.declaredLegs ?: 0, winged, water, movesItself)
+    val body = VoiceSounds.proportions(design.parts)
+    val legs = design.declaredLegs ?: body.legs
+    return VoiceSounds.livingWord(
+        voice, life?.size ?: 0.4f, legs, winged, water, movesItself, body.thickOverLength, body.legOverLength,
+    )
 }
 
 /** What every living thing can do that says nothing of itself: a hand on it is never left without an answer. */

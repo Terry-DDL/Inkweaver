@@ -184,6 +184,10 @@ class ChoicesTest {
             VoiceFamily.GROWL to "Growl",
             VoiceFamily.HISS to "Hiss",
             VoiceFamily.SQUEAK to "Squeak",
+            VoiceFamily.GRUNT to "Grunt",
+            VoiceFamily.BLEAT to "Bleat",
+            VoiceFamily.CROAK to "Croak",
+            VoiceFamily.SONG to "Song",
         )
         for ((family, word) in words) {
             val choices = choicesOf(withLife(LifePlan(voice = LifeVoice(family))), canMove = false)
@@ -231,9 +235,11 @@ class ChoicesTest {
         assertEquals("Croak", VoiceSounds.livingWord(small, 0.4f, 0, false, true, true))
 
         val heavy = LifeVoice(legs = 4)
-        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(heavy, 0.6f))
+        val grunt = VoiceSounds.heardVoice(heavy, 0.6f, 4, false, false, true)
+        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(grunt, 0.45f))
         assertEquals("Grunt", VoiceSounds.livingWord(heavy, 0.6f, 4, false, false, true))
-        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(LifeVoice(legs = 4), 0.45f))
+        val bleat = VoiceSounds.heardVoice(LifeVoice(legs = 4), 0.45f, 4, false, false, true)
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(bleat, 0.6f))
     }
 
     @Test
@@ -255,6 +261,80 @@ class ChoicesTest {
         val offered = withCall(design, listOf(Choice("Roar", step = LifeStep(LifeAction.SPIN))))
         assertTrue(offered.any { it.word == "Roar" && it.step?.action == LifeAction.CALL })
         assertTrue(offered.none { it.step?.action == LifeAction.SPIN })
+    }
+
+    @Test
+    fun theSignTheMouthAndTheSoundReadTheSameStoredCall() {
+        val design = withLife(LifePlan(size = 0.70f, motion = MotionParams(), voice = LifeVoice()))
+        val stored = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, false, false, true)
+        val sign = choicesOf(design, canMove = true, stored)
+        assertTrue(sign.any { it.word == "Bleat" && it.step?.action == LifeAction.CALL })
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.callCue(stored, 0.70f)?.event)
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(stored, 0.70f))
+    }
+
+    @Test
+    fun anExistingCallTakesTheWordOfTheResolvedVoice() {
+        val design = withLife(LifePlan(size = 0.70f, motion = MotionParams(), voice = LifeVoice()))
+        val heard = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, false, false, true)
+        val offered = withCall(design, listOf(Choice("Growl", step = LifeStep(LifeAction.CALL))), heard)
+        assertTrue(offered.any { it.word == "Bleat" && it.step?.action == LifeAction.CALL })
+        assertTrue(offered.none { it.word == "Growl" })
+    }
+
+    @Test
+    fun aStoutFourLeggedBodyGruntsAtEitherSize() {
+        val small = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, false, false, true, thickOverLength = 0.6f, legOverLength = 0.3f)
+        val large = VoiceSounds.heardVoice(LifeVoice(), 0.70f, 4, false, false, true, thickOverLength = 0.6f, legOverLength = 0.3f)
+        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(small, 0.50f))
+        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(large, 0.70f))
+        assertEquals("Grunt", VoiceSounds.livingWord(LifeVoice(), 0.50f, 4, false, false, true, 0.6f, 0.3f))
+        assertEquals("Grunt", VoiceSounds.livingWord(LifeVoice(), 0.70f, 4, false, false, true, 0.6f, 0.3f))
+        val slim = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, false, false, true)
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(slim, 0.50f))
+        val tall = VoiceSounds.heardVoice(LifeVoice(), 0.70f, 4, false, false, true)
+        assertEquals(SoundEvent.VOICE_ROAR, VoiceSounds.eventFor(tall, 0.70f))
+        val authored = VoiceSounds.heardVoice(LifeVoice(VoiceFamily.GRUNT), 0.50f, 0, false, false, true)
+        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(authored, 0.70f))
+        val wet = VoiceSounds.heardVoice(LifeVoice(VoiceFamily.WATER), 0.8f, 4, false, true, true, 0.6f, 0.3f)
+        assertEquals(SoundEvent.VOICE_SONG, VoiceSounds.eventFor(wet, 0.5f))
+        val winged = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, true, false, true, 0.6f, 0.3f)
+        assertEquals(SoundEvent.VOICE_BIRD, VoiceSounds.eventFor(winged, 0.70f))
+    }
+
+    @Test
+    fun legsLeftOutOfTheAnswerUseTheBodyThatWasDrawn() {
+        for (size in floatArrayOf(0.50f, 0.70f)) {
+            val stout = withParts(LifePlan(size = size, motion = MotionParams(), voice = LifeVoice()), stoutParts())
+            val choices = choicesOf(stout, canMove = true)
+            assertTrue("$size grunts", choices.any { it.word == "Grunt" && it.step?.action == LifeAction.CALL })
+        }
+        val longLegs = withParts(LifePlan(size = 0.50f, motion = MotionParams(), voice = LifeVoice()), longLeggedParts())
+        val bleat = choicesOf(longLegs, canMove = true)
+        assertTrue(bleat.any { it.word == "Bleat" && it.step?.action == LifeAction.CALL })
+        assertTrue(bleat.none { it.word == "Grunt" })
+    }
+
+    private fun stoutParts(): List<Part> = listOf(
+        Box(P3(0f, 0.75f, 0f), P3(0.70f, 0.32f, 0.40f), 0.2f, 0f, 0.05f, false),
+        leg(0.35f, 0.20f, 0.55f), leg(-0.35f, 0.20f, 0.55f), leg(0.35f, -0.20f, 0.55f), leg(-0.35f, -0.20f, 0.55f),
+    )
+
+    private fun longLeggedParts(): List<Part> = listOf(
+        Box(P3(0f, 1.40f, 0f), P3(1.00f, 0.55f, 0.45f), 0.2f, 0f, 0.05f, false),
+        leg(0.40f, 0.20f, 1.20f), leg(-0.40f, 0.20f, 1.20f), leg(0.40f, -0.20f, 1.20f), leg(-0.40f, -0.20f, 1.20f),
+    )
+
+    private fun leg(x: Float, z: Float, hip: Float) = Limb(
+        floatArrayOf(x, hip, z, 0.06f, x, 0.05f, z, 0.05f),
+        0.02f, false, PartMove.STEP,
+    )
+
+    private fun withParts(life: LifePlan, parts: List<Part>): FormDesign {
+        val base = withLife(life)
+        return FormDesign(
+            base.name, base.story, base.kind, base.viewDistance, base.skin, parts, base.details, base.world, life = life,
+        )
     }
 
     private fun withLife(life: LifePlan?, tag: String = ""): FormDesign {

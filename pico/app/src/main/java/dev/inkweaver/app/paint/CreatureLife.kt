@@ -112,6 +112,9 @@ internal class CreatureLife(
     standsAcross: Boolean = false,
     private val selfMoving: Boolean = false,
     private val wingedBody: Boolean = false,
+    /** Body thickness against length, and the longest leg against that length. Both come from the drawing at mounting. */
+    private val thickOverLength: Float = 0f,
+    private val legOverLength: Float = Float.POSITIVE_INFINITY,
 ) {
     constructor(
         design: FormDesign,
@@ -150,6 +153,8 @@ internal class CreatureLife(
         standsAcross = abs(cos(frontAngle)) > 0.7f && BodyFront.long(design, frontAngle, if (legCount == 0) LEGLESS_ACROSS else ACROSS),
         selfMoving = design.nature.moves || design.effectiveLife().motion != null || design.effectiveLife().stature != null,
         wingedBody = hasWings(design) || design.nature.gait == Gait.FLY,
+        thickOverLength = VoiceSounds.proportions(design.parts).thickOverLength,
+        legOverLength = VoiceSounds.proportions(design.parts).legOverLength,
     )
 
     /** The obstacles as seen from its home. */
@@ -457,13 +462,16 @@ internal class CreatureLife(
     /** What the answer says this body is able to do (IW-50). */
     val can get() = player.can
     val mood: String get() = plan.mood
-    val voice: LifeVoice get() = VoiceSounds.heardVoice(
+    /** Chosen once, when the being is mounted. Sign, mouth and sound read this and do not choose again. */
+    val voice: LifeVoice = VoiceSounds.resolve(
         plan.voice,
         plan.size,
         legCount,
         wingedBody || flyer,
         setting == Setting.WATER || setting == Setting.UNDERWATER,
         selfMoving || plan.motion != null || plan.stature != null,
+        thickOverLength,
+        legOverLength,
     )
     val size: Float get() = plan.size
     val canMove: Boolean get() = plan.moves || plan.motion != null || (alive && plan.stature != null)
