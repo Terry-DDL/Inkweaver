@@ -119,10 +119,10 @@ internal object Ridges {
             mountains.forEachIndexed { i, m -> cancel.check(); paint(m, range.radius * (1.04f - 0.08f * i / count)) }
         }
 
-        /** [m], no taller than leaves the low evening sun free over it. */
+        /** [m], no taller than leaves the low evening sun free over it. The crest leans after this measure. */
         fun underSun(m: Mountain): Mountain {
             val middle = wrap(sunAz - m.at) * range.radius / m.half
-            val wide = (EVENING_DISC + 0.03f) * range.radius / m.half
+            val wide = (EVENING_DISC + 0.03f) * range.radius / m.half + abs(m.lean)
             val top = (0..8).maxOf { val u = middle + wide * (it / 4f - 1f); if (abs(u) > 1f) 0f else skyline(m, u) }
             val free = SkyPlan.VIEWER_Y + range.radius * tan(SkyPanorama.DUSK.elevation - EVENING_DISC - 0.005f)
             if (top * m.height <= free) return m

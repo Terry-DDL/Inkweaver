@@ -843,9 +843,8 @@ internal object SkinPainter {
             fwd < metrics.faceR * 0.45f &&
             (isDetail || partRadius < metrics.faceR * 0.92f)
         if (isEar) return 1.85f to true
-        if (!isDetail && (minEyeDist < partRadius + metrics.maxEyeR * 2.6f || dEyes < metrics.faceR * 1.15f)) {
-            return 3.2f to false
-        }
+        // One eye-radius of slack. More than that reaches a torso when the eyes sit on stalks.
+        if (!isDetail && minEyeDist < partRadius + metrics.maxEyeR) return 3.2f to false
         return 1f to false
     }
 
