@@ -1,10 +1,13 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.content.Vec3
+import dev.inkweaver.app.form.DesignParser
+import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.paint.CreatureLife
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -234,6 +237,64 @@ class WorldSoundTest {
         assertEquals(0, sound.openMotionCount)
         sound.release()
         fake.assertEverythingClosedOnce()
+    }
+
+    /**
+     * The crab of 20261224-231638 over one minute: opening, coming near, a double tap and a stroke.
+     * Each of those calls, and every other call in the minute, starts one living voice.
+     */
+    @Test
+    fun oneBeingSoundsOnceForOpeningNearDoubleTapAndStroke() {
+        val text = javaClass.classLoader.getResourceAsStream("form/owner-crab.json")!!.bufferedReader().readText()
+        val design = (DesignParser.parse(text) as DesignResult.Success).design
+        val life = CreatureLife(design, radius = 0.5f, obstacles = emptyList(), seed = 17L, legCount = 6).also { it.firstSeen = true }
+        val temper = design.effectiveLife().effectiveTemper()
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList(), traits = VoiceTraits(life.material, temper)))
+
+        data class Call(val sec: Float, val gain: Float)
+        val calls = ArrayList<Call>()
+        val dt = 1f / 60f
+        var sec = 0f
+        var tapped = 0
+        var stroked = false
+        val tapAt = floatArrayOf(10f, 10.25f)
+        val strokeAt = 20f
+        while (sec < 60f - 1e-4f) {
+            val head = if (sec < 4f) floatArrayOf(30f, 1.6f, 0f) else floatArrayOf(life.offsetX + 0.4f, 1.6f, life.offsetZ)
+            if (tapped < tapAt.size && sec >= tapAt[tapped]) {
+                life.touch(sec, life.offsetX, life.offsetZ)
+                tapped++
+            }
+            if (!stroked && sec >= strokeAt) {
+                assertTrue(life.stroke(life.offsetX, life.offsetZ))
+                assertTrue(life.stroke(life.offsetX, life.offsetZ))
+                stroked = true
+            }
+            val mark = fake.infos.size
+            val called = life.advance(sec, head)
+            if (called) {
+                sound.playSubjectVoice(life.voice, life.size, life.lastCallGainScale, Vec3(life.offsetX, life.offsetY, life.offsetZ))
+            }
+            sound.tick(dt)
+            val voices = fake.infos.drop(mark).filter { it.startsWith("sound_motion ") && "label=mot_voice_" in it }
+            if (called) {
+                assertEquals("one voice at $sec $voices", 1, voices.size)
+                assertTrue("croak at $sec ${voices.single()}", "label=mot_voice_croak" in voices.single())
+                calls += Call(sec, life.lastCallGainScale)
+            } else {
+                assertTrue("voice without a call at $sec $voices", voices.isEmpty())
+            }
+            sec += dt
+        }
+        sound.release()
+
+        assertEquals("opening", 1, calls.count { it.sec < 1f && it.gain > 0.9f })
+        assertTrue("near ${calls.map { it.gain }}", calls.any { it.gain in 0.60f..0.64f })
+        assertEquals("double tap", 2, calls.count { c -> tapAt.any { t -> c.sec >= t && c.sec < t + 0.05f } && c.gain > 0.9f })
+        assertEquals("after stroke", 1, calls.count { it.sec in (strokeAt + 1.5f)..(strokeAt + 2.4f) && it.gain > 0.9f })
     }
 
     @Test
