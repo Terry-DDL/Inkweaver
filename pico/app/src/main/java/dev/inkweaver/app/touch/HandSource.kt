@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.util.Log
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.DataProvider
 import com.pico.spatial.tracking.controller.ControllerPose
@@ -16,6 +17,41 @@ import com.pico.spatial.tracking.hand.HandTrackingData
 import com.pico.spatial.tracking.hand.HandTrackingProvider
 import dev.inkweaver.app.form.P3
 
+/**
+ * A controller tracking that was opened in another input mode never finds anything. When neither a pointer nor a hand
+ * has been there for [LOST_MS], [due] says once every [AGAIN_MS] to open it anew.
+ */
+internal class PointerHeal {
+    private var sinceMs: Long? = null
+
+    /** How often it has been opened anew since something was last there. */
+    var tries = 0
+        private set
+
+    fun due(found: Boolean, nowMs: Long): Boolean {
+        if (found) {
+            reset()
+            return false
+        }
+        val since = sinceMs ?: nowMs.also { sinceMs = it }
+        if (nowMs - since < if (tries == 0) LOST_MS else AGAIN_MS) return false
+        sinceMs = nowMs
+        tries++
+        return true
+    }
+
+    fun reset() {
+        sinceMs = null
+        tries = 0
+    }
+
+    companion object {
+        const val LOST_MS = 1_000L
+        /** Long enough for a new tracking to deliver, short enough that the hand is soon back. */
+        const val AGAIN_MS = 2_000L
+    }
+}
+
 /** Use from the stage thread. Read once per frame, after the stage is in Full Space. */
 internal class HandSource(private val activity: Activity) : AutoCloseable {
     private val left = HandPoseFilter(HandSide.LEFT)
@@ -25,6 +61,7 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     private var started = false
     private var lastData: HandTrackingData? = null
     private var controllers: ControllerTrackingProvider? = null
+    private val heal = PointerHeal()
 
     /** Where the pointer of a controller (in the emulator: the mouse) goes, the right one first; null without any. */
     fun pointer(): HandRay? = try {
@@ -39,14 +76,8 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     fun start() {
         if (active) return
         active = true
-        try {
-            controllers = ControllerTrackingProvider()
-                .takeIf { it.supportState != DataProvider.SupportState.DEVICE_NOT_SUPPORTED }?.also { it.start() }
-        } catch (_: RuntimeException) {
-            controllers = null
-        } catch (_: LinkageError) {
-            controllers = null
-        }
+        heal.reset()
+        startControllers()
         try {
             val candidate = HandTrackingProvider()
             if (candidate.supportState == DataProvider.SupportState.DEVICE_NOT_SUPPORTED) return
@@ -61,6 +92,16 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     }
 
     fun frame(nowMs: Long = SystemClock.elapsedRealtime()): Hands {
+        val hands = tracked(nowMs)
+        if (active && heal.due(hands.left != null || hands.right != null || pointer() != null, nowMs)) {
+            if (heal.tries == 1) Log.i(TAG, "no pointer, no hand: controller tracking opened anew")
+            stopControllers()
+            startControllers()
+        }
+        return hands
+    }
+
+    private fun tracked(nowMs: Long): Hands {
         val candidate = provider ?: return Hands()
         return try {
             if (!hasPermission()) {
@@ -92,13 +133,30 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
 
     override fun close() {
         active = false
+        stopControllers()
+        stopHands()
+    }
+
+    private fun startControllers() {
+        try {
+            val opened = ControllerTrackingProvider()
+            if (opened.supportState == DataProvider.SupportState.DEVICE_NOT_SUPPORTED) return
+            controllers = opened
+            opened.start()
+        } catch (_: RuntimeException) {
+            controllers = null
+        } catch (_: LinkageError) {
+            controllers = null
+        }
+    }
+
+    private fun stopControllers() {
         try {
             controllers?.stop()
         } catch (_: RuntimeException) {
         } catch (_: LinkageError) {
         }
         controllers = null
-        stopHands()
     }
 
     /** Hands that fail take nothing of the pointer with them. */
@@ -178,6 +236,7 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     private companion object {
         const val PERMISSION = "com.picovr.permission.HAND_TRACKING"
         const val REQUEST_CODE = 239
+        const val TAG = "InkweaverHands"
         val JOINTS = HandJoint.entries.map { PicoJoint.Index.valueOf(it.name) }
     }
 }
