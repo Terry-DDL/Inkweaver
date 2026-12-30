@@ -10,6 +10,9 @@ import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
@@ -83,7 +86,7 @@ class ActsTest {
             val being = CreatureLife(d, world.sculptureReach, emptyList(), TestSeed.value)
             val head = floatArrayOf(0f, 1.65f, 4f)
             being.advance(0f, head)
-            being.choose(choicesOf(d, canMove = true).single { it.word == "Shine" }.step!!)
+            being.choose(choicesOf(d, canMove = true, VoiceSounds.of(LifeVoice(VoiceFamily.NONE))).single { it.word == "Shine" }.step!!)
             being.advance(0.02f, head)
             assertEquals(LifeAction.GLOW, being.worldFx)
             val fx = LifeWorldFx()

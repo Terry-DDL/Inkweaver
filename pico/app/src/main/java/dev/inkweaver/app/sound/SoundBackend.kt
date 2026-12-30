@@ -51,6 +51,8 @@ internal interface SoundControllerHandle {
 internal interface SoundEntityHandle {
     fun setPosition(pos: Vec3)
     fun setComponentVolume(volume: Float)
+    /** Inverse-square full-volume radius in metres. Empty until a point source uses it. */
+    fun setSoundRadius(metres: Float) {}
     fun prepare(asset: SoundAssetHandle): SoundControllerHandle?
     fun destroy()
 }
@@ -176,6 +178,12 @@ private class PicoEntityHandle(val entity: Entity, private val isPoint: Boolean)
     override fun setComponentVolume(volume: Float) {
         if (isPoint) {
             entity.components[ObjectAudioComponent::class.java]?.volume = volume.coerceIn(0f, 1f)
+        }
+    }
+
+    override fun setSoundRadius(metres: Float) {
+        if (isPoint) {
+            entity.components[ObjectAudioComponent::class.java]?.soundRadiusLevel = metres.coerceAtLeast(0.01f)
         }
     }
 

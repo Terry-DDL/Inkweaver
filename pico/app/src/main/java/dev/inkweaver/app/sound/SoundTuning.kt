@@ -137,6 +137,23 @@ object SoundTuning {
     /** How far a sound without a note may wander in speed each time, so no two strokes are alike. */
     const val EVENT_SPEED_WANDER = 0.05f
 
+    /**
+     * A living call is counted once at this level. The meadow bed is the meadow file's RMS times [AMBIENT_VOLUME]
+     * (0.08254 × 0.28 = 0.02311). Eight decibels above that bed, as amplitude, is about 0.058. Calm then multiplies
+     * by 0.85, and that product stays under the compose clamp, so a file whose loudest 100 ms sits near 0.11 clears
+     * the bed. The SDK prints no numeric curve: full volume inside [CALL_SOUND_RADIUS] (the farther named distance)
+     * and (radius / distance)² past it.
+     */
+    const val VOICE_CALL_VOLUME = 0.82f
+    const val CALL_SOUND_RADIUS = 7f
+
+    fun callAttenuation(distanceM: Float): Float {
+        val d = distanceM.coerceAtLeast(0.01f)
+        if (d <= CALL_SOUND_RADIUS) return 1f
+        val ratio = CALL_SOUND_RADIUS / d
+        return ratio * ratio
+    }
+
     /** One-shot volume for each [SoundEvent] played through `ChannelAudioComponent`. */
     val EVENT_VOLUMES: Map<SoundEvent, Float> = mapOf(
         SoundEvent.BRUSH to 0.35f,
@@ -170,11 +187,6 @@ object SoundTuning {
         SoundEvent.JADE_CRACK to 0.30f,
         SoundEvent.JADE_BREAK to 0.32f,
         SoundEvent.COLOUR_COMES to 0.34f,
-        SoundEvent.VOICE_CAT to 0.45f,
-        SoundEvent.VOICE_DOG to 0.45f,
-        SoundEvent.VOICE_BIRD to 0.45f,
-        SoundEvent.VOICE_HORSE to 0.45f,
-        SoundEvent.VOICE_COW to 0.45f,
         SoundEvent.FX_SOFT to 0.30f,
         SoundEvent.FX_WOOD to 0.32f,
         SoundEvent.FX_STONE to 0.28f,
@@ -182,5 +194,6 @@ object SoundTuning {
         SoundEvent.FX_WHOOSH to 0.26f,
     )
 
-    fun eventVolume(event: SoundEvent): Float = EVENT_VOLUMES[event] ?: 0.5f
+    fun eventVolume(event: SoundEvent): Float =
+        if (event.name.startsWith("VOICE_")) VOICE_CALL_VOLUME else EVENT_VOLUMES[event] ?: 0.5f
 }

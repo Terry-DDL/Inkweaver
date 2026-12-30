@@ -1,5 +1,7 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.sound.MountedVoice
+
 /** Keep the original step or rule so the caller can play it with all its authored settings. */
 data class Choice(
     val word: String,
@@ -14,9 +16,41 @@ data class Choice(
 }
 
 /** The first usable choice in each of travel, body movement and world effects. */
-fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
+fun choicesOf(design: FormDesign, canMove: Boolean, heard: MountedVoice): List<Choice> {
     val own = design.life?.takeUnless { it.isWordlessDefault() }?.let { ownChoices(design, it, canMove) }.orEmpty()
-    return own.ifEmpty { if (canMove) anyBeing else emptyList() }
+    val base = own.ifEmpty { if (canMove) anyBeing else emptyList() }
+    return withCall(base, heard)
+}
+
+/** Resting a hand on a being offers its call among the three signs. */
+internal fun withCall(base: List<Choice>, heard: MountedVoice): List<Choice> {
+    val word = heard.word ?: return base.filter { it.step?.action != LifeAction.CALL }.take(3)
+    val call = base.find { it.step?.action == LifeAction.CALL }
+    if (call == null && !heard.offersItself) return base.take(3)
+    val callChoice = (call ?: Choice(word, step = LifeStep(LifeAction.CALL))).copy(word = word)
+    val others = base.filter { it.step?.action != LifeAction.CALL }
+    val used = HashSet<String>()
+    used += word
+    val seated = ArrayList<Choice>()
+    val keptWord = ArrayList<Boolean>()
+    for (choice in others) {
+        val next = when {
+            choice.word !in used -> choice.word
+            else -> {
+                val cue = choice.step?.action?.cue()?.word ?: choice.rule?.cue()?.word
+                if (cue != null && cue !in used) cue else "$word again"
+            }
+        }
+        used += next
+        seated += if (next == choice.word) choice else choice.copy(word = next)
+        keptWord += next == choice.word
+    }
+    while (seated.size > 2) {
+        val drop = keptWord.indexOfLast { it }.let { if (it >= 0) it else seated.lastIndex }
+        seated.removeAt(drop)
+        keptWord.removeAt(drop)
+    }
+    return seated + callChoice
 }
 
 /** What every living thing can do that says nothing of itself: a hand on it is never left without an answer. */
