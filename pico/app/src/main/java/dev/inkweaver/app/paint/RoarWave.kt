@@ -29,6 +29,9 @@ internal class RoarWave {
     var dirZ = 1f
         private set
     private var phase = 0f
+    /** Share of the loose matter that flies: all of it for a call that was asked for, a touch for one on arrival. */
+    var thrown = 1f
+        private set
 
     fun start(x: Float, z: Float, strength: Float, nowSec: Float, dirX: Float = 0f, dirZ: Float = 1f, y: Float = 1f, mouth: Float = 0.3f) {
         this.x = x; this.z = z; this.strength = strength.coerceIn(0f, 1f); startSec = nowSec
@@ -36,6 +39,7 @@ internal class RoarWave {
         this.dirX = if (long > 1e-4f) dirX / long else 0f
         this.dirZ = if (long > 1e-4f) dirZ / long else 1f
         this.y = y; this.mouth = mouth
+        thrown = 1f
         phase = (nowSec * 7.31f + x * 3.7f + z * 5.3f) % (2f * PI.toFloat())
     }
 
@@ -60,6 +64,7 @@ internal class RoarWave {
         val out = if (head != null) radius * 0.8f else (size * 0.33f).coerceAtMost(radius * 1.2f)
         val height = head?.let { (it[1] - radius * 0.45f).coerceAtLeast(0.1f) } ?: (size * 0.5f)
         start(fromX + ux * out, fromZ + uz * out, great, nowSec, ux, uz, height, radius)
+        if (gain < FULL_GAIN) thrown = LIGHT_THROW
         return true
     }
 
@@ -112,6 +117,9 @@ internal class RoarWave {
         const val LINGER = 0.8f
         const val REACH = 14f
         private const val CARRY = 9f
+        /** A call of its own accord is softer than this and throws up only [LIGHT_THROW]. */
+        private const val FULL_GAIN = 0.9f
+        const val LIGHT_THROW = 0.2f
         /** The cosine of the widest angle that the call still reaches. */
         private const val BEHIND = -0.17f
 

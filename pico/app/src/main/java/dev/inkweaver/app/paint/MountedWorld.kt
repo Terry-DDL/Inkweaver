@@ -30,6 +30,7 @@ import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.Flock
 import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.LifeWorldFx
+import dev.inkweaver.app.touch.Litter
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchNumbers
@@ -206,7 +207,11 @@ internal class MountedWorld(
     private val subjectGlowRgb = PaintedWorld.subjectGlowRgb(prepared.design)
     private val subjectTranslucent = PaintedWorld.isTranslucentSubject(prepared.design)
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
-    private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius, subjectGlowRgb, subjectTranslucent)
+    private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius, subjectGlowRgb, subjectTranslucent,
+        Litter.of(prepared.ground, underWater),
+        hardAir = prepared.layout?.land?.summit == true || prepared.ground == Ground.CLOUD || isSnow || isNight ||
+            underWater || prepared.ground == Ground.WATER,
+    )
     /** The further subjects of the drawing (IW-43). */
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
@@ -303,10 +308,15 @@ internal class MountedWorld(
 
     /** Starts one painted world effect at the subject's current position (used by [life] and debug extras). */
     fun triggerLifeFx(action: LifeAction, timeSec: Float): Boolean {
+        // Asked for from outside; what the being does of its own accord goes through [showLifeFx].
+        return showLifeFx(action, timeSec, asked = true)
+    }
+
+    private fun showLifeFx(action: LifeAction, timeSec: Float, asked: Boolean = false): Boolean {
         val x = if (creatureMoves) life?.offsetX ?: 0f else 0f
         val y = if (creatureMoves) life?.offsetY ?: 0f else 0f
         val z = if (creatureMoves) life?.offsetZ ?: 0f else 0f
-        val started = lifeFx.trigger(action, x, y, z, timeSec)
+        val started = lifeFx.trigger(action, x, y, z, timeSec, asked)
         if (started) LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) }
         return started
     }
@@ -579,7 +589,7 @@ internal class MountedWorld(
                 queue += optionalOrnament("touch_bubbles", bubQ) { touchBubbles = null }
             }
         }
-        prepared.petals?.let { pet ->
+        prepared.petals?.takeIf { !underWater }?.let { pet ->
             val petQ = ArrayDeque<UploadTask>()
             PetalEmitter.enqueue(petQ, group, pet) { petals = it }
             queue += optionalOrnament("petals", petQ) { petals = null }
@@ -739,6 +749,7 @@ internal class MountedWorld(
         val rule = choice.rule
         chosenRule = rule
         val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
+        life?.let(lifeFx::hear)
         life?.choose(step)
         if (rule != null) acts.chooseSubject(rule)
     }
@@ -1037,14 +1048,15 @@ internal class MountedWorld(
         lastShine = strength
         val colour = lifeFx.lightColour
         fun tint(share: Float) = LifeWorldFx.shineTint(colour, strength * share).let { Color4(it[0], it[1], it[2], 1f) }
+        fun land(share: Float) = LifeWorldFx.landTint(colour, strength * share).let { Color4(it[0], it[1], it[2], 1f) }
         val done = HashSet<UnlitMaterial>(lifeFx.fxMats)
-        fun light(share: Float, vararg mats: UnlitMaterial?) {
-            val c = tint(share)
+        fun light(share: Float, vararg mats: UnlitMaterial?, being: Boolean = false) {
+            val c = if (being) tint(share) else land(share)
             for (m in mats) if (m != null && done.add(m)) m.setBaseColor(c)
         }
         for (b in group.batches) {
             val own = b.layer == PaintLayer.SCULPTURE
-            light(shineShare(b.layer), b.colorMat, b.colorOpaqueMat, if (own) null else b.inkMat)
+            light(shineShare(b.layer), b.colorMat, b.colorOpaqueMat, if (own) null else b.inkMat, being = own)
         }
         for (b in group.instancedBatches) {
             val meta = fieldMetas[b]
@@ -1052,7 +1064,7 @@ internal class MountedWorld(
             light(shineShare(b.layer) * near, b.colorMat, b.colorOpaqueMat, b.inkMat)
         }
         carpet?.materials?.forEach { light(CARPET_SHINE, it) }
-        environment.lightGround(tint(GROUND_SHINE))
+        environment.lightGround(land(GROUND_SHINE))
     }
 
     /**
@@ -1280,7 +1292,7 @@ internal class MountedWorld(
             val dir = if (sin(life.yaw) >= 0f) 1f else -1f
             airField.pulse(life.offsetX, life.offsetZ, strength = (life.speedNow * 0.42f).coerceIn(0.22f, 0.85f), durationSec = 0.55f, freqHz = 2.2f, dirX = dir)
         }
-        life.worldFx?.let { triggerLifeFx(it, timeSec) }
+        life.worldFx?.let { showLifeFx(it, timeSec) }
         if (creatureMoves) {
             // Keep the collider over the moving body only when its position actually changed.
             subjectTarget?.let {
@@ -1499,8 +1511,8 @@ internal class MountedWorld(
     }
 
     companion object {
-        private const val BEING_SHINE = 0.45f
-        private const val CARPET_SHINE = 0.85f
+        private const val BEING_SHINE = 0.55f
+        private const val CARPET_SHINE = 0.6f
         private const val GROUND_SHINE = 0.5f
         /** A roar's push this many times over lays the grass flat. */
         private const val FLATTEN = 1.6f
