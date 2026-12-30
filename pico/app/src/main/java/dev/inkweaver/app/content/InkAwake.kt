@@ -74,7 +74,7 @@ internal object InkAwake {
     /** A mountain runs out this far beside the middle of the sheet, inside ninety degrees of the view. */
     const val FAR_END = 1.22f
     /** How far a wave carries the line to each side, along each of the two ways of the sheet. */
-    const val WAVE = 0.011f
+    const val WAVE = 0f
     /** By this share the line swells and thins as a wave passes. */
     const val SWELL = 0.33f
     private const val WAVE_FROM = 7f
@@ -299,6 +299,12 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     /** The three threads, [THREAD_POINTS] each, and behind them in the buffer the hills. */
     val threads: AwakeBuffer
     private val ridges: List<Ridge>
+    /** What the brush goes on painting, in the order it does; behind the ridges in [threads]. */
+    val painting: List<PaintStroke>
+    private val paintFirst: Int
+    private val paintDrawn: FloatArray
+    private val paintChanged: BooleanArray
+    private var paintLook = 0f
     /**
      * Whether every stroke is in the mesh, within its triangles and without cutting a curve too coarse. If not, the mesh
      * stays empty and the floating lines go on showing the whole drawing.
@@ -308,6 +314,10 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val grown = BooleanArray(6)
     /** Which threads and then which hills the last [write] changed: only their part of the buffer has to be taken over. */
     val changed = BooleanArray(6)
+    private val ridgeX = Array(RIDGES) { FloatArray(RIDGE_COLUMNS) }
+    private val ridgeY = Array(RIDGES) { FloatArray(RIDGE_COLUMNS) }
+    private val ridgeTall = FloatArray(RIDGES)
+    private val ridgeFoot = FloatArray(RIDGES)
 
     init {
         val given = drawing.filter { it.x.isNotEmpty() }
@@ -396,8 +406,61 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             }
             found.toIntArray()
         }
+        painting = if (strokes.isEmpty()) emptyList() else paintingOf()
+        paintFirst = 3 * THREAD_POINTS + (if (strokes.isEmpty()) 0 else RIDGES_DRAWN) * RIDGE_POINTS
+        paintDrawn = FloatArray(painting.size)
+        paintChanged = BooleanArray(painting.size)
         line = lineBuffer()
         threads = sceneBuffer()
+    }
+
+    /** The painting is laid out once, round the mountains and threads as they stand when it begins. */
+    private fun paintingOf(): List<PaintStroke> {
+        val s = InkPainting.FROM
+        val size = InkAwake.size(s, 0f)
+        val (cx, cy) = InkAwake.middle(midX, midY, s, 0f)
+        val born = ridges.indices.filter { k -> sources.any { it.thread == ridges[k].hill } }
+        for (k in born) place(k, ridges[k], s, size, cx, cy, 1f, 0f)
+        fun lineOf(k: Int) = PaintLine(ridges[k].hill, ridges[k].nth, ridgeX[k].copyOf(), ridgeY[k].copyOf(), ridgeFoot[k])
+        val threadLines = sources.map { source ->
+            val x0 = cx + (strokes[source.stroke].x[source.point] + source.ox - midX) * size
+            val y0 = cy + (strokes[source.stroke].y[source.point] + source.oy - midY) * size
+            val x1 = source.side * span(source.thread, size, cx).first
+            val y1 = threadEnd(source.thread, size, cx, cy)
+            PaintLine(3, 0, FloatArray(COLUMNS) { InkAwake.mix(x0, x1, it / (COLUMNS - 1f)) },
+                FloatArray(COLUMNS) { InkAwake.mix(y0, y1, InkAwake.smooth(0f, 1f, it / (COLUMNS - 1f))) }, 9f)
+        }
+        var x0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (stroke in strokes) for (i in stroke.x.indices) {
+            val x = cx + (stroke.x[i] - midX) * size; val y = cy + (stroke.y[i] - midY) * size
+            // As broad as its ink will be.
+            val r = stroke.r[i] * size * 2f
+            x0 = minOf(x0, x - r); x1 = maxOf(x1, x + r); y0 = minOf(y0, y - r); y1 = maxOf(y1, y + r)
+        }
+        // The brush goes over to the painting when nothing more of ridges and near ground is to be seen growing: what
+        // runs behind a mountain or fades at its end is not seen.
+        born.forEach { grown[3 + ridges[it].hill] = true }
+        var seenUntil = 0f
+        for (k in born) {
+            val ridge = ridges[k]
+            if (ridge.nth > 1) continue
+            val last = ridge.nth == (if (ridge.hill == 2) 0 else 1)
+            for (c in RIDGE_COLUMNS - 1 downTo 0) {
+                val q = c / (RIDGE_COLUMNS - 1f)
+                val x = ridgeX[k][c]
+                if (abs(x) > InkPainting.WIDE || ridgeY[k][c] - cover(k, x) <= 0.012f || (last && q > 0.93f)) continue
+                seenUntil = maxOf(seenUntil, InkAwake.BORN[ridge.hill] + ridge.from + (ridge.to - ridge.from) * q)
+                break
+            }
+        }
+        born.forEach { grown[3 + ridges[it].hill] = false }
+        return InkPainting(
+            seenUntil.coerceIn(InkPainting.EARLIEST, InkPainting.FROM),
+            floatArrayOf(x0, x1, y0, y1),
+            born.filter { ridges[it].nth < 2 }.map { lineOf(it) } + threadLines,
+            born.filter { ridges[it].nth == 2 }.map { lineOf(it) },
+            java.util.Random((midX * 7723f + midY * 9311f + whole * 401f).toLong()),
+        ).plan()
     }
 
     /**
@@ -484,14 +547,15 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 indices += a; indices += a + per + 1; indices += a + per
             }
         }
-        for (k in ridges.indices.reversed()) {
+        for (k in (0 until RIDGES_DRAWN).reversed()) {
             val first = 3 * THREAD_POINTS + k * RIDGE_POINTS
             // Its veil, then its line over it.
             sheet(first, RIDGE_COLUMNS, RIDGE_ROWS, 2, 2)
             sheet(first, RIDGE_COLUMNS, RIDGE_ROWS, 2, 0)
         }
+        for (k in painting.indices) sheet(paintFirst + k * PAINT_POINTS, PaintStroke.POINTS, 2, 2, 0)
         for (t in 0 until 3) sheet(t * THREAD_POINTS, COLUMNS, ROWS, ROWS, 0)
-        return AwakeBuffer(3 * THREAD_POINTS + ridges.size * RIDGE_POINTS, indices.toIntArray())
+        return AwakeBuffer(paintFirst + painting.size * PAINT_POINTS, indices.toIntArray())
     }
 
     /**
@@ -537,10 +601,11 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 h.coerceIn(0f, 1f) * InkAwake.smooth(0f, 0.14f, q) * InkAwake.smooth(0f, 0.3f, 1f - q)
             }
         }
-        return (0..2).flatMap { hill ->
+        val all = (0..2).flatMap { hill ->
             if (hill == 2) listOf(Ridge(hill, 0, outline(hill), 0f, 1f, 0f, NEAR_TIMES[0], NEAR_TIMES[1]))
             else List(3) { n -> Ridge(hill, n, outline(hill), LEVEL[n], RISE[n], INNER[n], FAR_TIMES[2 * n], FAR_TIMES[2 * n + 1]) }
         }
+        return all.sortedBy { it.nth == 2 }
     }
 
     /** Where hill [hill] begins near the drawing and ends far from it, along the way it is drawn; [size] is the drawing's. */
@@ -571,17 +636,25 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     /** How tall the mountain of [hill] is at [s], [wide] being its width: broad before it is high. It grows slowly. */
     private fun height(hill: Int, wide: Float, s: Float): Float =
         (if (hill == 2) HILL_HIGH[2] else minOf(HILL_HIGH[hill], abs(wide) / BROAD)) *
-            (1f + 0.06f * (1f - exp(-(s - 18f).coerceAtLeast(0f) / 25f)))
+            // It stands still once the painting goes on over it.
+            (1f + 0.06f * (1f - exp(-(minOf(s, InkPainting.FROM) - 18f).coerceAtLeast(0f) / 25f)))
 
     /** How far the brush has come along [ridge] at [s], 0 to 1. */
     private fun penned(ridge: Ridge, s: Float): Float =
         ((s - InkAwake.BORN[ridge.hill] - ridge.from) / (ridge.to - ridge.from)).coerceIn(0f, 1f)
 
-    /** The hill that point [v] of [threads] belongs to, or below zero for a point of a thread. */
-    fun hillOf(v: Int): Int = if (v < 3 * THREAD_POINTS) -1 else ridges[(v - 3 * THREAD_POINTS) / RIDGE_POINTS].hill
+    /** The hill that point [v] of [threads] belongs to; below zero for a thread, [PAINTED] for the painting. */
+    fun hillOf(v: Int): Int = if (v < 3 * THREAD_POINTS) -1 else if (v >= paintFirst) PAINTED else ridges[(v - 3 * THREAD_POINTS) / RIDGE_POINTS].hill
+
+    /** The stroke of [painting] that point [v] of [threads] belongs to, or below zero. */
+    fun strokeOf(v: Int): Int = if (v < paintFirst) -1 else (v - paintFirst) / PAINT_POINTS
 
     /** Whether point [v] of [threads] was changed by the last [write]. */
-    fun changedAt(v: Int): Boolean = changed[hillOf(v).let { if (it < 0) v / THREAD_POINTS else 3 + it }]
+    fun changedAt(v: Int): Boolean = when (val hill = hillOf(v)) {
+        PAINTED -> paintChanged[strokeOf(v)]
+        -1 -> changed[v / THREAD_POINTS]
+        else -> changed[3 + hill]
+    }
 
     /** Writes both meshes as they are at [time]. */
     fun write(time: AwakeTime) {
@@ -716,16 +789,54 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             changed[part] = born || grown[part]
             if (!born && grown[part]) {
                 if (part < 3) empty(t * THREAD_POINTS, THREAD_POINTS)
-                else for ((k, ridge) in ridges.withIndex()) if (ridge.hill == t) empty(3 * THREAD_POINTS + k * RIDGE_POINTS, RIDGE_POINTS)
+                else for ((k, ridge) in ridges.withIndex()) if (ridge.hill == t && ridge.nth < 2) empty(3 * THREAD_POINTS + k * RIDGE_POINTS, RIDGE_POINTS)
             }
             grown[part] = born
         }
         // Every ridge's place first: what stands nearer covers what is behind it.
         for ((k, ridge) in ridges.withIndex()) if (grown[3 + ridge.hill]) place(k, ridge, s, size, cx, cy, away, spread)
         for ((k, ridge) in ridges.withIndex()) {
-            if (grown[3 + ridge.hill]) writeRidge(k, ridge, s, breath * 0.9f, drawnBack, color)
+            if (ridge.nth < 2 && grown[3 + ridge.hill]) writeRidge(k, ridge, s, breath * 0.9f, drawnBack, color)
         }
+        writePainting(time, breath * 0.9f, drawnBack.coerceIn(0f, 1f), color)
         for (source in sources) if (grown[source.thread]) writeThread(source, s, size, cx, cy, away, breath, drawnBack, spread, color)
+    }
+
+    /** Only the stroke in work is written; its tip is wet, darker and fuller, and runs on. */
+    private fun writePainting(time: AwakeTime, tinted: Float, shown: Float, color: FloatArray) {
+        val answered = maxOf(time.answerSec, time.revealSec)
+        // A change of the answer's colour or of the way home touches every stroke that is there.
+        val look = tinted * 7f + shown
+        val restyled = look != paintLook
+        paintLook = look
+        for ((k, stroke) in painting.withIndex()) {
+            val pen = stroke.drawn(time.waySec, answered)
+            paintChanged[k] = pen != paintDrawn[k] || (restyled && pen > 0f)
+            if (!paintChanged[k]) continue
+            paintDrawn[k] = pen
+            val first = paintFirst + k * PAINT_POINTS
+            val length = stroke.length
+            var low = 0
+            var nx = 0f; var ny = 1f
+            for (c in 0 until PaintStroke.POINTS) {
+                val q = minOf(c / (PaintStroke.POINTS - 1f), pen)
+                val at = q * (PaintStroke.POINTS - 1)
+                low = at.toInt().coerceAtMost(PaintStroke.POINTS - 2)
+                val x = InkAwake.mix(stroke.x[low], stroke.x[low + 1], at - low)
+                val y = InkAwake.mix(stroke.y[low], stroke.y[low + 1], at - low)
+                val tx = stroke.x[low + 1] - stroke.x[low]; val ty = stroke.y[low + 1] - stroke.y[low]
+                val long = hypot(tx, ty)
+                if (long > 1e-6f) { nx = -ty / long; ny = tx / long }
+                val wet = if (pen >= 1f || pen <= 0f) 0f else 1f - InkAwake.smooth(0.01f, 0.07f, (pen - q) * length)
+                val body = stroke.half * (0.45f + 0.55f * InkAwake.smooth(0f, 0.2f, minOf(q, 1f - q)))
+                val half = InkAwake.mix(body, maxOf(WET_HALF, stroke.half * 1.5f), wet) / CORE
+                val alpha = if (pen <= 0f) 0f else InkAwake.mix(stroke.strength, DARK, wet) * shown
+                for (i in 0..2) color[i] = InkAwake.mix(INK[i], TINT[1][i], tinted)
+                val u = mirrored((q * length + k * 0.37f) / TEXTURE_METRES)
+                threads.put(first + c * 2, x + nx * half, y + ny * half, u, 0f, color, alpha)
+                threads.put(first + c * 2 + 1, x - nx * half, y - ny * half, u, 1f, color, alpha)
+            }
+        }
     }
 
     private fun empty(first: Int, count: Int) {
@@ -831,8 +942,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val half = InkAwake.mix(halfOf(n - 1), halfOf(n), turned) * broad * tip / CORE
             // Mist drifts at the feet and leaves bare paper.
             val low0 = 1f - InkAwake.smooth(0.08f, 0.4f, (y - foot) / tall)
-            val drift = InkAwake.smooth(0.3f, 0.85f, 0.5f + 0.5f * sin(x * 8f - s * 0.5f + t * 2f + n))
-            val clear = 1f - 0.9f * low0 * drift * InkAwake.smooth(17f, 24f, s) *
+            val drift = InkAwake.smooth(0.3f, 0.85f, 0.5f + 0.5f * sin(x * 8f - minOf(s, InkPainting.FROM) * 0.5f + t * 2f + n))
+            val clear = 1f - 0.9f * low0 * drift * InkAwake.smooth(17f, 24f, minOf(s, InkPainting.FROM)) *
                 (if (n == 0) InkAwake.smooth(0.1f, 0.3f, q) else 1f) * (if (t == 2) 0.5f else 1f)
             // The last ridge's end dies away.
             val last = n == (if (t == 2) 0 else 2)
@@ -842,7 +953,9 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 (if (last) InkAwake.smooth(0f, 0.15f, 1f - q) else 1f) * clear * open
             // The veil hangs from the ridge to the middle of the mountain, and never into a nearer one.
             // Where the mountain's line begins it comes in softly, without an upright edge.
-            val inside = if (n == 0) InkAwake.smooth(0f, 0.3f, q) else 1f
+            val inside = InkAwake.smooth(0f, 0.3f, q)
+            // Nor has it an upright edge where the brush is or where the ridge ends.
+            val soft = inside * InkAwake.smooth(0f, 0.25f, 1f - q) * (if (pen >= 1f) 1f else InkAwake.smooth(0f, 0.2f, pen - q))
             val veil = maxOf(y - (0.012f + 0.5f * (y - foot).coerceAtLeast(0f)) * inside, minOf(y, top))
             // Seen from where the person sits it lies just where it would on the sheet; only the two eyes part the ridges.
             val depth = DEPTH_EACH * InkAwake.mix((n - 1).coerceAtLeast(0).toFloat(), n.toFloat(), turned)
@@ -855,15 +968,11 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             put(0, x + nx * half, y + ny * half, 0f, there * (1f - 0.8f * dry))
             put(1, x - nx * half, y - ny * half, 1f, there * (1f - 0.8f * dry))
             for (i in 0..2) color[i] = InkAwake.mix(HAZE[i], TINT[t][i], tinted)
-            put(2, x, y, 0.5f, VEIL * there * inside)
+            put(2, x, y, 0.5f, VEIL * there * soft)
             put(3, x, veil, 0.5f, 0f)
         }
     }
 
-    private val ridgeX = Array(RIDGES) { FloatArray(RIDGE_COLUMNS) }
-    private val ridgeY = Array(RIDGES) { FloatArray(RIDGE_COLUMNS) }
-    private val ridgeTall = FloatArray(RIDGES)
-    private val ridgeFoot = FloatArray(RIDGES)
     private val pathX = FloatArray(COLUMNS)
     private val pathY = FloatArray(COLUMNS)
 
@@ -891,7 +1000,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val w = minOf(c / (COLUMNS - 1f), head)
             val u = long * w
             val x = x0 + side * u
-            val calm = 0.008f * sin(u * 14f - s * 1.7f + t * 2f + side) * InkAwake.smooth(0f, 0.2f, u) * (1f - InkAwake.smooth(0.7f, 1f, w))
+            val calm = 0.008f * sin(u * 14f - minOf(s, InkPainting.FROM) * 1.7f + t * 2f + side) * InkAwake.smooth(0f, 0.2f, u) * (1f - InkAwake.smooth(0.7f, 1f, w))
             val y = InkAwake.mix(y0, y1, InkAwake.smooth(0f, 1f, w)) + calm
             // At the root it moves as the line does there; further on as the water where it is, at its end as its ridge.
             val own = InkAwake.smooth(0f, reach, u)
@@ -946,6 +1055,11 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         private const val RIDGE_COLUMNS = 96
         /** Two mountains with two ridges behind each, and the near ground. */
         private const val RIDGES = 7
+        /** The farthest two are only the pattern of the far range that the painting draws. */
+        private const val RIDGES_DRAWN = 5
+        private const val PAINT_POINTS = PaintStroke.POINTS * 2
+        const val PAINTED = 3
+        private const val WET_HALF = 0.0055f
         /** Two along the ridge's line and two down its veil. */
         private const val RIDGE_ROWS = 4
         private const val RIDGE_POINTS = RIDGE_COLUMNS * RIDGE_ROWS
@@ -1048,6 +1162,7 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     private var picture: TextureResource? = null
     private var shown = false
     private var frame = 0
+    private var threadStrength = -1f
 
     val ready: Boolean get() = entity != null
 
@@ -1101,12 +1216,14 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     /** Position, picture place and colour of every point side by side, each mesh as strong as it is seen. */
     private fun gather(made: AwakeShape, ofLine: Float, ofThreads: Float) {
         var at = 0
+        val restrength = ofThreads != threadStrength
+        threadStrength = ofThreads
         for (part in 0..1) {
             val buffer = if (part == 0) made.threads else made.line
             val strength = if (part == 0) ofThreads else ofLine
             for (v in 0 until buffer.vertices) {
                 // A thread's and a hill's points lie together; what did not change stays as it is in the buffer.
-                if (part == 0 && !made.changedAt(v)) { at += FLOATS; continue }
+                if (part == 0 && !made.changedAt(v) && !(restrength && made.hillOf(v) == AwakeShape.PAINTED)) { at += FLOATS; continue }
                 points[at++] = buffer.positions[v * 3]; points[at++] = buffer.positions[v * 3 + 1]; points[at++] = buffer.positions[v * 3 + 2]
                 points[at++] = buffer.uvs[v * 2]; points[at++] = buffer.uvs[v * 2 + 1]
                 points[at++] = buffer.colors[v * 4]; points[at++] = buffer.colors[v * 4 + 1]; points[at++] = buffer.colors[v * 4 + 2]
@@ -1174,6 +1291,7 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
         mesh?.close(); mesh = null
         shape = null
         shown = false
+        threadStrength = -1f
     }
 
     fun release() {

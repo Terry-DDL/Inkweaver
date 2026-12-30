@@ -79,7 +79,7 @@ class InkAwakeTest {
     @Test
     fun thePlaneIsNeverLeftAndTheTrianglesKeepWithinTheirNumber() = eachDrawing { shape, said ->
         val triangles = shape.line.triangles + shape.threads.triangles
-        assertTrue("$triangles triangles, $said", triangles <= 16_000)
+        assertTrue("$triangles triangles, $said", triangles <= 24_000)
         assertTrue("indices, $said", shape.line.indices.all { it in 0 until shape.line.vertices })
         for (s in floatArrayOf(6.6f, 9f, 14.5f, 24f, 60f)) {
             shape.write(AwakeTime(s))
@@ -105,7 +105,7 @@ class InkAwakeTest {
         val shape = AwakeShape(drawing)
         assertTrue("not taken over, $said", shape.fits)
         val count = shape.line.triangles + shape.threads.triangles
-        assertTrue("$count triangles, $said", count <= 16_000)
+        assertTrue("$count triangles, $said", count <= 24_000)
         // Home again the line lies where it was drawn: every stroke has ink at its beginning.
         shape.write(AwakeTime(20f, returnSec = 1f, returning = true))
         val at = shape.line.positions
@@ -135,6 +135,143 @@ class InkAwakeTest {
             val shape = AwakeShape(drawing)
             assertTrue("${drawing.size} strokes", !shape.fits)
             assertEquals(0, shape.line.triangles + shape.threads.triangles)
+        }
+    }
+
+    /** The centre line of stroke [k] as the mesh shows it: how much of it is seen, and how much of that within the view. */
+    private fun inkOf(shape: AwakeShape, first: Int, k: Int): Pair<Float, Float> {
+        var all = 0f; var inView = 0f
+        val at = shape.threads.positions
+        fun middle(c: Int): Pair<Float, Float> {
+            val v = first + k * PaintStroke.POINTS * 2 + c * 2
+            return (at[v * 3] + at[v * 3 + 3]) * 0.5f to (at[v * 3 + 1] + at[v * 3 + 4]) * 0.5f
+        }
+        for (c in 1 until PaintStroke.POINTS) {
+            if (shape.threads.colors[(first + k * PaintStroke.POINTS * 2 + c * 2) * 4 + 3] < 0.1f) continue
+            val a = middle(c - 1); val b = middle(c)
+            val long = hypot(b.first - a.first, b.second - a.second)
+            all += long
+            // Eighty degrees before the visitor, who sits 1.308 m before the sheet.
+            if (abs(b.first) <= 1.308f * kotlin.math.tan(Math.toRadians(40.0)).toFloat() && b.second > -0.8f && b.second < 0.7f) inView += long
+        }
+        return all to inView
+    }
+
+    private fun firstPainted(shape: AwakeShape): Int = (0 until shape.threads.vertices).first { shape.strokeOf(it) >= 0 }
+
+    /** IW-582: 200 drawings, every half second from 8 s to 75 s: the brush is seen at work. */
+    @Test
+    fun aStrokeIsAlwaysGrowingWithinTheView() {
+        for (k in 0 until 200) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            val first = firstPainted(shape)
+            var before: FloatArray? = null
+            var colors: FloatArray? = null
+            var inked = FloatArray(shape.painting.size)
+            var half = 16
+            while (half <= 150) {
+                val s = half * 0.5f
+                shape.write(AwakeTime(s))
+                val at = shape.threads.positions
+                val now = FloatArray(inked.size)
+                var grown = 0f
+                for (i in now.indices) {
+                    val (all, inView) = inkOf(shape, first, i)
+                    now[i] = all
+                    if (all - inked[i] > 1e-4f) grown += (all - inked[i]) * (inView / all)
+                }
+                inked = now
+                val old = before
+                if (s > InkPainting.FROM) {
+                    assertTrue("the brush rests at $s s, grown $grown m, seed ${seed + k}", grown >= 0.012f)
+                } else if (old != null && grown < 0.012f) {
+                    // Until then the threads and the mountains: a place of theirs has run on. A thread slows as it arrives.
+                    var run = 0f
+                    for (v in 0 until first) {
+                        if (shape.threads.colors[v * 4 + 3] < 0.08f || abs(at[v * 3]) > 1.098f) continue
+                        val moved = hypot(at[v * 3] - old[v * 3], at[v * 3 + 1] - old[v * 3 + 1])
+                        // A point that is born has no place before.
+                        if (colors!![v * 4 + 3] >= 0.08f || old[v * 3] != 0f) run = maxOf(run, moved)
+                    }
+                    assertTrue("nothing runs on at $s s: $run m, seed ${seed + k} threads ${shape.sources.map { it.thread }}", run >= 0.002f)
+                }
+                before = at.copyOf(); colors = shape.threads.colors.copyOf()
+                half++
+            }
+        }
+    }
+
+    @Test
+    fun onePlaceAtATimeAndNoJumpAcrossThePicture() {
+        for (k in 0 until 40) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            val first = firstPainted(shape)
+            val inked = FloatArray(shape.painting.size)
+            var last = 0
+            var tenth = 200
+            while (tenth <= 750) {
+                shape.write(AwakeTime(tenth / 10f))
+                val changed = ArrayList<Int>()
+                for (i in inked.indices) {
+                    val all = inkOf(shape, first, i).first
+                    if (abs(all - inked[i]) > 1e-4f) changed += i
+                    inked[i] = all
+                }
+                // One stroke, or the end of one and the ones that the brush began right after it.
+                if (changed.isNotEmpty()) {
+                    assertTrue("two places at ${tenth / 10f}: $changed, seed ${seed + k}", changed.first() >= last && changed.last() - changed.first() == changed.size - 1)
+                    last = changed.last()
+                }
+                tenth++
+            }
+        }
+    }
+
+    @Test
+    fun nothingOfThePaintingComesNearTheDrawing() {
+        for (k in 0 until 200) {
+            val drawing = drawing(Random(seed + k))
+            val shape = AwakeShape(drawing)
+            val first = firstPainted(shape)
+            shape.write(AwakeTime(80f))
+            var x0 = 9f; var x1 = -9f; var y0 = 9f; var y1 = -9f
+            for (v in 0 until shape.line.vertices) {
+                x0 = minOf(x0, shape.line.positions[v * 3]); x1 = maxOf(x1, shape.line.positions[v * 3])
+                y0 = minOf(y0, shape.line.positions[v * 3 + 1]); y1 = maxOf(y1, shape.line.positions[v * 3 + 1])
+            }
+            // A sixth of the drawing as it is seen; the line's own breadth is part of what is measured here.
+            val free = 0.16f * maxOf(x1 - x0, y1 - y0)
+            var painted = 0
+            for (v in first until shape.threads.vertices) {
+                if (shape.threads.colors[v * 4 + 3] < 0.1f) continue
+                painted++
+                val x = shape.threads.positions[v * 3]; val y = shape.threads.positions[v * 3 + 1]
+                assertTrue("paint at $x $y by the drawing $x0..$x1 $y0..$y1, seed ${seed + k}",
+                    x < x0 - free || x > x1 + free || y < y0 - free || y > y1 + free)
+            }
+            assertTrue("hardly anything is painted, seed ${seed + k}", painted > 500)
+            assertTrue("${shape.line.triangles + shape.threads.triangles} triangles, seed ${seed + k}", shape.line.triangles + shape.threads.triangles <= 24_000)
+        }
+    }
+
+    @Test
+    fun theAnswerFinishesTheStrokeInWorkAndBeginsNoOther() {
+        val dice = Random(seed)
+        for (k in 0 until 40) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            val first = firstPainted(shape)
+            val at = InkPainting.FROM + dice.nextFloat() * 50f
+            fun inked() = FloatArray(shape.painting.size) { inkOf(shape, first, it).first }
+            shape.write(AwakeTime(at))
+            val then = inked()
+            shape.write(AwakeTime(at + 0.5f, answerSec = 0.5f))
+            val soon = inked()
+            shape.write(AwakeTime(at + 5f, answerSec = 5f))
+            val later = inked()
+            val grew = then.indices.filter { soon[it] - then[it] > 1e-4f }
+            assertTrue("$grew grew after the answer at $at, seed ${seed + k}", grew.size <= 1)
+            for (i in then.indices) assertEquals("stroke $i goes on after the answer at $at, seed ${seed + k}", soon[i], later[i], 1e-4f)
+            for (i in grew) assertEquals("not finished, seed ${seed + k}", shape.painting[i].length, soon[i], 0.02f * shape.painting[i].length + 0.002f)
         }
     }
 
@@ -230,7 +367,7 @@ class InkAwakeTest {
             AwakeStroke(FloatArray(100) { -0.4f + 0.008f * it }, FloatArray(100) { -0.25f + 0.0007f * k }, FloatArray(100) { 0.005f })
         }
         val shape = AwakeShape(long)
-        assertTrue("${shape.line.triangles}", shape.line.triangles + shape.threads.triangles <= 16_000)
+        assertTrue("${shape.line.triangles}", shape.line.triangles + shape.threads.triangles <= 24_000)
     }
 
     @Test
@@ -450,7 +587,8 @@ class InkAwakeTest {
                 for (m in moved) assertTrue("the tick is bent at $s, seed ${seed + k}", hypot(m.first - moved[0].first, m.second - moved[0].second) < 1e-4f)
                 s += 0.13f
             }
-            assertTrue("the line is carried $most, seed ${seed + k}", most in 0.010f..0.024f)
+            // IW-582: the sideways wave is off.
+            assertTrue("the line is carried $most, seed ${seed + k}", most < 1e-4f)
         }
     }
 
@@ -464,16 +602,8 @@ class InkAwakeTest {
             low = minOf(low, InkAwake.swell(x, y, s)); high = maxOf(high, InkAwake.swell(x, y, s))
             assertEquals(0f, InkAwake.waveX(x, y, 7f), 0f)
         }
-        assertTrue("$far", far in 0.010f..0.016f)
+        assertEquals("the sideways wave is off", 0f, far, 0f)
         assertTrue("$low $high", low in 0.66f..0.7f && high in 1.3f..1.34f)
-        // Lengthways a wave comes round after 15 to 25 cm, and at one place after 2.5 to 4 s: seen as sign changes.
-        fun turns(value: (Float) -> Float, to: Float): Int {
-            var count = 0; var before = value(0f); var at = 0f
-            while (at < to) { at += to / 4000f; val now = value(at); if (now * before < 0f) count++; before = now }
-            return count
-        }
-        assertTrue(turns({ InkAwake.waveY(it, 0.05f, 20f) }, 2f) in 16..27)
-        assertTrue(turns({ InkAwake.waveY(0.1f, 0.05f, 20f + it) }, 40f) in 20..32)
     }
 
     @Test
@@ -580,7 +710,8 @@ class InkAwakeTest {
         }
         for (hill in 0..1) {
             var before = 0f
-            for (s in floatArrayOf(14f, 18f, 30f, 38f)) {
+            for (after in floatArrayOf(3f, 4.5f, 6.5f)) {
+                val s = InkAwake.BORN[hill] + after
                 val now = inked(hill, s)
                 assertTrue("hill $hill has no more line at $s than before: $before $now, seed $seed", now > before + 0.05f)
                 before = now
