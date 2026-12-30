@@ -92,6 +92,10 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_GROWL("audio/voice_growl_1.wav", "audio/voice_growl_2.wav"),
     VOICE_HISS("audio/voice_hiss_1.wav", "audio/voice_hiss_2.wav"),
     VOICE_SQUEAK("audio/voice_squeak_1.wav", "audio/voice_squeak_2.wav"),
+    /** A sheep or goat, from a recording. */
+    VOICE_BLEAT("audio/voice_bleat_1.wav"),
+    /** A frog, from a recording. */
+    VOICE_CROAK("audio/voice_croak_1.wav"),
 
     /** Neutral CC0 foley sounds shaped by size pitch, loudness, and material/ground (IW-40). */
     FX_SOFT("audio/fx_soft_1.wav", "audio/fx_soft_2.wav", "audio/fx_soft_3.wav"),

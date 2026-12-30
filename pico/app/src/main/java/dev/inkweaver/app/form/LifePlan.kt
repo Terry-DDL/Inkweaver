@@ -290,6 +290,10 @@ data class LifeTemper(val fear: Float = 0.3f, val curiosity: Float = 0.5f, val a
 data class LifeVoice(
     val family: VoiceFamily = VoiceFamily.NONE,
     val pitch: Float = 0f,
+    /** Drawn legs, or -1 when the family is already the call. */
+    val legs: Int = -1,
+    val winged: Boolean = false,
+    val water: Boolean = false,
 )
 
 /**

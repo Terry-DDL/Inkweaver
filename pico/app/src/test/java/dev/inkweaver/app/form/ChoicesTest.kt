@@ -11,6 +11,9 @@ import org.junit.Test
 
 class ChoicesTest {
     private val ANY_BEING = listOf("Come closer", "Spin")
+    private val CALL_WORDS = setOf(
+        "Meow", "Bark", "Sing", "Neigh", "Moo", "Roar", "Growl", "Hiss", "Squeak", "Bleat", "Croak",
+    )
     @get:Rule val seed = TestSeed
 
     @Test
@@ -66,7 +69,11 @@ class ChoicesTest {
         val emptyAnswer = madeUpHead(Random(seed.value)).dropLast(1) + ""","life":{}}"""
         val fallback = parsed(emptyAnswer)
         assertTrue(!fallback.life?.touch.isNullOrEmpty())
-        assertEquals(ANY_BEING, choicesOf(fallback, canMove = true).map { it.word })
+        val answered = choicesOf(fallback, canMove = true)
+        assertEquals(3, answered.size)
+        assertEquals(ANY_BEING, answered.take(2).map { it.word })
+        assertEquals(LifeAction.CALL, answered.last().step?.action)
+        assertTrue(answered.last().word in CALL_WORDS)
     }
 
     @Test
@@ -74,17 +81,27 @@ class ChoicesTest {
         val fly = LifeStep(LifeAction.FLY)
         val dive = LifeStep(LifeAction.DIVE)
         val plan = LifePlan(touch = listOf(listOf(fly, dive)), motion = MotionParams(), can = LifeCan())
-        assertEquals(ANY_BEING, choicesOf(withLife(plan), canMove = true).map { it.word })
+        val unanswered = choicesOf(withLife(plan), canMove = true)
+        assertEquals(3, unanswered.size)
+        assertEquals(ANY_BEING, unanswered.take(2).map { it.word })
+        assertEquals(LifeAction.CALL, unanswered.last().step?.action)
+        assertTrue(unanswered.last().word in CALL_WORDS)
 
         val floating = LifePlan(
             touch = listOf(listOf(fly, dive)),
             motion = MotionParams(carry = MotionCarry.FLOAT),
             can = LifeCan(fly = 0.3f, dive = 0.6f),
         )
-        assertSame(dive, choicesOf(withLife(floating), canMove = true).single().step)
+        val afloat = choicesOf(withLife(floating), canMove = true)
+        assertEquals(2, afloat.size)
+        assertSame(dive, afloat[0].step)
+        assertEquals(LifeAction.CALL, afloat[1].step?.action)
 
         val flyer = LifePlan(touch = floating.touch, motion = floating.motion, can = LifeCan(fly = 0.8f))
-        assertSame(fly, choicesOf(withLife(flyer), canMove = true).single().step)
+        val flying = choicesOf(withLife(flyer), canMove = true)
+        assertEquals(2, flying.size)
+        assertSame(fly, flying[0].step)
+        assertEquals(LifeAction.CALL, flying[1].step?.action)
     }
 
     @Test
@@ -147,8 +164,56 @@ class ChoicesTest {
         val rules = life?.rules.orEmpty()
         for (choice in choices) {
             assertTrue("$name: ${choice.word}", choice.word.matches(Regex("[A-Z][a-z]+( [a-z]+)?")))
-            assertTrue(name, choices.map { it.word } == ANY_BEING || steps.any { it === choice.step } || rules.any { it === choice.rule })
+            val offered = choice.word in ANY_BEING || choice.step?.action == LifeAction.CALL ||
+                steps.any { it === choice.step } || rules.any { it === choice.rule }
+            assertTrue(name, offered)
         }
+    }
+
+    @Test
+    fun everyLivingFamilyOffersItsCall() {
+        val words = mapOf(
+            VoiceFamily.MEOW to "Meow",
+            VoiceFamily.BARK to "Bark",
+            VoiceFamily.CHIRP to "Sing",
+            VoiceFamily.NEIGH to "Neigh",
+            VoiceFamily.MOO to "Moo",
+            VoiceFamily.ROAR to "Roar",
+            VoiceFamily.GROWL to "Growl",
+            VoiceFamily.HISS to "Hiss",
+            VoiceFamily.SQUEAK to "Squeak",
+        )
+        for ((family, word) in words) {
+            val choices = choicesOf(withLife(LifePlan(voice = LifeVoice(family))), canMove = false)
+            assertTrue("$family", choices.size <= 3)
+            assertTrue("$family $word", choices.any { it.word == word && it.step?.action == LifeAction.CALL })
+        }
+    }
+
+    @Test
+    fun aSelfMovingThingWithNoVoiceStillCalls() {
+        val design = parsed(madeUpHead(Random(seed.value)))
+        val choices = choicesOf(design, canMove = true)
+        assertTrue(choices.size <= 3)
+        assertTrue(choices.any { it.step?.action == LifeAction.CALL && it.word in CALL_WORDS })
+
+        val water = withLife(LifePlan(voice = LifeVoice(VoiceFamily.WATER), motion = MotionParams()))
+        val wet = choicesOf(water, canMove = false)
+        assertTrue(wet.size <= 3)
+        assertTrue(wet.any { it.word == "Croak" && it.step?.action == LifeAction.CALL })
+
+        val still = withLife(LifePlan(voice = LifeVoice(VoiceFamily.NONE)))
+        val winged = FormDesign(
+            still.name, still.story, still.kind, still.viewDistance, still.skin, still.parts, still.details, still.world,
+            nature = Nature(Temper.CALM, Voice.NONE, Gait.FLY),
+            life = LifePlan(voice = LifeVoice(VoiceFamily.NONE)),
+        )
+        val song = choicesOf(winged, canMove = false)
+        assertTrue(song.size <= 3)
+        assertTrue(song.any { it.word == "Sing" && it.step?.action == LifeAction.CALL })
+
+        val breeze = choicesOf(withLife(LifePlan(voice = LifeVoice(VoiceFamily.WIND))), canMove = false)
+        assertTrue(breeze.none { it.step?.action == LifeAction.CALL })
     }
 
     private fun withLife(life: LifePlan?, tag: String = ""): FormDesign {

@@ -12,6 +12,29 @@ import dev.inkweaver.app.form.VoiceFamily
  * non-living voices (`BELL`, `WOOD`, `STRING`, `WATER`, `WIND`), resolves to a gentle sound shaped by pitch and size.
  */
 object VoiceSounds {
+    private val AUTHORED = setOf(
+        VoiceFamily.MEOW, VoiceFamily.BARK, VoiceFamily.CHIRP, VoiceFamily.NEIGH, VoiceFamily.MOO,
+        VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK,
+    )
+    private val ASSIGNABLE = setOf(VoiceFamily.NONE, VoiceFamily.WATER, VoiceFamily.WIND)
+
+    /** Longest variant of each living call, in seconds, from the file headers. */
+    private val FILE_SECONDS = mapOf(
+        SoundEvent.VOICE_CAT to 0.549833f,
+        SoundEvent.VOICE_DOG to 0.650000f,
+        SoundEvent.VOICE_BIRD to 1.400000f,
+        SoundEvent.VOICE_HORSE to 1.235167f,
+        SoundEvent.VOICE_COW to 1.610917f,
+        SoundEvent.VOICE_ROAR to 1.137667f,
+        SoundEvent.VOICE_GROWL to 2.199958f,
+        SoundEvent.VOICE_HISS to 0.900000f,
+        SoundEvent.VOICE_SQUEAK to 0.400000f,
+        SoundEvent.VOICE_BLEAT to 0.709708f,
+        SoundEvent.VOICE_CROAK to 1.000000f,
+    )
+
+    fun fileSeconds(event: SoundEvent): Float = FILE_SECONDS[event] ?: 0f
+
     fun eventFor(family: VoiceFamily): SoundEvent? = when (family) {
         VoiceFamily.MEOW -> SoundEvent.VOICE_CAT
         VoiceFamily.BARK -> SoundEvent.VOICE_DOG
@@ -30,14 +53,105 @@ object VoiceSounds {
         VoiceFamily.NONE -> null
     }
 
+    /** A call already carrying legs uses size and kind. Otherwise the authored family. */
+    fun eventFor(voice: LifeVoice, size: Float): SoundEvent? {
+        if (voice.legs >= 0) return kindCall(voice, size)
+        return eventFor(voice.family)
+    }
+
     /** Shapes a [LifeVoice] call with volume scale and SDK playback speed from `size` + `voice.pitch`. */
     fun callCue(voice: LifeVoice, size: Float = 0.4f, gainScale: Float = 1f): SoundCue? {
-        val ev = eventFor(voice.family) ?: return null
+        val ev = eventFor(voice, size) ?: return null
         val sizePitch = SoundTuning.PITCH_SMALL + (SoundTuning.PITCH_LARGE - SoundTuning.PITCH_SMALL) * size.coerceIn(0f, 1f)
         val speed = (sizePitch * (1f + voice.pitch.coerceIn(-1f, 1f) * SoundTuning.VOICE_PITCH_RANGE))
             .coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX)
         val vol = (SoundTuning.eventVolume(ev) * gainScale).coerceIn(0.05f, 0.85f)
         return SoundCue(event = ev, volume = vol, speed = speed)
+    }
+
+    /** The word for a living call, or null when this thing stays quiet. */
+    fun livingWord(
+        voice: LifeVoice,
+        size: Float,
+        legs: Int,
+        winged: Boolean,
+        water: Boolean,
+        movesItself: Boolean,
+    ): String? {
+        if (voice.legs < 0 && voice.family in AUTHORED) return signWord(eventFor(voice.family)!!)
+        if (!movesItself || voice.family !in ASSIGNABLE) return null
+        val heard = heardVoice(voice, size, legs, winged, water, true)
+        val event = eventFor(heard, size) ?: return null
+        return signWord(event)
+    }
+
+    /**
+     * Keeps an authored family. A thing that moves by itself, and whose family is none or water or wind,
+     * takes a call from its size and kind.
+     */
+    fun heardVoice(
+        voice: LifeVoice,
+        size: Float,
+        legs: Int,
+        winged: Boolean,
+        water: Boolean,
+        movesItself: Boolean,
+    ): LifeVoice {
+        if (voice.legs < 0 && voice.family in AUTHORED) return voice
+        if (!movesItself || voice.family !in ASSIGNABLE) return voice
+        val carried = voice.copy(
+            legs = if (voice.legs >= 0) voice.legs else legs.coerceAtLeast(0),
+            winged = voice.winged || winged,
+            water = voice.water || water || voice.family == VoiceFamily.WATER,
+        )
+        return carried.copy(family = familyOf(kindCall(carried, size)))
+    }
+
+    fun signWord(event: SoundEvent): String = when (event) {
+        SoundEvent.VOICE_CAT -> "Meow"
+        SoundEvent.VOICE_DOG -> "Bark"
+        SoundEvent.VOICE_BIRD -> "Sing"
+        SoundEvent.VOICE_HORSE -> "Neigh"
+        SoundEvent.VOICE_COW -> "Moo"
+        SoundEvent.VOICE_ROAR -> "Roar"
+        SoundEvent.VOICE_GROWL -> "Growl"
+        SoundEvent.VOICE_HISS -> "Hiss"
+        SoundEvent.VOICE_SQUEAK -> "Squeak"
+        SoundEvent.VOICE_BLEAT -> "Bleat"
+        SoundEvent.VOICE_CROAK -> "Croak"
+        else -> "Call"
+    }
+
+    private fun kindCall(voice: LifeVoice, size: Float): SoundEvent {
+        if (voice.water) return SoundEvent.VOICE_CROAK
+        if (voice.winged) return SoundEvent.VOICE_BIRD
+        val s = size.coerceIn(0f, 1f)
+        val legs = voice.legs
+        return when {
+            legs >= 4 && s >= 0.7f -> SoundEvent.VOICE_ROAR
+            legs >= 4 && s >= 0.40f -> SoundEvent.VOICE_BLEAT
+            legs >= 4 && s >= 0.22f -> SoundEvent.VOICE_GROWL
+            legs >= 4 -> SoundEvent.VOICE_SQUEAK
+            legs >= 2 && s >= 0.75f -> SoundEvent.VOICE_ROAR
+            legs >= 2 && s >= 0.45f -> SoundEvent.VOICE_DOG
+            legs >= 2 -> SoundEvent.VOICE_CAT
+            s >= 0.7f -> SoundEvent.VOICE_ROAR
+            s >= 0.4f -> SoundEvent.VOICE_GROWL
+            else -> SoundEvent.VOICE_HISS
+        }
+    }
+
+    private fun familyOf(event: SoundEvent): VoiceFamily = when (event) {
+        SoundEvent.VOICE_CAT -> VoiceFamily.MEOW
+        SoundEvent.VOICE_DOG -> VoiceFamily.BARK
+        SoundEvent.VOICE_BIRD -> VoiceFamily.CHIRP
+        SoundEvent.VOICE_HORSE -> VoiceFamily.NEIGH
+        SoundEvent.VOICE_COW -> VoiceFamily.MOO
+        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_CROAK -> VoiceFamily.ROAR
+        SoundEvent.VOICE_GROWL, SoundEvent.VOICE_BLEAT -> VoiceFamily.GROWL
+        SoundEvent.VOICE_HISS -> VoiceFamily.HISS
+        SoundEvent.VOICE_SQUEAK -> VoiceFamily.SQUEAK
+        else -> VoiceFamily.NONE
     }
 
     /**

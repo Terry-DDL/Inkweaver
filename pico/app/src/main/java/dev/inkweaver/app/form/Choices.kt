@@ -1,5 +1,7 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.sound.VoiceSounds
+
 /** Keep the original step or rule so the caller can play it with all its authored settings. */
 data class Choice(
     val word: String,
@@ -16,7 +18,29 @@ data class Choice(
 /** The first usable choice in each of travel, body movement and world effects. */
 fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
     val own = design.life?.takeUnless { it.isWordlessDefault() }?.let { ownChoices(design, it, canMove) }.orEmpty()
-    return own.ifEmpty { if (canMove) anyBeing else emptyList() }
+    val base = own.ifEmpty { if (canMove) anyBeing else emptyList() }
+    return withCall(design, base)
+}
+
+/** Resting a hand on a living being offers its call among the three signs. */
+private fun withCall(design: FormDesign, base: List<Choice>): List<Choice> {
+    val word = callWord(design) ?: return base.take(3)
+    if (base.any { it.step?.action == LifeAction.CALL || it.word == word }) return base.take(3)
+    val room = if (base.size >= 3) base.dropLast(1) else base
+    return (room + Choice(word, step = LifeStep(LifeAction.CALL))).take(3)
+}
+
+private fun callWord(design: FormDesign): String? {
+    val life = design.life
+    val voice = life?.voice ?: LifeVoice()
+    val movesItself = design.nature.moves || life?.motion != null || life?.stature != null
+    val winged = design.nature.gait == Gait.FLY ||
+        design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
+        design.details.any { it is Fan && it.move == PartMove.FLAP }
+    val water = voice.family == VoiceFamily.WATER ||
+        design.world.setting == Setting.WATER ||
+        design.world.setting == Setting.UNDERWATER
+    return VoiceSounds.livingWord(voice, life?.size ?: 0.4f, design.declaredLegs ?: 0, winged, water, movesItself)
 }
 
 /** What every living thing can do that says nothing of itself: a hand on it is never left without an answer. */

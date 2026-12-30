@@ -50,7 +50,7 @@ class WorldSound internal constructor(
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
     constructor(worldOriginOffset: Vec3) : this(worldOriginOffset, PicoSoundBackend())
 
-    private class PendingCall(val cue: SoundCue, val place: Vec3, var remainingSec: Float)
+    private class PendingCall(val cue: SoundCue, val place: Vec3, var remainingSec: Float, val voice: Boolean = false)
 
     private class LoadedAssets(
         val ambient: Map<AmbientLoop, SoundAssetHandle>,
@@ -504,7 +504,7 @@ class WorldSound internal constructor(
      * Plays a shaped spatial one-shot [cue] from [place] (world-local metres, converted to stage coordinates).
      * Enforces [SoundTuning.MAX_ACTIVE_PLAYERS] by retiring the oldest active motion player when full.
      */
-    fun playMotionSound(cue: SoundCue, place: Vec3) {
+    fun playMotionSound(cue: SoundCue, place: Vec3, voice: Boolean = false) {
         if (released || !foreground || !loaded) return
         music.stepBack()
         evictOldestIfFull()
@@ -512,15 +512,19 @@ class WorldSound internal constructor(
             "mot", cue,
             Vec3(place.x + worldOriginOffset.x, place.y + worldOriginOffset.y, place.z + worldOriginOffset.z),
             seconds = 1.2f,
+            voice = voice,
         )
     }
 
     /** One spatial one-shot at [stagePos], closed when it ends or after [seconds]. */
-    private fun playPlaced(kind: String, cue: SoundCue, stagePos: Vec3, seconds: Float) {
+    private fun playPlaced(kind: String, cue: SoundCue, stagePos: Vec3, seconds: Float, voice: Boolean = false) {
         val variant = nextVariant(cue.event) ?: return
         val asset = eventResources.getValue(cue.event)[variant]
         val label = "${kind}_${cue.event.name.lowercase()}"
-        val entity = backend.createPointEntity("InkweaverSound_$label", stagePos, cue.volume.coerceIn(0f, 1f))
+        val countedOnce = voice && cue.event.name.startsWith("VOICE_")
+        val componentGain = if (countedOnce) 1f else cue.volume.coerceIn(0f, 1f)
+        val entity = backend.createPointEntity("InkweaverSound_$label", stagePos, componentGain)
+        if (countedOnce) entity.setSoundRadius(SoundTuning.CALL_SOUND_RADIUS)
         backend.attachToWorld(entity)
         val ctrl = entity.prepare(asset) ?: run {
             entity.destroy()
@@ -531,8 +535,23 @@ class WorldSound internal constructor(
         ctrl.setPlaybackSpeed(cue.speed.coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX))
         ctrl.setVolume(cue.volume.coerceIn(0f, 1f))
         ctrl.play()
-        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = seconds)
+        val hold = if (countedOnce) voiceHold(cue, ctrl.durationMs) else seconds
+        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = hold)
         backend.logInfo("sound_motion label=$label spd=${"%.2f".format(cue.speed)} vol=${"%.2f".format(cue.volume)} ${counts()}")
+    }
+
+    /** Long enough for the file at this speed, and never shorter than the old one-shot. */
+    private fun voiceHold(cue: SoundCue, reportedMs: Long): Float {
+        val table = VoiceSounds.fileSeconds(cue.event)
+        val reported = reportedMs / 1000f
+        val file = when {
+            table > 0f && reported > 0f -> minOf(table, reported)
+            table > 0f -> table
+            reported in 0.05f..8f -> reported
+            else -> 0f
+        }
+        val speed = cue.speed.coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX)
+        return if (file > 0f) maxOf(1.2f, file / speed + 0.15f) else 1.2f
     }
 
     /**
@@ -574,19 +593,25 @@ class WorldSound internal constructor(
         val traits = (activePlan ?: pendingPlan)?.traits ?: VoiceTraits()
         val feeling = VoiceSounds.feelingFor(traits.temper, gainScale)
         val layers = VoiceSounds.compose(voice, size, gainScale, traits.material, feeling)
-        val first = layers.firstOrNull() ?: return
+        if (layers.isEmpty()) return
         // A new call takes the place of what was still to come of the last one.
         pendingCalls.clear()
-        playMotionSound(first.cue, place)
-        for (layer in layers.drop(1)) {
-            val later = PendingCall(layer.cue, place, layer.delaySec)
-            if (layer.delaySec <= 0f) playExtra(later) else pendingCalls += later
+        var first = true
+        for (layer in layers) {
+            val living = layer.cue.event.name.startsWith("VOICE_")
+            val later = PendingCall(layer.cue, place, layer.delaySec, living)
+            if (layer.delaySec <= 0f) {
+                if (first) playMotionSound(layer.cue, place, living) else playExtra(later)
+            } else {
+                pendingCalls += later
+            }
+            first = false
         }
     }
 
     /** A further part of a call: heard only if a player is free. */
     private fun playExtra(call: PendingCall) {
-        if (activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS) playMotionSound(call.cue, call.place)
+        if (activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS) playMotionSound(call.cue, call.place, call.voice)
     }
 
     /** The call of a legacy [dev.inkweaver.app.form.Voice]. */

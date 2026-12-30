@@ -25,6 +25,7 @@ import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.SoundTuning
 import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.touch.Character
@@ -93,7 +94,7 @@ internal class CreatureLife(
     val material: SubjectMaterial = SubjectMaterial.SOFT,
     val ground: Ground = Ground.GRASS,
     val setting: Setting? = Setting.LAND,
-    legCount: Int = 0,
+    private val legCount: Int = 0,
     /** Whether it may move and turn of itself; a house does not. */
     val alive: Boolean = true,
     can: LifeCan? = null,
@@ -109,6 +110,8 @@ internal class CreatureLife(
     manners: Manners = Manners(),
     /** So long that head-on it would be a knot: it rests with its body across. */
     standsAcross: Boolean = false,
+    private val selfMoving: Boolean = false,
+    private val wingedBody: Boolean = false,
 ) {
     constructor(
         design: FormDesign,
@@ -145,6 +148,8 @@ internal class CreatureLife(
         ),
         // Only one drawn from the side has a side to stand across with.
         standsAcross = abs(cos(frontAngle)) > 0.7f && BodyFront.long(design, frontAngle, if (legCount == 0) LEGLESS_ACROSS else ACROSS),
+        selfMoving = design.nature.moves || design.effectiveLife().motion != null || design.effectiveLife().stature != null,
+        wingedBody = hasWings(design) || design.nature.gait == Gait.FLY,
     )
 
     /** The obstacles as seen from its home. */
@@ -443,6 +448,7 @@ internal class CreatureLife(
     private var lastHeadX = FAR
     private var lastHeadZ = 0f
     private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+    private var openedHeard = false
     private var wasNear = false
     private var touchCallPending = false
     private var lastTouchEvent: Any? = null
@@ -451,7 +457,14 @@ internal class CreatureLife(
     /** What the answer says this body is able to do (IW-50). */
     val can get() = player.can
     val mood: String get() = plan.mood
-    val voice: LifeVoice get() = plan.voice
+    val voice: LifeVoice get() = VoiceSounds.heardVoice(
+        plan.voice,
+        plan.size,
+        legCount,
+        wingedBody || flyer,
+        setting == Setting.WATER || setting == Setting.UNDERWATER,
+        selfMoving || plan.motion != null || plan.stature != null,
+    )
     val size: Float get() = plan.size
     val canMove: Boolean get() = plan.moves || plan.motion != null || (alive && plan.stature != null)
 
@@ -827,8 +840,8 @@ internal class CreatureLife(
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
         }
 
-        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely.
-        val hasVoice = plan.voice.family != VoiceFamily.NONE
+        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely, once as the world opens.
+        val livingCall = VoiceSounds.eventFor(voice, plan.size)?.name?.startsWith("VOICE_") == true
         var called = false
         if (touchCallPending || player.callNow) {
             touchCallPending = false
@@ -838,13 +851,13 @@ internal class CreatureLife(
         } else {
             val distToHead = hypot(headX - offsetX, headZ - offsetZ)
             val isNear = distToHead < 2.8f
-            if (isNear && !wasNear && hasVoice) {
+            if (isNear && !wasNear && livingCall) {
                 wasNear = true
                 lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
                 called = true
             } else {
                 if (!isNear) wasNear = false
-                if (hasVoice && player.atHome) {
+                if (livingCall && player.atHome) {
                     idleCallTimer -= dt
                     if (idleCallTimer <= 0f) {
                         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -854,19 +867,28 @@ internal class CreatureLife(
                 }
             }
         }
+        if (shown && !openedHeard) {
+            openedHeard = true
+            if (livingCall && !called) {
+                lastCallGainScale = 1f
+                called = true
+                idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+            }
+        }
         if (called) beginMouthCall(lastCallGainScale)
         advanceMouthCall(dt)
         return called
     }
 
     private fun beginMouthCall(gainScale: Float) {
-        val cue = VoiceSounds.callCue(plan.voice, plan.size, gainScale)
+        val heard = voice
+        val cue = VoiceSounds.callCue(heard, plan.size, gainScale)
         val speed = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
-        val (baseSec, pulses) = when (plan.voice.family) {
-            VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
-            VoiceFamily.BARK -> 0.46f to 2
-            VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
-            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
+        val (baseSec, pulses) = when (cue?.event) {
+            SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
+            SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
+            SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
+            SoundEvent.VOICE_ROAR, SoundEvent.VOICE_GROWL, SoundEvent.VOICE_COW -> 0.94f to 1
             else -> 0.58f to 1
         }
         val mindBoost = when {

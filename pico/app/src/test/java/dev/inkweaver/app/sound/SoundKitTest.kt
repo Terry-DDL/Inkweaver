@@ -13,6 +13,7 @@ import dev.inkweaver.app.paint.PaintedWorld
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -198,6 +199,48 @@ class SoundKitTest {
         assertEquals(a.ambient, b.ambient)
         assertEquals(a.points.map { it.file to listOf(it.x, it.y, it.z, it.gain) },
             b.points.map { it.file to listOf(it.x, it.y, it.z, it.gain) })
+    }
+
+    @Test
+    fun aCallAtThreeAndSevenMetresClearsTheMeadowBed() {
+        val meadow = Wav.read(File(assets, "meadow.wav"))
+        val bed = meadow.rms * SoundTuning.AMBIENT_VOLUME
+        val above = bed * 10.0.pow(8.0 / 20.0).toFloat()
+        assertEquals(7f, SoundTuning.CALL_SOUND_RADIUS, 0.001f)
+        assertEquals(1f, SoundTuning.callAttenuation(3f), 0.001f)
+        assertEquals(1f, SoundTuning.callAttenuation(7f), 0.001f)
+        for (event in SoundEvent.entries.filter { it.name.startsWith("VOICE_") }) {
+            val gain = ((SoundTuning.eventVolume(event) * 1f).coerceIn(0.05f, 0.85f) * 0.85f).coerceIn(0.03f, 0.85f)
+            for (path in event.files) {
+                val loud = loudestHundredMs(Wav.read(File(assets, path.removePrefix("audio/"))))
+                for (metres in listOf(3f, 7f)) {
+                    val heard = loud * gain * SoundTuning.callAttenuation(metres)
+                    assertTrue("$path at ${metres}m heard $heard bed+8dB $above", heard + 1e-4f >= above)
+                }
+            }
+        }
+        assertEquals(SoundTuning.VOICE_CALL_VOLUME, SoundTuning.eventVolume(SoundEvent.VOICE_CAT), 0.001f)
+    }
+
+    /** Mean absolute level of the loudest 100 ms. The player under test is not asked. */
+    private fun loudestHundredMs(w: Wav): Float {
+        val n = (w.rate * 0.1f).toInt().coerceAtLeast(1)
+        if (w.s.size <= n) {
+            var sum = 0.0
+            for (v in w.s) sum += abs(v)
+            return (sum / w.s.size.coerceAtLeast(1)).toFloat()
+        }
+        val hop = (n / 10).coerceAtLeast(1)
+        var best = 0.0
+        var i = 0
+        while (i + n <= w.s.size) {
+            var sum = 0.0
+            for (k in i until i + n) sum += abs(w.s[k])
+            val mean = sum / n
+            if (mean > best) best = mean
+            i += hop
+        }
+        return best.toFloat()
     }
 
     private fun rms(s: FloatArray, from: Int, len: Int): Float {
