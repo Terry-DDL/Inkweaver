@@ -80,6 +80,9 @@ object Anatomy {
 
     private fun solids(design: FormDesign) = design.parts.filter { !(it is Ball && it.cut) }
 
+    private fun eyePoints(design: FormDesign) = design.details.filterIsInstance<Eye>()
+        .flatMap { e -> sides(e.mirror).map { s -> P3(e.center.x, e.center.y, e.center.z * s) } }
+
     /** The lowest point and the height of the whole body. */
     private fun extent(parts: List<Part>): Pair<Float, Float> {
         var low = Float.MAX_VALUE; var high = -Float.MAX_VALUE
@@ -91,16 +94,16 @@ object Anatomy {
     }
 
     /** The solids that carry each face: none without eyes or without a body to set them against. */
-    private fun heads(design: FormDesign): List<Head> {
+    private fun heads(design: FormDesign, big: BigHead? = bigHead(design, eyePoints(design))): List<Head> {
         val eyes = design.details.filterIsInstance<Eye>()
         val solids = solids(design)
         if (eyes.isEmpty() || solids.isEmpty()) return emptyList()
         fun points(e: Eye) = sides(e.mirror).map { s -> P3(e.center.x, e.center.y, e.center.z * s) }
         fun holdsEye(p: Part) = eyes.any { e -> points(e).any { distance(p, it) < e.radius } }
         // The body is the largest solid; one that carries eyes is taken for a head unless it is twice any other.
-        val torso = solids.filter { !hangs(it, design) }.ifEmpty { solids }
+        val torso = big?.body ?: solids.filter { !hangs(it, design) }.ifEmpty { solids }
             .maxBy { volume(it) * if (holdsEye(it)) 1f else 2f }
-        val carrier = eyes.map { e ->
+        val carrier = if (big != null) eyes.map { big.head } else eyes.map { e ->
             points(e).mapNotNull { q ->
                 solids.filter { it !== torso && !hangs(it, design) && distance(it, q) < 2f * e.radius }
                     .minByOrNull { distance(it, q) }
@@ -188,7 +191,12 @@ object Anatomy {
                 Eye(P3(c.x, c.y, c.z * side), eye.radius, P3(d.x, d.y, d.z * side), eye.color, false)
             }
         }
-        return heads(design.with(parts, eyes)).map { head ->
+        // Asked once, of the drawing as it is, and carried over to the two sides taken apart.
+        val big = bigHead(design, eyePoints(design))?.let { found ->
+            fun from(p: Part) = source.getValue(p).first().part
+            BigHead(parts.filter { from(it) in found.head }.toSet(), parts.first { from(it) === found.body })
+        }
+        return heads(design.with(parts, eyes), big).map { head ->
             val center = if (head.parts.isEmpty()) {
                 P3(
                     head.eyes.map { it.center.x }.average().toFloat(),
@@ -206,6 +214,101 @@ object Anatomy {
 
     private fun meet(a: Part, b: Part) =
         distance(a, centre(b)) < smallest(b) || distance(b, centre(a)) < smallest(a)
+
+    /** A head larger than its body: the parts that turn as one, and the [body] under them. */
+    internal class BigHead(val head: Set<Part>, val body: Part)
+
+    /**
+     * The one rule, for `Anatomy` and `BodyBend`, asked with the drawing's own [eyes]: the largest solid is the head where
+     * it bears them all and stands on a body of its own, together with all that sits on it above its chin. Null for any
+     * other being, above all for a face on a round body out of which the legs grow, and where an eye lies better on a
+     * solid that is not part of that head.
+     */
+    internal fun bigHead(design: FormDesign, eyes: List<P3>): BigHead? {
+        val solids = solids(design)
+        fun one(p: Part) = volume(p) / if (p.mirror) 2f else 1f
+        val skull = solids.filter { it is Ball || it is Box }.maxByOrNull(::one) ?: return null
+        if (eyes.isEmpty() || solids.any { one(it) > one(skull) }) return null
+        // A mirrored pair beside the middle is two things, not one head.
+        if (skull.mirror && abs(centre(skull).z) > smallest(skull) * 0.5f) return null
+        val half = if (skull is Ball) skull.radii else (skull as Box).half
+        val middle = centre(skull)
+        if (eyes.any { distance(skull, it) > ON_SKULL * min(half.x, half.y) }) return null
+        val chin = middle.y - half.y
+        val (floor, height) = extent(solids)
+        if (chin - floor < LEAST_BODY * height) return null
+        val over = chin + 0.1f * half.y
+        val low = chin - 0.3f * (chin - floor)
+
+        fun deepest(into: Part, of: Part) = samples(of).maxOf { (q, r) -> r - distance(into, q) }
+        // One thick stroke under the head is a body, though it reaches down as a leg does. Two of them are legs.
+        fun underSkull(s: Part) = samples(s).any { (q, r) ->
+            q.y < chin + 0.35f * half.y && hypot(q.x - middle.x, q.z - middle.z) < 0.7f * half.x && distance(skull, q) < r
+        }
+        val trunk = solids.filter { s ->
+            s is Limb && !s.mirror && s.move != PartMove.STEP && s.move != PartMove.WAG && s.move != PartMove.FLAP &&
+                samples(s).maxOf { it.second } >= THICK_STROKE * min(half.x, half.y) &&
+                samples(s).minOf { it.first.y } < low && one(s) > LEAST_TRUNK * one(skull) && underSkull(s)
+        }.singleOrNull()
+
+        val head = linkedSetOf(skull)
+        do {
+            val more = solids.filter { s ->
+                s !in head && s !== trunk && !hangs(s, design) && nodes(s).minOf { it[1] } > over && head.any { h ->
+                    if (s is Limb) deepest(h, s) > 0f else meet(h, s) || distance(h, centre(s)) < largest(s)
+                }
+            }
+            head += more
+        } while (more.isNotEmpty())
+        val rest = solids.filter { it !in head }
+        // Something as wide as a body has to stand under it and touch it, which a broad boot does not.
+        val body = trunk ?: rest.filter { s ->
+            s !is Limb && centre(s).y < over && one(s) > LEAST_TRUNK * one(skull) && distance(skull, centre(s)) < largest(s)
+        }.maxByOrNull(::one) ?: return null
+        // No leg may come out of the skull: at its root, with its thickness there, against whatever else it grows from.
+        val lumps = rest.filter { it !is Limb } + listOfNotNull(trunk)
+        for (leg in rest) {
+            if (leg !is Limb || leg === trunk || samples(leg).none { it.first.y < low }) continue
+            val (q, r) = root(leg)
+            fun atRoot(into: Part) = r - distance(into, q)
+            val skin = atRoot(skull)
+            if (skin > 0f && skin >= lumps.maxOf(::atRoot)) return null
+        }
+        for (q in eyes) {
+            val own = abs(distance(skull, q))
+            if (rest.any { s -> s !is Limb && s !== body && abs(distance(s, q)) < own }) return null
+        }
+        return BigHead(head, body)
+    }
+
+    /**
+     * The center and radius at a limb's root. A leg grows from its upper end; a tail or wing starts at its first node.
+     */
+    private fun root(limb: Limb): Pair<P3, Float> {
+        val n = nodes(limb)
+        val drawnFirst = limb.move == PartMove.WAG || limb.move == PartMove.FLAP || n.first()[1] >= n.last()[1]
+        val end = if (drawnFirst) n.first() else n.last()
+        return P3(end[0], end[1], end[2]) to end[3]
+    }
+
+    /** Points along a limb with its thickness there; a ball or box is its middle with its least radius. */
+    private fun samples(p: Part): List<Pair<P3, Float>> {
+        if (p !is Limb) return listOf(centre(p) to smallest(p))
+        return nodes(p).zipWithNext().flatMap { (a, b) ->
+            (0..8).map { k ->
+                val t = k / 8f
+                P3(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t) to a[3] + (b[3] - a[3]) * t
+            }
+        }
+    }
+
+    /** How far off the largest solid, by its size, an eye may be and still be on it. */
+    private const val ON_SKULL = 0.12f
+    /** Under a large head there is a body at least this share of the whole height, with one lump of at least this share of the skull. */
+    private const val LEAST_BODY = 0.2f
+    private const val LEAST_TRUNK = 0.05f
+    /** A stroke this thick, by the size of the head on it, is a body and no leg. */
+    private const val THICK_STROKE = 0.35f
 
     /** A leg, a tail or a wing: it belongs to the body even where it comes near the face. */
     private fun hangs(p: Part, design: FormDesign): Boolean {
@@ -858,6 +961,12 @@ object Anatomy {
             val n = nodes(p)
             P3(n.map { it[0] }.average().toFloat(), n.map { it[1] }.average().toFloat(), n.map { it[2] }.average().toFloat())
         }
+    }
+
+    private fun largest(p: Part): Float = when (p) {
+        is Ball -> max(p.radii.x, max(p.radii.y, p.radii.z))
+        is Box -> max(p.half.x, max(p.half.y, p.half.z))
+        is Limb -> 0f
     }
 
     private fun smallest(p: Part): Float = when (p) {

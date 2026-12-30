@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Anatomy
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.Box
@@ -91,6 +92,7 @@ internal class BodyBend private constructor(
     private class Capsule(val a: P3, val b: P3, val rx: Float, val ry: Float, val rz: Float) {
         /** Which part of the drawing it is a piece of. */
         var of = 0
+        var part: Part? = null
 
         /** Signed distance to the surface, near enough for ellipsoids. */
         fun distance(x: Float, y: Float, z: Float): Float {
@@ -1368,7 +1370,7 @@ internal class BodyBend private constructor(
             val low = solids.minOf { min(it.a.y, it.b.y) - it.ry }
             val eyeX = eyes.map { frame.toCanonX(it.x, it.z) }.average().toFloat()
             val eyeY = eyes.map { it.y }.average().toFloat()
-            var head = headSolids(solids, eyes)
+            var head = bigHead(design, solids, eyes) ?: headSolids(solids, eyes)
             if (buriedShare(head, solids) > MAX_BURIED) head = emptyList()
             val whole = solids.maxOf { max(it.a.y, it.b.y) + it.ry } - low
             if (head.isEmpty()) return Face(eyeX, eyeY, SUNK_FACE * whole, max(low, eyeY - SUNK_FACE * whole / 2), low)
@@ -1414,7 +1416,8 @@ internal class BodyBend private constructor(
             val face = if (eyes.isNotEmpty()) eyes else listOf(
                 P3(frame.toDesignX(chain[0], chain[2]), chain[1], frame.toDesignZ(chain[0], chain[2])),
             )
-            var parts = headSolids(solids, face)
+            // Only real eyes can tell of a large head; the point that stands for a face without them cannot.
+            var parts = bigHead(design, solids, eyes) ?: headSolids(solids, face)
             val buried = buriedShare(parts, solids)
             if (buried > MAX_BURIED) parts = emptyList()
 
@@ -1611,7 +1614,7 @@ internal class BodyBend private constructor(
         private fun solids(design: FormDesign): List<Capsule> {
             var n = 0
             return design.parts.flatMap { p ->
-                sides(p.mirror).flatMap { side -> n++; solids(listOf(p), side).onEach { it.of = n } }
+                sides(p.mirror).flatMap { side -> n++; solids(listOf(p), side).onEach { it.of = n; it.part = p } }
             }
         }
 
@@ -1634,6 +1637,10 @@ internal class BodyBend private constructor(
             }
             return out
         }
+
+        /** The head of a being drawn with a head larger than its body, by `Anatomy`'s rule; null for any other. */
+        private fun bigHead(design: FormDesign, solids: List<Capsule>, eyes: List<P3>): List<Capsule>? =
+            Anatomy.bigHead(design, eyes)?.let { big -> solids.filter { it.part in big.head } }
 
         /**
          * The solids that hold the eyes and the smaller ones standing on them. Empty when that is the body itself:
