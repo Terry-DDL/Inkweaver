@@ -1061,7 +1061,7 @@ internal class MountedWorld(
      */
     private fun shineShare(layer: PaintLayer) = when (layer) {
         PaintLayer.SCULPTURE -> BEING_SHINE
-        PaintLayer.NEAR -> 0.85f
+        PaintLayer.NEAR -> 0.7f
         PaintLayer.MIDDLE -> 0.3f
         PaintLayer.RIDGES -> 0.1f
     }
@@ -1500,8 +1500,8 @@ internal class MountedWorld(
 
     companion object {
         private const val BEING_SHINE = 0.45f
-        private const val CARPET_SHINE = 1.15f
-        private const val GROUND_SHINE = 0.8f
+        private const val CARPET_SHINE = 0.85f
+        private const val GROUND_SHINE = 0.5f
         /** A roar's push this many times over lays the grass flat. */
         private const val FLATTEN = 1.6f
         private const val ROAR_LEAN = 0.12f

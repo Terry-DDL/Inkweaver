@@ -412,8 +412,8 @@ internal class GustShreds(val count: Int, seed: Int, private val blade: Boolean)
     fun at(wave: RoarWave, nowSec: Float, eyeX: Float, eyeY: Float, eyeZ: Float) {
         positions.fill(0f)
         if (!wave.active(nowSec)) return
-        val front = wave.front(nowSec)
-        val age = front / RoarWave.SPEED
+        val front = wave.carried(nowSec)
+        val age = wave.front(nowSec) / RoarWave.SPEED
         val left = 1f - smoothstep(RoarWave.SECONDS * 0.55f, RoarWave.SECONDS, age)
         for (n in 0 until count) {
             val o = n * OWN
@@ -428,8 +428,9 @@ internal class GustShreds(val count: Int, seed: Int, private val blade: Boolean)
             val near = 1f / (1f + (distance / NEAR) * (distance / NEAR))
             val long = minOf((0.35f + distance * 0.11f) * (0.6f + 0.8f * own[o + 2]), distance * 0.7f + 0.05f)
             val size = wave.strength * left * (0.35f + 0.65f * near)
-            val half = long * (if (blade) 0.35f else 1f) * (0.5f + 0.5f * size)
-            val wide = long * (if (blade) 0.035f else 0.2f + 0.14f * own[o + 3]) * size
+            // Torn grass keeps the size of grass; dust comes apart and grows on its way.
+            val half = (if (blade) minOf(long, 0.04f + 0.07f * own[o + 2]) else long * 0.6f) * (0.5f + 0.5f * size)
+            val wide = if (blade) half * 0.13f else long * (0.3f + 0.2f * own[o + 3]) * size
             if (half < 1e-3f || size < 0.02f) continue
             val low = if (blade) 0.1f + 1.1f * own[o + 4] * near else 0.08f + 0.75f * own[o + 4] * own[o + 4]
             val x = wave.x + wayX * distance

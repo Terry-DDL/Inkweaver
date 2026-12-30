@@ -9,6 +9,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -145,7 +146,7 @@ internal class RoarWave {
         if (long > 1e-4f) { ux /= long; uz /= long } else { ux = 0f; uz = 1f }
         val radius = head?.getOrNull(3) ?: (size * 0.3f)
         val out = if (head != null) radius * 0.8f else (size * 0.33f).coerceAtMost(radius * 1.2f)
-        val height = head?.let { (it[1] - radius * 0.3f).coerceAtLeast(0.1f) } ?: (size * 0.5f)
+        val height = head?.let { (it[1] - radius * 0.45f).coerceAtLeast(0.1f) } ?: (size * 0.5f)
         start(fromX + ux * out, fromZ + uz * out, great, nowSec, ux, uz, height, radius)
         return true
     }
@@ -164,6 +165,9 @@ internal class RoarWave {
         val turn = atan2(dx * dirZ - dz * dirX, ahead * far)
         return (wide * torn(turn)).coerceIn(0f, 1f)
     }
+
+    /** Metres that what the call tears up has been carried: fast from the mouth, then slower, so that it hangs before the person. */
+    fun carried(nowSec: Float): Float = CARRY * (1f - exp(-front(nowSec) / CARRY))
 
     /** How ragged the call is at [turn] radians from straight ahead, 0.4 to 1. */
     fun torn(turn: Float): Float = 0.7f + 0.3f * sin(turn * 5f + phase) * sin(turn * 11f + phase * 2.3f)
@@ -195,6 +199,7 @@ internal class RoarWave {
         const val SECONDS = 2.6f
         const val LINGER = 0.8f
         const val REACH = 14f
+        private const val CARRY = 9f
         /** The cosine of the widest angle that the call still reaches. */
         private const val BEHIND = -0.17f
 

@@ -164,7 +164,7 @@ internal class LifeFxLayer(
             val fMat = makeFxMat(null, null, depthWrite = false).also { fallenMat = it }
             fallen = addModel("FxPetalsLying", uploadPetals("inkweaver_fx_petals_lying", 0, LYING_COUNT, 0.8f, 11f, 0.035f, 0f, tilted = false), fMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
             val dMat = makeFxMat(null, null, depthWrite = false).also { dustMat = it }
-            val dMesh = uploadShreds("inkweaver_fx_dust", dustShreds, DUST_LINEAR, 0.8f, 0f).also { dustMesh = it }
+            val dMesh = uploadShreds("inkweaver_fx_dust", dustShreds, DUST_LINEAR, 0.95f, 0f).also { dustMesh = it }
             dust = addModel("FxDust", dMesh, dMat, EnvironmentOrder.LIGHT_SHAFTS - 2, parent = fxRoot)
             val gMat = makeFxMat(null, null, depthWrite = false).also { bladeMat = it }
             val gMesh = uploadShreds("inkweaver_fx_blades", grassShreds, BLADE_LINEAR, 1f, 0.7f).also { bladeMesh = it }
@@ -395,7 +395,7 @@ internal class LifeFxLayer(
             // The same scatter every time: the turn by the golden angle, the lag by the golden ratio.
             val u = ((i * 0.381966f) % 1f) * 2f - 1f
             val turn = u * kotlin.math.sqrt(kotlin.math.abs(u)) * GustShreds.HALF
-            val distance = (wave.front(nowSec) + wave.mouth * 0.3f) * wave.torn(turn) * (1f - 0.5f * ((i * 0.618034f) % 1f))
+            val distance = (wave.carried(nowSec) + wave.mouth * 0.3f) * wave.torn(turn) * (1f - 0.5f * ((i * 0.618034f) % 1f))
             val visible = on && whole > 0.01f
             setEntVisible(ent, visible)
             if (visible) {
@@ -422,7 +422,7 @@ internal class LifeFxLayer(
             shreds.at(wave, nowSec, eyeX, eyeY, eyeZ)
             mesh?.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shreds.positions); true }
         }
-        move(dust, dustMesh, dustMat, dustShreds, on, whole * (0.45f + 0.35f * wave.strength))
+        move(dust, dustMesh, dustMat, dustShreds, on, whole * (0.6f + 0.35f * wave.strength))
         move(blades, bladeMesh, bladeMat, grassShreds, on && grass, whole)
     }
 
@@ -520,9 +520,9 @@ internal class LifeFxLayer(
         show(0, s, behind(size * 0.8f, height), flat, Vector3(core, core * 0.85f, 1f))
         // Seen under an angle of some 60 degrees to each side: about half of what is before the person.
         val wide = (far + size) * 1.6f * open
-        show(1, s * 0.85f, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.75f, 1f))
+        show(1, s * 0.65f, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.75f, 1f))
         val pool = lightReach * open
-        show(2, s * 0.8f, Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
+        show(2, s * 0.55f, Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
         for (i in FIRST_WISP until BLOOM_COUNT) {
             val n = i - FIRST_WISP
             val side = if (n % 2 == 0) 1f else -1f
@@ -741,8 +741,8 @@ internal class LifeFxLayer(
 
     companion object {
         const val TOSS_COUNT = 90
-        const val DUST_COUNT = 110
-        const val BLADE_COUNT = 260
+        const val DUST_COUNT = 140
+        const val BLADE_COUNT = 520
         const val QUAD_TRIS = 2
         const val HANDFUL = 10
         const val LYING_COUNT = 420
@@ -774,8 +774,8 @@ internal class LifeFxLayer(
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
-        val DUST_LINEAR = floatArrayOf(0.74f, 0.66f, 0.46f)
-        val BLADE_LINEAR = floatArrayOf(0.20f, 0.42f, 0.09f)
+        val DUST_LINEAR = floatArrayOf(0.66f, 0.55f, 0.34f)
+        val BLADE_LINEAR = floatArrayOf(0.13f, 0.30f, 0.06f)
         val MIST_LINEAR = floatArrayOf(0.90f, 0.94f, 0.93f)
         val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
         val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
