@@ -158,10 +158,10 @@ class StoneTest {
         assertNull("sealed", nextThing(desk.copy(strokes = 3, restSec = 9f, marked = true)))
         assertEquals(Next.PAPER, nextThing(desk.copy(strokes = 3, marked = true, finished = true)))
         val world = Doing(inWorld = true, ready = true)
-        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(0f, 19f))))
+        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(BRUSH_ALONE_SEC, 90f))))
         assertNull("he has it", nextThing(world.copy(brushHeld = true)))
         assertEquals(Next.JADE_SEAL, nextThing(world.copy(brushHeld = random.nextBoolean(), brushUsed = true)))
-        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = BRUSH_GLOWS_SEC)))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = HOME_BY_SEC)))
         assertNull(nextThing(world.copy(ready = false)))
         assertNull(nextThing(world.copy(brushUsed = true, busy = true)))
     }

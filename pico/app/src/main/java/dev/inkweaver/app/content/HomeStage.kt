@@ -16,6 +16,8 @@ import dev.inkweaver.app.form.padPoint
 import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.SheetPlane
+import dev.inkweaver.app.touch.Seen
+import dev.inkweaver.app.touch.meets
 import dev.inkweaver.app.touch.unit
 import dev.inkweaver.app.touch.HandRay
 import dev.inkweaver.app.touch.HandSide
@@ -991,7 +993,6 @@ fun HomeStage(
             }
 
             // What comes next glows, one thing at a time.
-            val handNew = being != null && !learned.has(Step.HAND)
             if (inkState.strokes.isNotEmpty() || active != null) learned.did(Step.DRAW)
             if (brush.held || guide.brushUsed) learned.did(Step.BRUSH)
             if (guide.brushUsed) learned.did(Step.PATH)
@@ -1011,16 +1012,26 @@ fun HomeStage(
             }
             // The way in is over: until then nothing glows, nothing is said and no time runs.
             val there = !frame.waitingInk && frame.bloomProgress >= 1f
+            val things = if (isEntered && there) worldController.handThings() else emptyList()
+            val body = things.firstOrNull { it.being }?.let { thing ->
+                thing.corners.reduce { sum, p -> sum + p } * (1f / thing.corners.size)
+            }
             if (isEntered) {
                 if (there) {
-                    guide.worldSec += dt
-                    // The brush's turn begins when the resting hand has had its own.
-                    if (!handNew || guide.worldSec >= HAND_UNTIL_SEC) guide.brushSec += dt
+                    val ray = hands.ray
+                    guide.visit.hear(
+                        dt,
+                        signsOut = choosing[0]?.showing == true,
+                        petted = hands.petted != null,
+                        onThing = brush.held || carried[0] != null ||
+                            ray != null && things.any { ray.meets(Seen.of(it.corners, eyes)) != null },
+                        acting = guide.visit.signTaken && things.any { it.busy() },
+                    )
                 }
                 guide.strokes = 0
             } else {
-                guide.worldSec = 0f
-                guide.brushSec = 0f
+                guide.visit = Visit()
+                guide.onWords = false
                 guide.brushUsed = false
                 if (inkState.strokes.size != guide.strokes || active != null) { guide.strokes = inkState.strokes.size; guide.restSec = 0f }
                 else guide.restSec += dt
@@ -1035,9 +1046,15 @@ fun HomeStage(
                     restSec = guide.restSec,
                     brushHeld = brush.held,
                     brushUsed = guide.brushUsed,
-                    worldSec = guide.worldSec,
-                    brushSec = guide.brushSec,
-                    handNew = handNew,
+                    worldSec = guide.visit.sec,
+                    handDue = being != null && !guide.visit.handOver,
+                    handUsed = guide.visit.handUsed,
+                    signTaken = guide.visit.signTaken,
+                    freeSec = guide.visit.freeSec,
+                    brushOver = guide.visit.brushOver,
+                    storyOver = guide.visit.storyOver,
+                    turn = guide.visit.turn,
+                    quietSec = guide.visit.quietSec,
                     undoNew = !learned.has(Step.UNDO),
                     pathNew = !learned.has(Step.PATH),
                     putBackNew = !learned.has(Step.PUT_BACK),
@@ -1053,9 +1070,14 @@ fun HomeStage(
             guide.seconds += dt
             choosing[0]?.let { choice ->
                 val inWorld = isEntered && !frame.waitingInk
-                val things = if (!inWorld) emptyList() else worldController.handThings()
+                // A hand on the words, the thread or the dot rests on the being, until its signs are out.
+                val spot = words[0]?.spot
+                val ray = hands.ray
+                guide.onWords = !choice.showing && body != null && ray != null && spot?.under(ray) == true &&
+                    (guide.shown == Next.HAND || guide.onWords)
+                val aimed = if (!guide.onWords) ray else (body!! - ray!!.origin).unit()?.let { HandRay(ray.origin, it) }
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
-                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
+                choice.frame(nowMs, dt, aimed, eyes, things, blocked = !inWorld || busy)
                 // The story's card never lies on the signs: it stays closed while they are out.
                 inscription.entity.enabled = !choice.onScreen
             }
@@ -1063,9 +1085,12 @@ fun HomeStage(
             // brush in the hand is the exception.
             val covered = choosing[0]?.onScreen == true || carried[0] != null || isReturning
             val ofBrush = next == Next.PATH || next == Next.FOLLOW || next == Next.BLOOM || next == Next.PUT_BACK
-            val silent = covered || (brush.held && !ofBrush)
+            // The way back glows at its latest time also with the brush in the hand.
+            val late = next == Next.JADE_SEAL && guide.visit.sec >= HOME_BY_SEC
+            val silent = covered || (brush.held && !ofBrush && !late)
             val lit = if (next == Next.PUT_BACK) Next.BRUSH else next
             for ((of, light) in lights) light.enabled = of == lit && !silent
+            if (isEntered && there) guide.visit.showed(next, seen = !silent, dt)
             seals.breathe(guide.seconds, guide.arrived)
             // The resting hand's thing is the being: its own ink contour warms in the pulse.
             worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
@@ -1089,6 +1114,7 @@ fun HomeStage(
                     besideDesk(pile.x, pile.y + 0.24f, pile.z)
                 }
                 Step.HAND, Step.FOLLOW -> being?.let { b ->
+                    if (line == Step.HAND) tip = body
                     val seen = headView(hmdTracking)
                     overBeing(eyes, b, worldController.subjectStageTop() ?: b.top, line!!, seen?.fx ?: 0f, seen?.fz ?: 1f)
                 }
@@ -1270,6 +1296,7 @@ fun HomeStage(
                     }
                     choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
                         choice.tap(tap.targetEntity)
+                        guide.visit.signTaken = true
                         learned.did(Step.HAND)
                         return@detectSpatialTapGesture
                     }
@@ -1506,8 +1533,9 @@ private class Stood {
 /** What has happened since a visit or a sheet began, as far as [nextThing] asks. */
 private class Guide {
     var brushUsed = false
-    var worldSec = 0f
-    var brushSec = 0f
+    var visit = Visit()
+    /** The hand rests on the words about it, which counts as resting on the being. */
+    var onWords = false
     var strokes = 0
     var restSec = 0f
     var wasHeld = false

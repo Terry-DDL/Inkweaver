@@ -21,6 +21,8 @@ import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.WorldTextures
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.touch.BeingSpace
+import dev.inkweaver.app.touch.HandRay
+import dev.inkweaver.app.touch.dot
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
@@ -55,13 +57,19 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
     private val pictures = HashMap<Pair<Step, Boolean>, Picture>()
     private var shown: Shown? = null
     private var serial = 0
+    /** Where the line about the resting hand is, or was last, with its thread: a hand there rests on the being. */
+    var spot: GuideSpot? = null
+        private set
 
     private class Picture(val texture: TextureResource, val width: Int, val height: Int)
 
-    private class Shown(val step: Step, val at: P3, val strips: List<InkPiece>, val thread: InkPiece?) {
+    private class Shown(val step: Step, val at: P3, val strips: List<InkPiece>, var thread: InkPiece?) {
+        var reach = P3(0f, 0f, 0f)
+        var from = P3(0f, 0f, 0f)
         var age = 0f
         var gone = 0f
         var drift = P3(0f, 0f, 0f)
+        var threadBase = P3(0f, 0f, 0f)
         /** The example of a line, running over the grass. */
         var dash: List<InkPiece> = emptyList()
     }
@@ -69,7 +77,8 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
 
     /**
      * [step] is the line to be seen, or none. It stands at [at] and follows it; at the desk it is ink, with a thin line
-     * down to [tip], in the world cream. [eye] is the person's. [atOnce]: it makes way now, without fading.
+     * down to [tip], in the world cream. The words about the resting hand have their thread in the world too, down to
+     * [tip] on the being, where it ends in a dot. [eye] is the person's. [atOnce]: it makes way now, without fading.
      */
     fun frame(dt: Float, step: Step?, at: P3?, tip: P3?, eye: P3, inDesk: Boolean, atOnce: Boolean = false) {
         if (atOnce) {
@@ -84,10 +93,44 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
                 old.age += dt
                 old.gone = maxOf(0f, old.gone - dt / GO_S)
                 old.drift = at!! - old.at
+                if (old.step == Step.HAND && tip != null) follow(old, at, tip, eye)
             } else old.gone += dt / GO_S
             if (old.gone >= 1f) { drop(old); shown = null } else paint(old)
         }
         if (shown == null && step != null && at != null) shown = make(step, at, tip, eye, inDesk)?.also { paint(it) }
+    }
+
+    /** The being goes, and not always as its words do: the thread is drawn anew when its end has moved off. */
+    private fun follow(line: Shown, at: P3, tip: P3, eye: P3) {
+        val reach = tip - at
+        spot = spot?.copy(at = at, tip = tip)
+        if ((reach - line.reach).length() <= line.reach.length() * THREAD_SLACK) return
+        val away = (eye - at).unit() ?: return
+        line.thread?.let(::drop)
+        line.thread = threadPiece(line.from + line.drift, tip, away, (eye - at).length() * WORLD_EM_PER_M, false)
+        line.reach = reach
+        // It is built where it is now.
+        line.threadBase = line.drift
+    }
+
+    private fun threadPiece(start: P3, tip: P3, normal: P3, em: Float, inDesk: Boolean): InkPiece {
+        val shape = thread(start, tip, normal, em * 0.03f)
+        if (!inDesk) dot(shape, tip, normal, em * DOT_EM)
+        return piece("guide_thread", shape, inDesk, null)
+    }
+
+    /** A small round dot of ink where the thread ends, facing as the words do. */
+    private fun dot(shape: InkShape, middle: P3, normal: P3, radius: Float) {
+        val right = P3(normal.z, 0f, -normal.x).unit() ?: return
+        val up = normal.cross(right)
+        val ink = linear(ChoiceWordFont.INK_RGB)
+        val rim = (0..DOT_SIDES).map { i ->
+            val a = i * 2f * PI.toFloat() / DOT_SIDES
+            val p = middle + right * (cos(a) * radius) + up * (sin(a) * radius)
+            shape.point(p.x, p.y, p.z, ink, 0.9f)
+        }
+        val centre = shape.point(middle.x, middle.y, middle.z, ink, 0.9f)
+        rim.zipWithNext { a, b -> shape.quad(centre, a, b, centre) }
     }
 
     private fun paint(line: Shown) {
@@ -107,7 +150,8 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             val share = if (behind < 0f || behind > DASH_LONG) 0f else 1f - behind / DASH_LONG
             piece.show(minOf(1f, share * 2f) * there, Vector3(0f, 0f, 0f))
         }
-        line.thread?.show(written(line.age - WRITE_S * 0.5f) * there, Vector3(line.drift.x, line.drift.y, line.drift.z))
+        val moved = line.drift - line.threadBase
+        line.thread?.show(written(line.age - WRITE_S * 0.5f) * there, Vector3(moved.x, moved.y, moved.z))
     }
 
     private fun make(step: Step, at: P3, tip: P3?, eye: P3, inDesk: Boolean): Shown? {
@@ -134,11 +178,11 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             shape.quad(0, 1, 2, 3)
             piece("guide_word_$i", shape, inDesk, picture.texture)
         }
-        val thread = if (!inDesk || tip == null) null else {
-            val start = at - up * (high * 0.5f - PAD_PX * metres * 0.5f)
-            piece("guide_thread", thread(start, tip, normal, em * 0.03f), true, null)
-        }
+        val start = at - up * (high * 0.5f - PAD_PX * metres * 0.5f)
+        val thread = if (tip == null || !inDesk && step != Step.HAND) null else threadPiece(start, tip, normal, em, inDesk)
         val shown = Shown(step, at, strips, thread)
+        if (tip != null) { shown.reach = tip - at; shown.from = start }
+        if (step == Step.HAND && tip != null) spot = GuideSpot(at, tip, wide * 0.5f, high * 0.5f)
         if (step == Step.PATH && tip != null && !dashRun) {
             dashRun = true
             shown.dash = dash(tip, right)
@@ -197,11 +241,13 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         null
     }
 
+    private fun drop(piece: InkPiece) {
+        piece.release()
+        piece.entity.destroy(false)
+    }
+
     private fun drop(line: Shown) {
-        for (piece in line.strips + line.dash + listOfNotNull(line.thread)) {
-            piece.release()
-            piece.entity.destroy(false)
-        }
+        (line.strips + line.dash + listOfNotNull(line.thread)).forEach(::drop)
     }
 
     override fun close() {
@@ -306,6 +352,10 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         const val STRIPS = 24
         const val SOFT = 3f
         const val THREAD_STEPS = 16
+        /** The thread is drawn anew when its end has moved by this share of its length. */
+        const val THREAD_SLACK = 0.08f
+        const val DOT_EM = 0.14f
+        const val DOT_SIDES = 12
         const val DASH_PIECES = 20
         const val DASH_S = 2.4f
         const val DASH_LONG = 0.35f
@@ -314,6 +364,32 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         const val DASH_ALPHA = 0.7f
         const val DESK_ORDER = 101
         val WHITE = floatArrayOf(1f, 1f, 1f)
+    }
+}
+
+/** A line of words about [at], [halfWide] by [halfHigh], and the thread from it down to the dot at [tip]. */
+internal data class GuideSpot(val at: P3, val tip: P3, val halfWide: Float, val halfHigh: Float) {
+    /** Whether [ray] rests on the words, the thread or the dot. */
+    fun under(ray: HandRay): Boolean {
+        val towards = ray.direction.unit() ?: return false
+        val normal = (ray.origin - at).unit() ?: return false
+        val facing = towards.dot(normal)
+        if (facing < -0.1f) {
+            val off = ray.origin + towards * ((at - ray.origin).dot(normal) / facing) - at
+            val right = P3(normal.z, 0f, -normal.x).unit()
+            if (right != null && abs(off.dot(right)) <= halfWide && abs(off.dot(normal.cross(right))) <= halfHigh) return true
+        }
+        // Near the thread or the dot, as the hand sees them.
+        return (0..SAMPLES).any { i ->
+            val to = (at + (tip - at) * (i / SAMPLES.toFloat()) - ray.origin).unit()
+            to != null && towards.dot(to) >= NEAR
+        }
+    }
+
+    private companion object {
+        const val SAMPLES = 24
+        /** The cosine of about 3 degrees. */
+        const val NEAR = 0.9986f
     }
 }
 
