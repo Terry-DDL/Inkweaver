@@ -137,6 +137,40 @@ class BigHeadTest {
         assertEquals("two heads", 2, Anatomy.faceAttachments(d).size)
     }
 
+    /** Three drawings: each leg bends at its knees elsewhere, its root sits more or less deep, and it wears a broad boot. */
+    @Test
+    fun broadBootsDoNotOutweighTheRootsOfTheLegs() {
+        val random = Random(seed.value)
+        repeat(3) {
+            fun within(a: Float, b: Float) = a + random.nextFloat() * (b - a)
+            val boot = within(0.26f, 0.34f)
+            val legs = floatArrayOf(-0.45f, 0.45f).flatMap { x ->
+                val top = 1.8f - sqrt(1f - x * x) + within(-0.04f, 0.08f)
+                listOf(
+                    stroke(x, top, 0f, 0.15f, x + within(-0.08f, 0.08f), within(0.6f, 0.75f), 0f, 0.13f,
+                        x + within(-0.08f, 0.08f), within(0.35f, 0.5f), 0f, 0.12f, x, 0.14f, 0f, 0.12f),
+                    ball(x, 0.14f, 0f, boot, 0.6f * boot, boot),
+                )
+            }
+            val d = being(twoEyes, skull, ball(0f, 0.8f, 0f, 0.4f), *legs.toTypedArray())
+            assertTrue("the round body turns as a head", skull !in turned(d))
+            assertTrue("the rig turns the round body", necks(d).all { it < 2 })
+        }
+    }
+
+    @Test
+    fun aThickArmHangingBesideItDoesNotTakeTheBodyFromALargeHead() {
+        val body = stroke(-0.2f, 1.1f, 0f, 0.42f, 0.3f, 0.5f, 0f, 0.45f, 1.3f, 0.42f, 0f, 0.3f)
+        val muzzle = ball(-1f, 1.6f, 0f, 0.28f)
+        for (side in floatArrayOf(-1f, 1f)) {
+            val arm = stroke(0.5f, 0.7f, 0.75f * side, 0.36f, 0.55f, 0.15f, 0.78f * side, 0.36f)
+            val head = turned(being(twoEyes, skull, muzzle, body, arm))
+            assertTrue("the skull does not turn", skull in head)
+            assertTrue("the muzzle stays behind", muzzle in head)
+            assertTrue("the body or the arm turns with the head", body !in head && arm !in head)
+        }
+    }
+
     /** The solids of each head the rig turns by itself. */
     private fun necks(d: FormDesign): List<Int> {
         val bend = BodyBend.create(d, -1f) ?: return emptyList()

@@ -242,15 +242,14 @@ object Anatomy {
 
         fun deepest(into: Part, of: Part) = samples(of).maxOf { (q, r) -> r - distance(into, q) }
         // One thick stroke under the head is a body, though it reaches down as a leg does. Two of them are legs.
+        fun underSkull(s: Part) = samples(s).any { (q, r) ->
+            q.y < chin + 0.35f * half.y && hypot(q.x - middle.x, q.z - middle.z) < 0.7f * half.x && distance(skull, q) < r
+        }
         val trunk = solids.filter { s ->
             s is Limb && !s.mirror && s.move != PartMove.STEP && s.move != PartMove.WAG && s.move != PartMove.FLAP &&
                 samples(s).maxOf { it.second } >= THICK_STROKE * min(half.x, half.y) &&
-                samples(s).minOf { it.first.y } < low && one(s) > LEAST_TRUNK * one(skull)
-        }.singleOrNull()?.takeIf { s ->
-            samples(s).any { (q, r) ->
-                q.y < chin + 0.35f * half.y && hypot(q.x - middle.x, q.z - middle.z) < 0.7f * half.x && distance(skull, q) < r
-            }
-        }
+                samples(s).minOf { it.first.y } < low && one(s) > LEAST_TRUNK * one(skull) && underSkull(s)
+        }.singleOrNull()
 
         val head = linkedSetOf(skull)
         do {
@@ -266,18 +265,32 @@ object Anatomy {
         val body = trunk ?: rest.filter { s ->
             s !is Limb && centre(s).y < over && one(s) > LEAST_TRUNK * one(skull) && distance(skull, centre(s)) < largest(s)
         }.maxByOrNull(::one) ?: return null
-        // No leg may come out of the skull: the whole limb counts, with its thickness, against whatever else it grows from.
+        // No leg may come out of the skull: at its root, with its thickness there, against whatever else it grows from.
         val lumps = rest.filter { it !is Limb } + listOfNotNull(trunk)
         for (leg in rest) {
             if (leg !is Limb || leg === trunk || samples(leg).none { it.first.y < low }) continue
-            val skin = deepest(skull, leg)
-            if (skin > 0f && skin >= lumps.maxOf { deepest(it, leg) }) return null
+            val root = root(leg)
+            fun atRoot(into: Part) = root.maxOf { (q, r) -> r - distance(into, q) }
+            val skin = atRoot(skull)
+            if (skin > 0f && skin >= lumps.maxOf(::atRoot)) return null
         }
         for (q in eyes) {
             val own = abs(distance(skull, q))
             if (rest.any { s -> s !is Limb && s !== body && abs(distance(s, q)) < own }) return null
         }
         return BigHead(head, body)
+    }
+
+    /**
+     * The samples within one thickness of a limb's root. A leg's root is its upper end, so that what it wears on its foot
+     * says nothing of where it grows from; a tail or a wing rises from its root, which is drawn first.
+     */
+    private fun root(limb: Limb): List<Pair<P3, Float>> {
+        val n = nodes(limb)
+        val drawnFirst = limb.move == PartMove.WAG || limb.move == PartMove.FLAP || n.first()[1] >= n.last()[1]
+        val end = if (drawnFirst) n.first() else n.last()
+        val at = P3(end[0], end[1], end[2])
+        return samples(limb).filter { (q, _) -> hypot(hypot(q.x - at.x, q.y - at.y), q.z - at.z) <= end[3] }
     }
 
     /** Points along a limb with its thickness there; a ball or box is its middle with its least radius. */
