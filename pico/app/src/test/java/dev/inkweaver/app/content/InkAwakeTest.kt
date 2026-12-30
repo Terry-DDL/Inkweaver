@@ -169,7 +169,7 @@ class InkAwakeTest {
             assertEquals("line after an answer at $answer", 0f, InkAwake.lineShown(open), 0f)
             assertEquals("threads after an answer at $answer", 0f, InkAwake.threadShown(open), 0f)
         }
-        assertEquals(1f, InkAwake.breath(AwakeTime(28f, revealSec = 0.8f)), 0f)
+        assertEquals(1f, InkAwake.breath(AwakeTime(28f, revealSec = 1.5f)), 0f)
         assertEquals(0f, InkAwake.breath(AwakeTime(28f)), 0f)
         // The colour comes with the answer, before the world is built and shows.
         assertEquals(1f, InkAwake.breath(AwakeTime(28f, answerSec = 1.5f)), 0f)
