@@ -35,6 +35,9 @@ jobs:
       - name: Compile
         working-directory: pico
         run: ./gradlew --console=plain :app:compileDebugUnitTestKotlin
+      - name: The fast lane still has its files
+        if: matrix.part == 1
+        run: tools/fast.sh check
       - name: Unit tests, part ${{ matrix.part }} of 5
         working-directory: pico
         shell: bash
