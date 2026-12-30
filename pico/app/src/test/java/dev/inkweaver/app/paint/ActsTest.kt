@@ -88,9 +88,9 @@ class ActsTest {
             assertEquals(LifeAction.GLOW, being.worldFx)
             val fx = LifeWorldFx()
             assertTrue(fx.trigger(being.worldFx!!, being.offsetX, being.offsetY, being.offsetZ, world.sculptureReach, 0.02f))
-            fx.advance(0.32f)
+            fx.advance(0.02f + LifeWorldFx.SHINE_PEAK_SEC)
             assertTrue(fx.activeOf(LifeAction.GLOW)!!.strength >= 0.95f)
-            fx.advance(3f)
+            fx.advance(0.1f + LifeWorldFx.SHINE_SECONDS)
             assertEquals(null, fx.activeOf(LifeAction.GLOW))
             checkGlowPlane(body, random, "$mood being")
 

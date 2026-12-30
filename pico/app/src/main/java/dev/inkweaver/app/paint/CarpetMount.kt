@@ -17,6 +17,7 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
+import kotlin.math.roundToInt
 
 /**
  * The mounted carpet: one instanced entity for each sector of each ring, opaque only, so that it costs one draw call and
@@ -29,6 +30,10 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
     private val sectors = carpet.rings.map { arrayListOf<Sector>() }
     private val ids = carpet.rings.map { ring -> Array(ring.capacity) { it.toString() } }
     private val ribbons = arrayListOf<Ribbon>()
+    /** The materials of the grass itself, for what tints it. */
+    val materials = arrayListOf<UnlitMaterial>()
+    /** How far each copy lies down now, in steps, so that only a change is written. */
+    private val lying = carpet.rings.map { ring -> Array(ring.sectors) { IntArray(ring.capacity) } }
     private val frame = CarpetFrame()
     private var risen = 0f
     private var lookX = Float.NaN
@@ -53,7 +58,7 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
                 material = PaintedBatchRenderer.makeMaterial(
                     resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
                     BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
-                ).also { group.materials += it }
+                ).also { group.materials += it; materials += it }
             }
             for (s in 0 until ring.sectors) queue += UploadTask("carpet_${r}_sector_$s") {
                 val shape = mesh ?: return@UploadTask
@@ -79,7 +84,7 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
                 val material = PaintedBatchRenderer.makeMaterial(
                     resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
                     BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
-                ).also { group.materials += it }
+                ).also { group.materials += it; materials += it }
                 val entity = ModelEntity(mesh, material).apply {
                     setName("Ribbons_$s")
                     components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
@@ -91,6 +96,20 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
             }
         }
         queue += UploadTask("carpet_lay") { ready = true; lay() }
+    }
+
+    /** Each tuft lies down as far as [down] says for its place, 0 upright to 1 flat: a roar passes over it. */
+    fun press(down: (x: Float, z: Float) -> Float) {
+        for ((r, layout) in layouts.withIndex()) for ((s, copies) in layout.copies.withIndex()) {
+            val sector = sectors[r].getOrNull(s) ?: continue
+            for ((n, copy) in copies.withIndex()) {
+                if (copy == null) continue
+                val step = (down(copy.x, copy.z).coerceIn(0f, 1f) * LIE_STEPS).roundToInt()
+                if (step == lying[r][s][n]) continue
+                lying[r][s][n] = step
+                sector.instances.update(ids[r][n], transform(copy, step / LIE_STEPS.toFloat()))
+            }
+        }
     }
 
     /** [head] is the person in the world's metres, and where they look when it has five numbers. */
@@ -145,19 +164,24 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         var written = 0
         for ((r, layout) in layouts.withIndex()) layout.follow(px, pz) { s, n, copy ->
             written++
+            lying[r][s][n] = 0
             sectors[r].getOrNull(s)?.instances?.update(ids[r][n], transform(copy))
         }
         Log.i(TAG, String.format(java.util.Locale.US, "carpet_laid at=%.1f,%.1f written=%d", px, pz, written))
     }
 
-    private fun transform(copy: CarpetCopy?): Transform = if (copy == null || risen <= 0f) {
+    private fun transform(copy: CarpetCopy?, down: Float = 0f): Transform = if (copy == null || risen <= 0f) {
         Transform(Vector3(0f, -10f, 0f), EulerAngles(0f, 0f, 0f), Vector3(0.0001f, 0.0001f, 0.0001f))
     } else {
-        Transform(Vector3(copy.x, copy.y, copy.z), EulerAngles(0f, copy.yaw * 180f / PI.toFloat(), 0f), Vector3(1f, (copy.height * risen).coerceAtLeast(0.001f), if (copy.mirrored) -1f else 1f))
+        Transform(Vector3(copy.x, copy.y, copy.z), EulerAngles(0f, copy.yaw * 180f / PI.toFloat(), 0f), Vector3(1f, (copy.height * risen * (1f - LIE_DEPTH * down)).coerceAtLeast(0.001f), if (copy.mirrored) -1f else 1f))
     }
 
-    private companion object {
-        const val SUNK = 0.4f
-        const val TAG = "InkweaverCarpet"
+    companion object {
+        /** How finely, and how far, grass lies down under a roar. */
+        const val LIE_STEPS = 6
+        const val LIE_DEPTH = 0.88f
+
+        private const val SUNK = 0.4f
+        private const val TAG = "InkweaverCarpet"
     }
 }
