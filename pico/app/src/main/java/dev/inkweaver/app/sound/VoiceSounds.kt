@@ -87,8 +87,8 @@ object VoiceSounds {
         return SoundCue(event = ev, volume = vol, speed = speed)
     }
 
-    /** The word for a living call, or null when this thing stays quiet. */
-    fun livingWord(
+    /** Resolves the call once and keeps its word, its sound and whether it offers itself. */
+    fun mount(
         voice: LifeVoice,
         size: Float,
         legs: Int,
@@ -97,11 +97,17 @@ object VoiceSounds {
         movesItself: Boolean,
         thickOverLength: Float = 0f,
         legOverLength: Float = Float.POSITIVE_INFINITY,
-    ): String? {
-        val heard = resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength)
-        val event = eventFor(heard.family) ?: return null
-        if (!event.name.startsWith("VOICE_")) return null
-        return signWord(event)
+    ): MountedVoice = of(resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength))
+
+    /** Wraps a call that is already resolved. Does not choose again. */
+    fun of(voice: LifeVoice): MountedVoice {
+        val event = eventFor(voice.family)
+        return MountedVoice(
+            voice = voice,
+            event = event,
+            word = event?.let(::signWord),
+            offersItself = event?.name?.startsWith("VOICE_") == true,
+        )
     }
 
     /**
@@ -127,18 +133,6 @@ object VoiceSounds {
         )
         return carried.copy(family = familyOf(kindCall(carried, size, thickOverLength, legOverLength)), legs = -1)
     }
-
-    /** Same as [resolve]. Callers that already asked for the heard voice keep this name. */
-    fun heardVoice(
-        voice: LifeVoice,
-        size: Float,
-        legs: Int,
-        winged: Boolean,
-        water: Boolean,
-        movesItself: Boolean,
-        thickOverLength: Float = 0f,
-        legOverLength: Float = Float.POSITIVE_INFINITY,
-    ): LifeVoice = resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength)
 
     fun signWord(event: SoundEvent): String = when (event) {
         SoundEvent.VOICE_CAT -> "Meow"
@@ -349,6 +343,23 @@ object VoiceSounds {
 }
 
 /** How thick a body is against its length, and how long its longest leg is against that length. */
+/**
+ * The one call of a being, made once at mounting. The sign, its picture, the mouth, the sound and the
+ * roar strength read this and do not choose again.
+ */
+class MountedVoice(
+    val voice: LifeVoice,
+    val event: SoundEvent?,
+    val word: String?,
+    /** A living call may be added when the being did not already author one. */
+    val offersItself: Boolean,
+) {
+    var gain: Float = 1f
+        internal set
+
+    val silent: Boolean get() = event == null
+}
+
 data class BodyProportions(val thickOverLength: Float, val legOverLength: Float, val legs: Int)
 
 /** How a being feels as it calls: its calls as (seconds after, speed, volume) of the plain call. */

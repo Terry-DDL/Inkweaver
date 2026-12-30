@@ -1,6 +1,6 @@
 package dev.inkweaver.app.form
 
-import dev.inkweaver.app.sound.VoiceSounds
+import dev.inkweaver.app.sound.MountedVoice
 
 /** Keep the original step or rule so the caller can play it with all its authored settings. */
 data class Choice(
@@ -16,16 +16,17 @@ data class Choice(
 }
 
 /** The first usable choice in each of travel, body movement and world effects. */
-fun choicesOf(design: FormDesign, canMove: Boolean, heard: LifeVoice? = null): List<Choice> {
+fun choicesOf(design: FormDesign, canMove: Boolean, heard: MountedVoice): List<Choice> {
     val own = design.life?.takeUnless { it.isWordlessDefault() }?.let { ownChoices(design, it, canMove) }.orEmpty()
     val base = own.ifEmpty { if (canMove) anyBeing else emptyList() }
-    return withCall(design, base, heard)
+    return withCall(base, heard)
 }
 
-/** Resting a hand on a living being offers its call among the three signs. */
-internal fun withCall(design: FormDesign, base: List<Choice>, heard: LifeVoice? = null): List<Choice> {
-    val word = callWord(design, heard) ?: return base.take(3)
+/** Resting a hand on a being offers its call among the three signs. */
+internal fun withCall(base: List<Choice>, heard: MountedVoice): List<Choice> {
+    val word = heard.word ?: return base.filter { it.step?.action != LifeAction.CALL }.take(3)
     val call = base.find { it.step?.action == LifeAction.CALL }
+    if (call == null && !heard.offersItself) return base.take(3)
     val callChoice = (call ?: Choice(word, step = LifeStep(LifeAction.CALL))).copy(word = word)
     val others = base.filter { it.step?.action != LifeAction.CALL }
     val used = HashSet<String>()
@@ -50,28 +51,6 @@ internal fun withCall(design: FormDesign, base: List<Choice>, heard: LifeVoice? 
         keptWord.removeAt(drop)
     }
     return seated + callChoice
-}
-
-private fun callWord(design: FormDesign, heard: LifeVoice? = null): String? {
-    if (heard != null) {
-        val event = VoiceSounds.eventFor(heard.family) ?: return null
-        if (!event.name.startsWith("VOICE_")) return null
-        return VoiceSounds.signWord(event)
-    }
-    val life = design.life
-    val voice = life?.voice ?: LifeVoice()
-    val movesItself = design.nature.moves || life?.motion != null || life?.stature != null
-    val winged = design.nature.gait == Gait.FLY ||
-        design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
-        design.details.any { it is Fan && it.move == PartMove.FLAP }
-    val water = voice.family == VoiceFamily.WATER ||
-        design.world.setting == Setting.WATER ||
-        design.world.setting == Setting.UNDERWATER
-    val body = VoiceSounds.proportions(design.parts)
-    val legs = design.declaredLegs ?: body.legs
-    return VoiceSounds.livingWord(
-        voice, life?.size ?: 0.4f, legs, winged, water, movesItself, body.thickOverLength, body.legOverLength,
-    )
 }
 
 /** What every living thing can do that says nothing of itself: a hand on it is never left without an answer. */

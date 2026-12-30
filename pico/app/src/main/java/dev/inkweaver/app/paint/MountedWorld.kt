@@ -694,7 +694,7 @@ internal class MountedWorld(
     private val subjectChoices: List<Choice> by lazy {
         val design = prepared.design ?: return@lazy emptyList()
         if (scenerySubject || life == null) return@lazy emptyList()
-        choicesOf(design, creatureMoves && CreatureLife.isAlive(design), life.voice).filter { c -> c.rule?.let(acts::canChoose) ?: true }
+        choicesOf(design, creatureMoves && CreatureLife.isAlive(design), life.call).filter { c -> c.rule?.let(acts::canChoose) ?: true }
     }
 
     /** What the hand may rest on in this world: the being, those drawn beside it, and scenery with rules of its own. */

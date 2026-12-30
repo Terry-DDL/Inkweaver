@@ -25,6 +25,7 @@ import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.sound.MountedVoice
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.SoundTuning
 import dev.inkweaver.app.sound.VoiceSounds
@@ -462,8 +463,8 @@ internal class CreatureLife(
     /** What the answer says this body is able to do (IW-50). */
     val can get() = player.can
     val mood: String get() = plan.mood
-    /** Chosen once, when the being is mounted. Sign, mouth and sound read this and do not choose again. */
-    val voice: LifeVoice = VoiceSounds.resolve(
+    /** Chosen once, when the being is mounted. Sign, mouth, sound and roar strength read this and do not choose again. */
+    val call: MountedVoice = VoiceSounds.mount(
         plan.voice,
         plan.size,
         legCount,
@@ -473,6 +474,7 @@ internal class CreatureLife(
         thickOverLength,
         legOverLength,
     )
+    val voice: LifeVoice get() = call.voice
     val size: Float get() = plan.size
     val canMove: Boolean get() = plan.moves || plan.motion != null || (alive && plan.stature != null)
 
@@ -519,7 +521,9 @@ internal class CreatureLife(
     val nearEdge: Float get() = player.nearEdge
     val noticeEdge: Float get() = player.noticeEdge
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
-    var lastCallGainScale = 1f; private set
+    var lastCallGainScale: Float
+        get() = call.gain
+        private set(value) { call.gain = value }
     /** Live mouth openness in `0..1` driven by calls from [Mind], touch, and [VoiceSounds] (IW-99d). */
     var mouthOpen = 0f; private set
     private var callElapsedSec = -1f
@@ -848,10 +852,12 @@ internal class CreatureLife(
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
         }
 
-        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely, once as the world opens.
-        val livingCall = VoiceSounds.eventFor(voice, plan.size)?.name?.startsWith("VOICE_") == true
+        // A sounding voice answers a touch at once. A living voice also answers near, idle and the opening.
+        // A silent voice never calls.
         var called = false
-        if (touchCallPending || player.callNow) {
+        if (call.silent) {
+            touchCallPending = false
+        } else if (touchCallPending || player.callNow) {
             touchCallPending = false
             idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
             lastCallGainScale = 1f
@@ -859,13 +865,13 @@ internal class CreatureLife(
         } else {
             val distToHead = hypot(headX - offsetX, headZ - offsetZ)
             val isNear = distToHead < 2.8f
-            if (isNear && !wasNear && livingCall) {
+            if (isNear && !wasNear && call.offersItself) {
                 wasNear = true
                 lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
                 called = true
             } else {
                 if (!isNear) wasNear = false
-                if (livingCall && player.atHome) {
+                if (call.offersItself && player.atHome) {
                     idleCallTimer -= dt
                     if (idleCallTimer <= 0f) {
                         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -877,7 +883,7 @@ internal class CreatureLife(
         }
         if (shown && !openedHeard) {
             openedHeard = true
-            if (livingCall && !called) {
+            if (call.offersItself && !called) {
                 lastCallGainScale = 1f
                 called = true
                 idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -889,10 +895,9 @@ internal class CreatureLife(
     }
 
     private fun beginMouthCall(gainScale: Float) {
-        val heard = voice
-        val cue = VoiceSounds.callCue(heard, plan.size, gainScale)
+        val cue = VoiceSounds.callCue(call.voice, plan.size, gainScale)
         val speed = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
-        val (baseSec, pulses) = when (cue?.event) {
+        val (baseSec, pulses) = when (call.event) {
             SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
             SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
             SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
