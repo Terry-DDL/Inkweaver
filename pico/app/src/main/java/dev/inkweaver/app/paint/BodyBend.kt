@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Anatomy
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.Box
@@ -1641,6 +1642,7 @@ internal class BodyBend private constructor(
          */
         private fun headSolids(solids: List<Capsule>, eyes: List<P3>): List<Capsule> {
             if (solids.size < 2) return emptyList()
+            bigHead(solids, eyes)?.let { return it }
             // The trunk is the largest solid. A lump with the eyes on it that a whole part outweighs is a head on a long
             // body, however much larger it is than each single piece of that body.
             val biggest = solids.maxBy { it.volume }
@@ -1679,6 +1681,33 @@ internal class BodyBend private constructor(
             val all = solids.sumOf { it.volume.toDouble() }.toFloat()
             val most = all * if (long) MAX_LONG_HEAD_SHARE else MAX_HEAD_SHARE
             return if (found.sumOf { it.volume.toDouble() }.toFloat() > most) emptyList() else found.toList()
+        }
+
+        /**
+         * The head of a being drawn with a head larger than its body: the largest solid when it bears all the eyes and
+         * stands on a body of its own, with everything that sits on it above its chin. Null for any other, above all for
+         * a face on a body whose own legs grow out of it. `Anatomy` goes by the same rule.
+         */
+        private fun bigHead(solids: List<Capsule>, eyes: List<P3>): List<Capsule>? {
+            val skull = solids.maxBy { it.volume }
+            if (eyes.isEmpty() || eyes.any { skull.distance(it.x, it.y, it.z) > Anatomy.ON_SKULL * min(skull.rx, skull.ry) }) return null
+            val chin = min(skull.a.y, skull.b.y) - skull.ry
+            val floor = solids.minOf { min(it.a.y, it.b.y) - it.ry }
+            val crown = solids.maxOf { max(it.a.y, it.b.y) + it.ry }
+            if (chin - floor < Anatomy.LEAST_BODY * (crown - floor)) return null
+            val over = chin + 0.1f * skull.ry
+            val head = linkedSetOf(skull)
+            do {
+                val more = solids.filter { s -> s !in head && min(s.a.y, s.b.y) > over && head.any { h ->
+                    touch(h, s) || s.a === s.b && h.distance(s.a.x, s.a.y, s.a.z) < max(s.rx, max(s.ry, s.rz))
+                } }
+                head += more
+            } while (more.isNotEmpty())
+            val body = solids.filter { it !in head }
+            // Something as wide as a body has to stand under it, and no leg may come out of the skull.
+            if (body.none { max(it.a.y, it.b.y) < chin + 0.1f * skull.ry && it.a === it.b && it.volume > Anatomy.LEAST_TRUNK * skull.volume }) return null
+            if (body.any { s -> s.a !== s.b && listOf(s.a to s.b, s.b to s.a).any { (top, low) -> low.y < chin - 0.3f * (chin - floor) && skull.distance(top.x, top.y, top.z) < 0f } }) return null
+            return head.toList()
         }
 
         /** The joints of [p] if it is a neck: it runs from inside the head into the rest of the body. */
