@@ -101,6 +101,11 @@ internal class MountedWorld(
     private val airField = AirField()
     private val roar = RoarWave()
     private var roaring = false
+    /** The clock and the person's head of this frame, for a call that comes back from a companion. */
+    private var clockSec = 0f
+    private var personHead: FloatArray? = null
+    /** For each near and middle batch that stands, how far its things are from the world's middle. */
+    private val standsAt = HashMap<String, Float>()
     private var prevOffsetY = 0f
     private var prevVertSpeed = 0f
     private var lastRunGustSec = -1f
@@ -192,7 +197,10 @@ internal class MountedWorld(
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
             group, othersRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
-            onCall = { voice, size, gain, at -> if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain, at) },
+            onCall = { voice, size, gain, at ->
+                if (standing) roar.call(voice.family, size, gain, at[0], at[2], null, personHead, clockSec)
+                if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain, at)
+            },
             onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         )
     }
@@ -480,10 +488,12 @@ internal class MountedWorld(
                         for ((bi, pair) in bands.withIndex()) {
                             val (sliced, window) = pair
                             val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + bi, isDynamic = false)
+                            standsAt["b_${idx}_r${bi}_Ink"] = meanRadius(sliced)
                             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_r$bi", parent, texture, sampler, bloomWindow = window)
                             queue += measured()
                         }
                     } else {
+                        standsAt["b_${idx}_Ink"] = meanRadius(bands[0].first)
                         PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler, bloomWindow = bands[0].second)
                         queue += measured()
                     }
@@ -764,6 +774,13 @@ internal class MountedWorld(
         return entity to material
     }
 
+    /** How far the things of [batch] stand from the world's middle, on the average. */
+    private fun meanRadius(batch: PaintedBatch): Float {
+        var sum = 0f
+        for (v in batch.indices) sum += hypot(batch.positions[v * 3], batch.positions[v * 3 + 2])
+        return sum / batch.indices.size.coerceAtLeast(1)
+    }
+
     private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
 
     /** Wraps an optional ornament's upload tasks so any failure logs and leaves it out without stopping the world (IW-76 PM #1). */
@@ -983,13 +1000,15 @@ internal class MountedWorld(
         if (!on && !roaring) return
         roaring = on
         lifeFx.toss(roar, timeSec)
+        carpet?.press { x, z -> FLATTEN * roar.push(hypot(x - roar.x, z - roar.z), timeSec) }
         val off = hypot(roar.x, roar.z)
-        carpet?.press { ring -> 1f - 0.75f * roar.push(off + ring * RING_APART, timeSec) }
-        for ((layer, distance) in SHAKEN) {
-            val root = sceneryRoots[layer] ?: continue
-            PaintedBatchRenderer.setTransform(
-                root, pos = Vector3(roar.tremble(distance, timeSec, 0f), 0f, roar.tremble(distance, timeSec, 1.9f)),
-            )
+        for (b in group.batches) {
+            val at = standsAt[b.inkEntity.getName()] ?: continue
+            val distance = kotlin.math.abs(at - off)
+            val place = Vector3(roar.tremble(distance, timeSec, 0f), 0f, roar.tremble(distance, timeSec, 1.9f))
+            PaintedBatchRenderer.setTransform(b.inkEntity, pos = place)
+            PaintedBatchRenderer.setTransform(b.colorEntity, pos = place)
+            b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = place) }
         }
     }
 
@@ -1013,22 +1032,28 @@ internal class MountedWorld(
             val c = tint(share)
             for (m in mats) if (m != null && done.add(m)) m.setBaseColor(c)
         }
-        for (b in group.batches) light(shineShare(b.layer), b.colorMat, b.colorOpaqueMat, b.inkMat)
+        for (b in group.batches) {
+            val own = b.layer == PaintLayer.SCULPTURE
+            light(shineShare(b.layer), b.colorMat, b.colorOpaqueMat, if (own) null else b.inkMat)
+        }
         for (b in group.instancedBatches) {
             val meta = fieldMetas[b]
             val near = if (meta == null) 1f else LifeWorldFx.shineFalloff(hypot(meta.meanX - lifeFx.lightX, meta.meanZ - lifeFx.lightZ), lifeFx.lightReach)
             light(shineShare(b.layer) * near, b.colorMat, b.colorOpaqueMat, b.inkMat)
         }
-        for (m in group.materials) light(CARPET_SHINE, m)
+        carpet?.materials?.forEach { light(CARPET_SHINE, it) }
         environment.lightGround(tint(GROUND_SHINE))
     }
 
-    /** The being itself takes little of it, so that it stays itself; far ridges take less than what is near. */
+    /**
+     * The being is the source and takes the most, its own paint multiplied so that eyes and lines stay; its contour is
+     * left dark. Far ridges take only a touch.
+     */
     private fun shineShare(layer: PaintLayer) = when (layer) {
-        PaintLayer.SCULPTURE -> 0.2f
-        PaintLayer.NEAR -> 1f
-        PaintLayer.MIDDLE -> 0.75f
-        PaintLayer.RIDGES -> 0.4f
+        PaintLayer.SCULPTURE -> BEING_SHINE
+        PaintLayer.NEAR -> 0.75f
+        PaintLayer.MIDDLE -> 0.45f
+        PaintLayer.RIDGES -> 0.15f
     }
 
     fun letPetalsFall(fall: Boolean) {
@@ -1198,6 +1223,8 @@ internal class MountedWorld(
             rigChanged = false
         }
         if (life != null && followSkin) followLife(life, call, dt, timeSec, head)
+        clockSec = timeSec
+        personHead = head
         animateOthers(timeSec, dt, head)
         lifeFx.animate(timeSec, head) { bodyPlace() }
         shake(timeSec)
@@ -1225,15 +1252,10 @@ internal class MountedWorld(
         if (call) {
             // A loud call shakes nearby grass and leaves proportional to voice strength (IW-85).
             airField.pulse(life.offsetX, life.offsetZ, strength = (0.42f + life.lastCallGainScale * 0.58f).coerceIn(0.25f, 1.0f), durationSec = 0.85f, freqHz = 3.8f)
-            val great = RoarWave.strengthOf(life.voice.family, maxOf(life.size, 2f * subjectRadius * life.scale), life.lastCallGainScale)
-            if (great > 0f && standing) {
-                // The mouth is taken to be a third of its size from its middle, towards the person it calls to.
-                val dx = (head?.get(0) ?: 0f) - life.offsetX
-                val dz = (head?.get(2) ?: 1f) - life.offsetZ
-                val far = hypot(dx, dz).coerceAtLeast(0.1f)
-                val out = (life.size * 0.33f).coerceAtMost(far * 0.5f) / far
-                roar.start(life.offsetX + dx * out, life.offsetZ + dz * out, great, timeSec)
-            }
+            if (standing) roar.call(
+                life.voice.family, maxOf(life.size, 2f * subjectRadius * life.scale), life.lastCallGainScale,
+                life.offsetX, life.offsetZ, headPlace(), head, timeSec,
+            )
             if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
                 onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
             } else if (creatureMoves) {
@@ -1473,13 +1495,12 @@ internal class MountedWorld(
     }
 
     companion object {
-        private const val CARPET_SHINE = 0.8f
-        private const val GROUND_SHINE = 0.6f
+        private const val BEING_SHINE = 1.3f
+        private const val CARPET_SHINE = 0.7f
+        private const val GROUND_SHINE = 0.7f
+        /** A roar's push this many times over lays the grass flat. */
+        private const val FLATTEN = 1.6f
         private const val ROAR_LEAN = 0.12f
-        /** Metres by which the wave reaches each ring of the near grass after the one inside it. */
-        private const val RING_APART = 4f
-        /** The layers that tremble, with how far off their things mostly stand. */
-        private val SHAKEN = listOf(PaintLayer.NEAR to 5f, PaintLayer.MIDDLE to 12f)
         private const val WARM_STEPS = 20
         /** The step over which the speed along a path is measured. */
         private const val PATH_DT = 0.05f

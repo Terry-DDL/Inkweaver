@@ -295,4 +295,76 @@ class LifeWorldFxTest {
         assertNull(LifeWorldFx.soundFor(LifeAction.INK_RIPPLE))
         assertNotNull(LifeWorldFx.soundFor(LifeAction.SPARKS))
     }
+
+    @Test fun `a great call of any caller starts the wave and a small meow does not`() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(50) {
+            val wave = RoarWave()
+            val x = random.nextFloat() * 8f - 4f
+            val z = random.nextFloat() * 8f - 4f
+            val size = 0.2f + random.nextFloat() * 1.6f
+            assertTrue(!wave.call(VoiceFamily.MEOW, size, 1f, x, z, null, null, 5f))
+            assertTrue(!wave.active(5.1f))
+            // A companion has no head to ask for: its mouth is within its own size of its middle.
+            assertTrue(wave.call(VoiceFamily.GROWL, size, 1f, x, z, null, floatArrayOf(x + 3f, 1.6f, z + 3f), 5f))
+            assertTrue(wave.active(5.1f))
+            assertTrue(kotlin.math.hypot(wave.x - x, wave.z - z) <= size)
+        }
+    }
+
+    @Test fun `the wave starts at the head, wherever it points, and reaches far things later`() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(50) {
+            val head = floatArrayOf(random.nextFloat() * 6f - 3f, 1f, random.nextFloat() * 6f - 3f, 0.3f)
+            val wave = RoarWave()
+            // The person stands somewhere else than where the head points.
+            assertTrue(wave.call(VoiceFamily.ROAR, 2f, 1f, 0f, 0f, head, floatArrayOf(9f, 1.6f, -9f), 2f))
+            assertEquals(head[0], wave.x, 0f)
+            assertEquals(head[2], wave.z, 0f)
+            val near = 1f + random.nextFloat() * 4f
+            val far = near + 4f + random.nextFloat() * 6f
+            fun firstAt(distance: Float) = (0..300).map { 2f + it * 0.01f }.first { wave.push(distance, it) > 0.02f }
+            assertTrue(firstAt(far) > firstAt(near) + 0.25f)
+        }
+    }
+
+    @Test fun `settled petals stay where they lay until the visit ends`() {
+        val settled = SettledPetals()
+        settled.fall(1f, 2f, 0.9f)
+        val share = settled.share
+        assertTrue(share > 0.9f)
+        settled.fall(7f, -4f, 0.1f)
+        assertEquals(1f, settled.x, 0f)
+        assertEquals(2f, settled.z, 0f)
+        assertEquals(share, settled.share, 0f)
+        settled.clear()
+        assertEquals(0f, settled.share, 0f)
+        settled.fall(7f, -4f, 0.9f)
+        assertEquals(7f, settled.x, 0f)
+    }
+
+    @Test fun `hundreds of petals are before the person at any moment of the shower`() {
+        repeat(5) {
+            val shower = PetalShower(1700, kotlin.random.Random.nextInt())
+            val x = kotlin.random.Random.nextFloat() * 10f - 5f
+            var seconds = 2.5f
+            while (seconds < 7.5f) {
+                shower.at(seconds, x, 3f)
+                var seen = 0
+                for (n in 0 until shower.count) {
+                    val at = n * PetalShape.VERTICES * 3
+                    val dx = shower.positions[at] - x
+                    val up = shower.positions[at + 1] - 1.6f
+                    val ahead = -(shower.positions[at + 2] - 3f)
+                    val long = kotlin.math.abs(shower.positions[at + 3] - shower.positions[at]) +
+                        kotlin.math.abs(shower.positions[at + 4] - shower.positions[at + 1]) +
+                        kotlin.math.abs(shower.positions[at + 5] - shower.positions[at + 2])
+                    // Ninety degrees to each side and up and down, looking level.
+                    if (long > 0.01f && ahead > 0.3f && kotlin.math.abs(dx) < ahead && kotlin.math.abs(up) < ahead) seen++
+                }
+                assertTrue("$seen at $seconds", seen >= 300)
+                seconds += 0.5f
+            }
+        }
+    }
 }

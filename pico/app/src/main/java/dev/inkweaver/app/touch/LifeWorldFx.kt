@@ -7,6 +7,8 @@ import dev.inkweaver.app.sound.SoundEvent
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
@@ -284,6 +286,114 @@ class LifeWorldFx {
             val warm = r > 0.32f && g > 0.14f && r > b * 1.45f
             return lum >= 0.42f || warm
         }
+    }
+}
+
+/** The petals that have landed: they lie where the first shower of this visit let them fall, until [clear]. */
+internal class SettledPetals {
+    var x = 0f
+        private set
+    var z = 0f
+        private set
+    var share = 0f
+        private set
+
+    /** A shower whose middle is [atX], [atZ] has run to [progress]; more lie as the first ones arrive. */
+    fun fall(atX: Float, atZ: Float, progress: Float) {
+        if (share <= 0f) { x = atX; z = atZ }
+        share = maxOf(share, smoothstep(0.2f, 0.75f, progress))
+    }
+
+    fun clear() { share = 0f }
+}
+
+/** A cherry petal: rounded, a notch at its tip, curved like a shallow bowl. */
+internal object PetalShape {
+    /** Along and across the petal, in halves of its length, and how far it lifts; the first is its middle. */
+    private val OUTLINE = floatArrayOf(
+        0f, 0f, 0f,
+        -1f, 0f, 0.10f, -0.55f, 0.48f, 0.14f, 0.10f, 0.80f, 0.24f, 0.70f, 0.70f, 0.32f, 1f, 0.34f, 0.36f,
+        0.70f, 0f, 0.20f,
+        1f, -0.34f, 0.36f, 0.70f, -0.70f, 0.32f, 0.10f, -0.80f, 0.24f, -0.55f, -0.48f, 0.14f,
+    )
+    const val VERTICES = 11
+    const val TRIANGLES = 10
+
+    fun indices(count: Int): IntArray {
+        val idx = IntArray(count * TRIANGLES * 3)
+        for (n in 0 until count) for (t in 0 until TRIANGLES) {
+            val at = (n * TRIANGLES + t) * 3
+            idx[at] = n * VERTICES
+            idx[at + 1] = n * VERTICES + 1 + (t + 1) % TRIANGLES
+            idx[at + 2] = n * VERTICES + 1 + t
+        }
+        return idx
+    }
+
+    /** Writes petal [n] into [out]: [half] its half length, turned by [yaw] about the upright and [roll] about its own length. */
+    fun put(out: FloatArray, n: Int, x: Float, y: Float, z: Float, half: Float, yaw: Float, roll: Float) {
+        val cy = cos(yaw); val sy = sin(yaw)
+        val cr = cos(roll); val sr = sin(roll)
+        for (k in 0 until VERTICES) {
+            val along = OUTLINE[k * 3] * half
+            val across = OUTLINE[k * 3 + 1] * half
+            val lift = OUTLINE[k * 3 + 2] * half
+            val side = across * cr - lift * sr
+            val up = across * sr + lift * cr
+            val at = (n * VERTICES + k) * 3
+            out[at] = x + along * cy - side * sy
+            out[at + 1] = y + up
+            out[at + 2] = z + along * sy + side * cy
+        }
+    }
+}
+
+/** Petals all round a place, each falling and turning by itself; the same [seed] gives the same shower. */
+internal class PetalShower(val count: Int, seed: Int) {
+    private val random = kotlin.random.Random(seed)
+    /** For each: x, z, share of the height at the start, fall speed, half length, yaw, yaw speed, roll speed. */
+    private val own = FloatArray(count * OWN)
+    val positions = FloatArray(count * PetalShape.VERTICES * 3)
+
+    init {
+        for (n in 0 until count) {
+            // Even in distance, so that they are dense close by and thin far off.
+            val distance = NEAR + (FAR - NEAR) * random.nextFloat()
+            val round = random.nextFloat() * 2f * PI.toFloat()
+            val at = n * OWN
+            own[at] = cos(round) * distance
+            own[at + 1] = sin(round) * distance
+            own[at + 2] = random.nextFloat()
+            own[at + 3] = 0.3f + 0.3f * random.nextFloat()
+            own[at + 4] = 0.032f + 0.016f * random.nextFloat()
+            own[at + 5] = random.nextFloat() * 2f * PI.toFloat()
+            own[at + 6] = (random.nextFloat() - 0.5f) * 2f
+            own[at + 7] = 1.2f + 2.6f * random.nextFloat()
+        }
+    }
+
+    /** Where every petal is [seconds] after the start, around [x], [z]; [left] 1 to 0 lets them vanish. */
+    fun at(seconds: Float, x: Float, z: Float, left: Float = 1f) {
+        for (n in 0 until count) {
+            val at = n * OWN
+            val phase = own[at + 2]
+            val down = (phase * HEIGHT + seconds * own[at + 3]) % HEIGHT
+            val y = HEIGHT - down
+            val there = smoothstep(0f, 0.9f, seconds - phase * 0.6f) *
+                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * left
+            val sway = 0.18f * sin(seconds * 1.6f + phase * 40f)
+            PetalShape.put(
+                positions, n, x + own[at] + sway, y, z + own[at + 1] + sway * 0.6f, own[at + 4] * there,
+                own[at + 5] + seconds * own[at + 6], seconds * own[at + 7] + own[at + 5],
+            )
+        }
+    }
+
+    companion object {
+        private const val OWN = 8
+        const val NEAR = 0.7f
+        const val FAR = 14f
+        const val HEIGHT = 3.6f
     }
 }
 

@@ -8,6 +8,7 @@ import dev.inkweaver.app.form.VoiceFamily
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -108,6 +109,30 @@ internal class RoarWave {
         this.x = x; this.z = z; this.strength = strength.coerceIn(0f, 1f); startSec = nowSec
     }
 
+    /**
+     * A call of a being at [x], [z]: a great one starts the wave at its mouth and returns true. The mouth is [head]
+     * where the head is known (x, y, z), else a third of the size from the middle towards the [person] it calls to.
+     */
+    fun call(
+        family: VoiceFamily, size: Float, gain: Float, x: Float, z: Float, head: FloatArray?, person: FloatArray?, nowSec: Float,
+    ): Boolean {
+        val great = strengthOf(family, size, gain)
+        if (great <= 0f) return false
+        if (head != null) {
+            start(head[0], head[2], great, nowSec)
+        } else {
+            val dx = (person?.get(0) ?: 0f) - x
+            val dz = (person?.get(2) ?: 1f) - z
+            val far = hypot(dx, dz).coerceAtLeast(0.1f)
+            val out = (size * 0.33f).coerceAtMost(far * 0.5f) / far
+            start(x + dx * out, z + dz * out, great, nowSec)
+        }
+        return true
+    }
+
+    /** Metres the front has run. */
+    fun front(nowSec: Float): Float = SPEED * (nowSec - startSec).coerceAtLeast(0f)
+
     fun active(nowSec: Float) = strength > 0f && nowSec - startSec in 0f..SECONDS
 
     /** Seconds since the wave reached a place [distance] metres off; negative before that. */
@@ -130,8 +155,8 @@ internal class RoarWave {
     fun clear() { strength = 0f }
 
     companion object {
-        const val SPEED = 16f
-        const val SECONDS = 1.6f
+        const val SPEED = 11f
+        const val SECONDS = 2.0f
         const val LINGER = 0.8f
         const val REACH = 14f
         /** Along each of two axes, so that nothing leaves its place by more than 3 cm. */
