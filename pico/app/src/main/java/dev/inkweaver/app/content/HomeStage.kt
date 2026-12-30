@@ -302,6 +302,8 @@ fun HomeStage(
     val floating = remember { arrayOfNulls<StoneFloat>(1) }
     val guide = remember { Guide() }
     val context0 = LocalContext.current
+    // A sign was taken, however the click found it.
+    val signTook = { guide.visit.signTaken = true }
     val learned = remember { AppFont.load(context0); Learned.of(context0) }
     val words = remember { arrayOfNulls<GuideWords>(1) }
     val saying = remember { Saying(learned) }
@@ -649,11 +651,16 @@ fun HomeStage(
             TapPad(at(DeskLayout.BOWL_X)) { wash() }
         }
     }
+    // While signs are out the stone's panels, which lie before them, give way to a click that is on one.
+    val signFirst = {
+        (choosing[0]?.takeUnder(hands.ray) == true).also { if (it) { signTook(); learned.did(Step.HAND) } }
+    }
     // One panel to each place on the rock and none between them: nothing else of it stops a ray.
     val sealPad = attachmentPanelComponent(size = panelSize(dpOf(SEAL_PAD_WIDE_M * StoneShapes.SIZE), dpOf(SEAL_PAD_HIGH_M * StoneShapes.SIZE))) {
         returnOnBack()
         HoldPad(Modifier.fillMaxSize(), onPointed = { endPress.pointed = it }) {
             // It rocks and knocks as soon as it is pressed: it breaks only for who goes on holding it.
+            if (it && signFirst()) return@HoldPad
             if (it && !padHeld[0]) {
                 endPress.rock(); worldSound.play(SoundEvent.FX_WOOD)
                 // With the brush in the hand it flies back first; then the seal is taken.
@@ -664,11 +671,12 @@ fun HomeStage(
     }
     val scrollPad = attachmentPanelComponent(size = panelSize(dpOf(SCROLL_PAD_WIDE_M * StoneShapes.SIZE), dpOf(SCROLL_PAD_HIGH_M * StoneShapes.SIZE))) {
         returnOnBack()
-        TapPad(Modifier.fillMaxSize()) { learned.did(Step.STORY); inscription.onRolledScrollClick() }
+        TapPad(Modifier.fillMaxSize()) { if (!signFirst()) { learned.did(Step.STORY); inscription.onRolledScrollClick() } }
     }
     val potPad = attachmentPanelComponent(size = panelSize(dpOf(POT_PAD_WIDE_M * StoneShapes.SIZE), dpOf(POT_PAD_HIGH_M * StoneShapes.SIZE))) {
         returnOnBack()
         TapPad(Modifier.fillMaxSize()) {
+            if (signFirst()) return@TapPad
             val was = brush.held
             brush.tapPot()
             // A drag that draws keeps the brush: then nothing is heard.
@@ -1296,7 +1304,7 @@ fun HomeStage(
                     }
                     choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
                         choice.tap(tap.targetEntity)
-                        guide.visit.signTaken = true
+                        signTook()
                         learned.did(Step.HAND)
                         return@detectSpatialTapGesture
                     }

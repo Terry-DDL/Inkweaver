@@ -516,6 +516,15 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         away()
     }
 
+    /** Takes the sign that [ray] is on, for a click that something before it was given; false where no sign is. */
+    fun takeUnder(ray: HandRay?): Boolean {
+        val now = out ?: return false
+        val on = ray?.built(now.follow)?.signUnder(now.layout) ?: return false
+        if (on < 0) return false
+        tap(panes.entities.elementAt(on))
+        return true
+    }
+
     fun clear() {
         seen = null
         turn.clear()
