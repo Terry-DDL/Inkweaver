@@ -24,6 +24,9 @@ import dev.inkweaver.app.paint.CreatureLife
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 class VoiceParityTest {
     private val seed = kotlin.random.Random.nextLong()
@@ -114,6 +117,43 @@ class VoiceParityTest {
         }
     }
 
+    /** A second touch at any frame of a call must not pull the mouth under the curve that was already open. */
+    @Test
+    fun aTouchAtAnyFrameNeverDropsBelowTheCallThatWasAlreadyOpen() {
+        val wrong = ArrayList<String>()
+        for (family in VoiceFamily.entries) {
+            holdsThroughATouch(family, opening = true, wrong)
+            holdsThroughATouch(family, opening = false, wrong)
+            if (wrong.size >= 8) break
+        }
+        assertTrue("seed=$seed\n" + wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    /** The mouth at a touch stays on or above the trunk's curve at the same elapsed time, for every family. */
+    @Test
+    fun everyFamilyStaysAtLeastOnTheTrunkCurve() {
+        val wrong = ArrayList<String>()
+        for (family in VoiceFamily.entries) for (living in listOf(true, false)) for (size in listOf(0.2f, 0.5f, 0.85f)) {
+            val life = CreatureLife(design(family, living, size, call = false), radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = 0)
+            var time = 0f
+            fun frame() { time += MOUTH_STEP; life.advance(time, FAR) }
+            repeat(300) { frame() }
+            life.forwardTouch(Any(), 0f, FAR)
+            var elapsed = 0f
+            for (i in 1..160) {
+                frame()
+                elapsed += MOUTH_STEP
+                val floor = trunkOpen(family, size, elapsed)
+                if (life.mouthOpen + 1e-4f < floor) {
+                    wrong += "$family living=$living size=$size frame=$i mouth=${life.mouthOpen} trunk=$floor"
+                    break
+                }
+            }
+            if (wrong.size >= 8) break
+        }
+        assertTrue("seed=$seed\n" + wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
     @Test
     fun angerNeverGivesAThingAnAnimalCall() {
         for (family in listOf(VoiceFamily.WATER, VoiceFamily.WIND, VoiceFamily.BELL, VoiceFamily.WOOD, VoiceFamily.STRING)) {
@@ -184,6 +224,76 @@ class VoiceParityTest {
             }
             return called
         }
+    }
+
+    private fun holdsThroughATouch(family: VoiceFamily, opening: Boolean, wrong: MutableList<String>) {
+        fun life(): CreatureLife {
+            val made = CreatureLife(design(family, true, 0.5f, call = false), radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = 0)
+            if (opening) made.firstSeen = true
+            return made
+        }
+        fun settle(made: CreatureLife, time: Float): Float {
+            if (opening) return time
+            var t = time
+            repeat(8) { t += 0.05f; made.advance(t, FAR) }
+            made.forwardTouch(Any(), 0f, FAR)
+            return t
+        }
+        val frames = 160
+        val base = FloatArray(frames)
+        val solo = life()
+        var time = settle(solo, 0f)
+        for (i in 0 until frames) {
+            time += MOUTH_STEP
+            solo.advance(time, FAR)
+            base[i] = solo.mouthOpen
+        }
+        val first = base.indexOfFirst { it > 1e-4f }
+        val last = base.indexOfLast { it > 1e-4f }
+        if (first < 0) {
+            wrong += "$family opening=$opening never opened"
+            return
+        }
+        for (touchAt in first..last) {
+            val touched = life()
+            var t = settle(touched, 0f)
+            for (i in 0 until frames) {
+                if (i == touchAt) touched.forwardTouch(Any(), 0f, FAR)
+                t += MOUTH_STEP
+                touched.advance(t, FAR)
+                if (i >= touchAt && touched.mouthOpen + 1e-4f < base[i]) {
+                    wrong += "$family opening=$opening touch=$touchAt frame=$i mouth=${touched.mouthOpen} was=${base[i]}"
+                    return
+                }
+            }
+        }
+    }
+
+    /** The trunk's mouth (6dec54cd): family pace, plain speed where that trunk had no sound, one envelope. */
+    private fun trunkOpen(family: VoiceFamily, size: Float, elapsed: Float): Float {
+        val (base, pulses) = when (family) {
+            VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
+            VoiceFamily.BARK -> 0.46f to 2
+            VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
+            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
+            else -> 0.58f to 1
+        }
+        val known = when (family) {
+            VoiceFamily.GRUNT, VoiceFamily.BLEAT, VoiceFamily.CROAK, VoiceFamily.SONG -> null
+            else -> VoiceSounds.callCue(LifeVoice(family), size, 1f)
+        }
+        val speed = (known?.speed ?: 1f).coerceIn(0.6f, 1.8f)
+        val duration = (base / speed).coerceIn(0.32f, 1.35f)
+        if (elapsed <= 0f || elapsed >= duration) return 0f
+        val u = elapsed / duration
+        val attack = ((u / 0.14f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val release = (((1f - u) / 0.22f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val carrier = if (pulses == 2) {
+            0.52f + 0.48f * abs(sin(u * 2f * PI.toFloat()))
+        } else {
+            0.82f + 0.18f * sin(u * PI.toFloat())
+        }
+        return attack * release * carrier
     }
 
     private fun design(family: VoiceFamily, living: Boolean, size: Float, call: Boolean) = FormDesign(

@@ -530,12 +530,15 @@ internal class CreatureLife(
         private set(value) { call.gain = value }
     /** Live mouth openness in `0..1` driven by calls from [Mind], touch, and [VoiceSounds] (IW-99d). */
     var mouthOpen = 0f; private set
-    private var callElapsedSec = -1f
-    private var callAttackSec = 0f
-    private var callNeverLate = false
-    private var callDurationSec = 0f
-    private var callStrength = 0f
-    private var callPulses = 1
+
+    /** One curve still running. A new call adds its own; it does not clear the ones already open. */
+    private class RunningMouth(
+        var elapsed: Float,
+        val duration: Float,
+        val pulses: Int,
+        val strength: Float,
+    )
+    private val runningMouths = ArrayList<RunningMouth>(4)
 
     private var untoldTouches = 0
     private var toldSec = Float.NaN
@@ -659,10 +662,7 @@ internal class CreatureLife(
         lastTouchEvent = null
         lastCallGainScale = 1f
         mouthOpen = 0f
-        callElapsedSec = -1f
-        callDurationSec = 0f
-        callStrength = 0f
-        callPulses = 1
+        runningMouths.clear()
     }
 
     /** The way its feet step, against its nose. */
@@ -898,64 +898,93 @@ internal class CreatureLife(
         return called
     }
 
+    /**
+     * One rule. Each call keeps the curve it asked for, and the trunk's curve when that differs. A frame's mouth is
+     * the larger of the curves still open. Nothing is thrown away, and nothing is keyed to one family or one moment.
+     */
     private fun beginMouthCall(gainScale: Float) {
         fun speedOf(cue: SoundCue?) = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
         fun lasting(baseSec: Float, speed: Float) = (baseSec / speed).coerceIn(0.32f, 1.35f)
-        val speed = speedOf(VoiceSounds.callCue(call, plan.size, gainScale))
-        val (baseSec, pulses) = when (call.event) {
-            SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
-            SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
-            SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
-            SoundEvent.VOICE_ROAR, SoundEvent.VOICE_GROWL, SoundEvent.VOICE_COW -> 0.94f to 1
-            else -> PLAIN_CALL_SEC to 1
-        }
         val mindBoost = when {
             player.mind.rushed -> 1.15f
             player.mind.character == Character.BOLD -> 1.08f
             player.mind.character == Character.SHY -> 0.84f
             else -> 1.0f
         }
-        callDurationSec = lasting(baseSec, speed)
-        callAttackSec = callDurationSec * CALL_ATTACK
-        // A call chosen here, or of a family with no older mouth of its own, may hold the mouth open longer than a
-        // plain call, but never opens it later or closes it sooner than that one.
-        callNeverLate = call.voice.family != plan.voice.family || call.voice.family !in OWN_MOUTH
-        if (callNeverLate) {
-            // A family that is newer than the plain call had no sound of its own to set the pace of that one.
-            val before = plan.voice.takeUnless { it.family in NEWER }?.let { VoiceSounds.callCue(it, plan.size, gainScale) }
-            val plain = lasting(PLAIN_CALL_SEC, speedOf(before))
-            callDurationSec = max(callDurationSec, plain)
-            callAttackSec = minOf(callAttackSec, plain * CALL_ATTACK)
-        }
-        callStrength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
-        callPulses = pulses
-        callElapsedSec = 0f
+        val strength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
+        val askedCue = VoiceSounds.callCue(call, plan.size, gainScale)
+        val (askBase, askPulses) = askedBeats(askedCue?.event)
+        val askDur = lasting(askBase, speedOf(askedCue))
+        hear(askDur, askPulses, strength)
+        val trunkCue = trunkEvent(plan.voice.family)?.let { VoiceSounds.callCue(plan.voice, plan.size, gainScale) }
+        val (trunkBase, trunkPulses) = trunkBeats(plan.voice.family)
+        val trunkDur = lasting(trunkBase, speedOf(trunkCue))
+        if (trunkDur != askDur || trunkPulses != askPulses) hear(trunkDur, trunkPulses, strength)
+    }
+
+    private fun hear(duration: Float, pulses: Int, strength: Float) {
+        if (duration <= 0f) return
+        runningMouths.add(RunningMouth(0f, duration, pulses, strength))
     }
 
     private fun advanceMouthCall(dt: Float) {
-        if (callElapsedSec < 0f || callDurationSec <= 0f) {
-            mouthOpen = 0f
-            return
+        var open = 0f
+        var i = runningMouths.lastIndex
+        while (i >= 0) {
+            val m = runningMouths[i]
+            m.elapsed += dt
+            if (m.elapsed >= m.duration) runningMouths.removeAt(i)
+            else open = max(open, openness(m))
+            i--
         }
-        callElapsedSec += dt
-        if (callElapsedSec >= callDurationSec) {
-            callElapsedSec = -1f
-            mouthOpen = 0f
-            return
-        }
-        val u = (callElapsedSec / callDurationSec).coerceIn(0f, 1f)
-        val attack = ((callElapsedSec / callAttackSec).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        mouthOpen = open.coerceIn(0f, 1f)
+    }
+
+    private fun openness(m: RunningMouth): Float {
+        val u = (m.elapsed / m.duration).coerceIn(0f, 1f)
+        val attack = ((u / CALL_ATTACK).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
         val release = (((1f - u) / 0.22f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
-        val one = 0.82f + 0.18f * sin(u * PI.toFloat())
-        val carrier = if (callPulses == 2) {
-            // Two crisp vocal syllables in a single call envelope.
-            val two = 0.52f + 0.48f * kotlin.math.abs(sin(u * 2f * PI.toFloat()))
-            // Up to the top of the first syllable, a call that must not be late opens as one syllable does.
-            if (callNeverLate && u < 0.25f) max(one, two) else two
+        val carrier = if (m.pulses == 2) {
+            0.52f + 0.48f * abs(sin(u * 2f * PI.toFloat()))
         } else {
-            one
+            0.82f + 0.18f * sin(u * PI.toFloat())
         }
-        mouthOpen = (attack * release * carrier * callStrength).coerceIn(0f, 1f)
+        return attack * release * carrier * m.strength
+    }
+
+    private fun trunkBeats(family: VoiceFamily): Pair<Float, Int> = when (family) {
+        VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
+        VoiceFamily.BARK -> 0.46f to 2
+        VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
+        VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
+        else -> PLAIN_CALL_SEC to 1
+    }
+
+    private fun askedBeats(event: SoundEvent?): Pair<Float, Int> = when (event) {
+        SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
+        SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
+        SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
+        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_GROWL, SoundEvent.VOICE_COW -> 0.94f to 1
+        else -> PLAIN_CALL_SEC to 1
+    }
+
+    /** Families the trunk gave a sound. Any other keeps the plain pace, as that trunk did when it had no cue. */
+    private fun trunkEvent(family: VoiceFamily): SoundEvent? = when (family) {
+        VoiceFamily.MEOW -> SoundEvent.VOICE_CAT
+        VoiceFamily.BARK -> SoundEvent.VOICE_DOG
+        VoiceFamily.CHIRP -> SoundEvent.VOICE_BIRD
+        VoiceFamily.NEIGH -> SoundEvent.VOICE_HORSE
+        VoiceFamily.MOO -> SoundEvent.VOICE_COW
+        VoiceFamily.ROAR -> SoundEvent.VOICE_ROAR
+        VoiceFamily.GROWL -> SoundEvent.VOICE_GROWL
+        VoiceFamily.HISS -> SoundEvent.VOICE_HISS
+        VoiceFamily.SQUEAK -> SoundEvent.VOICE_SQUEAK
+        VoiceFamily.BELL -> SoundEvent.CHIME
+        VoiceFamily.WOOD -> SoundEvent.FX_WOOD
+        VoiceFamily.STRING -> SoundEvent.GUQIN_PLUCK
+        VoiceFamily.WATER -> SoundEvent.BUBBLE
+        VoiceFamily.WIND -> SoundEvent.FX_WHOOSH
+        else -> null
     }
 
     companion object {
@@ -965,12 +994,6 @@ internal class CreatureLife(
         /** The mouth of a call with no family of its own, in seconds, and the part of a call in which it opens. */
         private const val PLAIN_CALL_SEC = 0.58f
         private const val CALL_ATTACK = 0.14f
-        private val NEWER = setOf(VoiceFamily.GRUNT, VoiceFamily.BLEAT, VoiceFamily.CROAK, VoiceFamily.SONG)
-        /** A voice of these, named by the answer, moves the mouth in its own time, also where that is short. */
-        private val OWN_MOUTH = setOf(
-            VoiceFamily.MEOW, VoiceFamily.BARK, VoiceFamily.CHIRP, VoiceFamily.NEIGH, VoiceFamily.MOO,
-            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK,
-        )
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f
