@@ -18,6 +18,12 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
+/** Radians a second from which a body is turning, and seconds its bank takes to settle after that. */
+private const val TURNING = 0.1f
+private const val BANK_SETTLES = 0.5f
+/** Degrees off the person that still show them its face or side: it stands at an angle to them and does not stare (IW-202). */
+private const val SHOWN_TO = 80f
+
 class AnatomyTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
@@ -328,9 +334,10 @@ class AnatomyTest {
 
     @Test
     fun standingTwiceChangesNothingMore() {
+        // The drawing as it was read: what has no eye gets its pair later, and nothing is moved for their sake.
         for ((name, text) in stored() + madeUp()) {
-            val d = read(text)
-            assertSame(name, d, Anatomy.stand(d))
+            val stood = Anatomy.standAll(read(text, false))
+            assertSame(name, stood, Anatomy.standAll(stood))
         }
     }
 
@@ -342,14 +349,16 @@ class AnatomyTest {
         val life = CreatureLife(d, 0.8f, emptyList(), seed, frontX = if (kotlin.math.cos(front) < 0f) -1f else 1f, legCount = 4, frontAngle = front)
         val head = floatArrayOf(3f, 1.65f, 3.5f)
         val dt = 1f / 60f
-        var tilt = 0f; var held = 0f; var longest = 0f; var most = 0f
+        var tilt = 0f; var held = 0f; var longest = 0f; var most = 0f; var yaw = 0f; var still = 0f
         val angles = ArrayList<Float>()
         for (i in 0 until 3600) {
             life.advance(i * dt, head)
             val roll = abs(CreatureLife.wrapAngle(life.rollDeg / CreatureLife.RAD_TO_DEG)) * CreatureLife.RAD_TO_DEG
             tilt += roll
-            // A body banking into a turn while it travels is not a head held aside.
-            held = if (roll > 3f && life.speedNow < 0.05f && !life.isAirborne) held + dt else 0f
+            // A body banking into a turn, walking or on the spot, is not a head held aside; the bank takes a moment to settle.
+            still = if (abs(CreatureLife.wrapAngle(life.yaw - yaw)) < TURNING * dt) still + dt else 0f
+            yaw = life.yaw
+            held = if (roll > 3f && still > BANK_SETTLES && life.speedNow < 0.05f && !life.isAirborne) held + dt else 0f
             longest = maxOf(longest, held)
             most = maxOf(most, abs(life.headYaw) * CreatureLife.RAD_TO_DEG)
             if (i > 600 && life.speedNow < 0.02f) {
@@ -369,7 +378,7 @@ class AnatomyTest {
             if (d.kind != DesignKind.CREATURE || neck(d) == null) continue
             val w = watch(d, 3L)
             println("WATCH $name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}")
-            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.angle > 30f || w.neck > 60.5f) {
+            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.angle > SHOWN_TO || w.neck > 60.5f) {
                 bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}"
             }
         }

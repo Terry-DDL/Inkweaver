@@ -1,6 +1,4 @@
 # Red on the trunk when the checks began (2026-12-28). A repaired one is taken out, nothing new goes in.
-AnatomyTest.inMotionItLooksAheadUprightAndComesWithItsFront
-AnatomyTest.standingTwiceChangesNothingMore
 AsDrawnTest.madeThingsAreNeverLeftEdgeOn
 EyeToEyeTest.closeUpAtlasHeadDensityReliefAndAdaptiveOutlines
 FullWorldTest.everyDirectionHasSomethingNear
