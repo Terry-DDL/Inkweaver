@@ -100,7 +100,11 @@ class WorldLayout private constructor(
         private const val SUNK_SHARE = 0.2f
         private const val SUNK_LEAST = 0.8f
         private const val SUNK_MOST = 4f
-        private const val CLOUD_LIFT = 0.3f
+        /** The size of one bank of cloud at a foot, how wide such a bank is, and how far round the foot they go to each side. */
+        private const val BANK_LEAST = 0.3f
+        private const val BANK_MOST = 0.9f
+        private const val BANK_WIDE = 6f
+        private const val BANK_ROUND = 1.9f
         /** The widest bearing from straight ahead, and the farthest, at which a large thing is set. */
         private const val AHEAD = 0.87f
         /** Degrees that a house is turned from the person, so that a gable or a side wall is seen. */
@@ -444,17 +448,24 @@ class WorldLayout private constructor(
             return beyond(sunk(item), top)
         }
 
-        /** Cloud about the foot of all that stands in the sea of cloud. */
+        /**
+         * Banks of cloud about the foot of all that stands in the sea of cloud, round the side that the person sees and
+         * as wide as the thing, so that it rises out of them wherever the eyes are.
+         */
         fun cloudFeet() {
-            for (item in items.filter { it.adrift }) {
-                if (items.size >= limit) return
-                val wide = item.reach
-                val scale = (wide / WorldKind.CLOUD.reach).coerceIn(0.2f, 0.7f)
+            val standing = items.filter { it.adrift && it.kind != WorldKind.CLOUD }
+            for (item in standing) {
+                val foot = min(SkyPlan.foot(item), fromStart(item.x, item.z) / 2f)
+                val size = (foot / 6f).coerceIn(BANK_LEAST, BANK_MOST)
                 val toward = atan2(-item.x, VIEWER_Z - item.z)
-                val near = min(SkyPlan.foot(item), fromStart(item.x, item.z) / 3f)
-                items.add(
-                    WorldItem(WorldKind.CLOUD, item.x + sin(toward) * near, item.y + CLOUD_LIFT, item.z + cos(toward) * near, 0f, scale, adrift = true),
-                )
+                val count = kotlin.math.ceil(foot * BANK_ROUND * 2f / (size * BANK_WIDE)).toInt().coerceIn(3, 10)
+                for (row in 0..1) for (n in 0 until count) {
+                    if (items.size >= limit) return
+                    val a = toward + ((n + 0.5f * row + 0.25f) / count * 2f - 1f) * BANK_ROUND
+                    val out = foot * 0.95f + size * (0.2f + 0.5f * row)
+                    val y = item.y + size * (if (row == 0) 0.75f else 0.3f)
+                    items.add(WorldItem(WorldKind.CLOUD, item.x + sin(a) * out, y, item.z + cos(a) * out, 0f, size, adrift = true))
+                }
             }
         }
 
