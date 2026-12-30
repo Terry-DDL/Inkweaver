@@ -394,8 +394,8 @@ internal object PetalShape {
     val ROUND = around(0.7f, 0.7f) { 1f }
     /** A grain of sand: small and with corners. */
     val GRAIN = around(0.75f, 0.6f) { if (it % 3 == 0) 1f else if (it % 3 == 1) 0.6f else 0.8f }
-    /** A flake of snow: ragged all round. */
-    val FLAKE = around(0.85f, 0.85f) { if (it % 2 == 0) 1f else 0.5f }
+    /** A flake of snow: soft and a little ragged all round, never a pointed star. */
+    val FLAKE = around(0.75f, 0.75f) { if (it % 2 == 0) 1f else 0.82f }
     /** A drop: round below, drawn to a point above. */
     val DROP = around(0.8f, 0.5f) { if (it == 5) 1.5f else 1f }
     /** A bit of weed: long and narrow. */
