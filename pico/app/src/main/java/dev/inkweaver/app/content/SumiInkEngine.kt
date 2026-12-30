@@ -336,12 +336,9 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                     val k = (runningArc / (26f * scale)).coerceIn(0f, 1f)
                     0.86f + 0.24f * sin(k * PI_F * 0.65f)
                 } else 1.0f
-                val speedFactor = (1.34f - 0.90f * sp).coerceIn(0.38f, 1.36f)
-                val pressFactor = (0.52f + 0.78f * pr).coerceIn(0.48f, 1.32f)
                 val fromEnd = minOf(runningArc, totalArc - runningArc).coerceAtLeast(0f)
                 val taper = if (thin) 0.35f + 0.65f * (fromEnd / minOf(totalArc * 0.35f, 24f * scale)).coerceIn(0f, 1f) else 1f
-                val radius = (8.4f * scale * startRound * speedFactor * pressFactor * (1f + cg))
-                    .coerceIn(1.5f * scale, 17.5f * scale) * stroke.fine * taper
+                val radius = brushRadius(scale, sp, pr, startRound * (1f + cg)) * stroke.fine * taper
 
                 // Narrow irregular fibrous capillary bleed: rich when resting/slow, nearly zero when flying fast.
                 val wetness = (1f - sp).coerceIn(0f, 1f)
@@ -517,6 +514,11 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
     companion object {
         private val EMPTY_SCRATCH = PointScratch(0)
         private const val PI_F = 3.1415927f
+
+        /** Half the width of a brush line in canvas pixels, from its speed and pressure; [swell] widens a turn. */
+        fun brushRadius(scale: Float, speed: Float, pressure: Float, swell: Float = 1f): Float =
+            (8.4f * scale * swell * (1.34f - 0.90f * speed).coerceIn(0.38f, 1.36f) * (0.52f + 0.78f * pressure).coerceIn(0.48f, 1.32f))
+                .coerceIn(1.5f * scale, 17.5f * scale)
 
         /** Renders a complete list of strokes onto a fresh transparent ARGB pixel array. */
         fun renderStrokesToPixels(

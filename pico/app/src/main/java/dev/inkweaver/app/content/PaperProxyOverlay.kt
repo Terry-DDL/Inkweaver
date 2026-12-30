@@ -91,6 +91,9 @@ internal class PaperProxyOverlay {
 
     private var scroll: ScrollWayIn? = null
     private var heart: HeartLines? = null
+    private var awake: InkAwakeSheet? = null
+    /** [TransitionFrame.waySec] when the answer was first there; below zero before that. */
+    private var answeredAt = -1f
     private var linesOf: List<InkStroke> = emptyList()
 
     fun attachTo(addEntity: (Entity) -> Unit) {
@@ -118,6 +121,7 @@ internal class PaperProxyOverlay {
         pEnt.components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(way.order, 115)
         scroll = way
         heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
+        awake = InkAwakeSheet(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
         proxyEntity = pEnt
@@ -175,6 +179,7 @@ internal class PaperProxyOverlay {
         val ready = heart?.take(middleOf(strokes, bounds)) {
             WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
         }
+        awake?.take(awakeStrokes(strokes, bounds))
         linesOf = if (ready == true) strokes.toList() else emptyList()
     }
 
@@ -252,18 +257,28 @@ internal class PaperProxyOverlay {
     /** The paper round the person, and the drawing before their eyes until the world has taken its place. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase) {
         val back = frame.returnSec
+        if (!frame.answered || frame.waySec < answeredAt) answeredAt = -1f
+        if (frame.answered && answeredAt < 0f) answeredAt = frame.waySec
+        val answerSec = if (answeredAt < 0f) 0f else frame.waySec - answeredAt
+        val time = AwakeTime(frame.waySec, frame.revealSec, back, frame.returnFade, phase == EnterWorldTimeline.Phase.RETURNING, answerSec)
+        val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
+        // The drawing wakes (IW-529): from then on it is this that is seen of it, not the floating lines.
+        val woken = awake?.takeIf { there && it.ready }
+        awake?.show(if (woken != null) time else null)
         // By silk the winding runs backwards, round a world that is still there.
         val wound = if (back >= 0f) CocoonMotion.unwound(frame.waySec, back) else frame.waySec
-        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, if (back >= 0f) 0f else frame.worldOpacity)
+        val calm = CocoonMotion.calmed(frame.waySec, frame.revealSec, back)
+        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, if (back >= 0f) 0f else frame.worldOpacity, calm)
         if (proxyActive && back >= 0f) {
-            // The drawing comes back and goes home to the sheet.
-            heart?.show(smoothstep(0.7f, 1.7f, back) * (1f - smoothstep(2.6f, 2.8f, back)), wound * (1f - smoothstep(1.3f, 2.6f, back)))
+            // The drawing comes back and goes home to the sheet; a woken one is home already when these lines take it.
+            val held = woken != null && InkAwake.woken(time)
+            heart?.show(InkAwake.linesBack(back, held), wound * (1f - smoothstep(1.3f, 2.6f, back)), if (held) 1f else 0f)
             return
         }
-        val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
         // The strokes fade as the thing itself appears where they hang.
         val left = 1f - smoothstep(0.02f, 0.5f, frame.worldOpacity)
-        heart?.show(if (there) left * frame.returnFade else 0f, frame.waySec, settled(frame.returnFade))
+        val floating = if (woken != null) 1f - InkAwake.share(time) else 1f
+        heart?.show(if (there) left * frame.returnFade * floating else 0f, frame.waySec, settled(frame.returnFade))
     }
 
     /** The lines of the drawing alone, in the sheet's own ink. */
@@ -276,6 +291,27 @@ internal class PaperProxyOverlay {
             )
         }
     }.apply { isPremultiplied = false }
+
+    /** The strokes as they lie on the sheet, in metres from its middle, each place with the brush's half width. */
+    private fun awakeStrokes(strokes: List<InkStroke>, bounds: CanvasPanelBounds): List<AwakeStroke> {
+        val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
+        val m = ContractToWorldTransform.PAPER_PANEL_WIDTH_M / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
+        val scale = (metrics.pxPerMeter / 950f).coerceIn(0.45f, 1.55f)
+        return strokes.filter { it.points.isNotEmpty() }.map { stroke ->
+            val at = stroke.points.map { metrics.paperToCanvas(it) }
+            val dot = at.size == 1
+            AwakeStroke(
+                FloatArray(at.size) { (at[it].x + bounds.left - ContractToWorldTransform.PAPER_PANEL_WIDTH_DP * 0.5f) * m },
+                FloatArray(at.size) { (ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP * 0.5f - at[it].y - bounds.top) * m },
+                FloatArray(at.size) {
+                    val pressure = stroke.pressures.getOrNull(it)?.coerceIn(0.15f, 1f) ?: 0.67f
+                    val radius = if (dot) (7.2f + 7.5f * pressure).coerceIn(6.5f, 16f)
+                    else SumiInkEngine.brushRadius(scale, stroke.speeds.getOrNull(it)?.coerceIn(0f, 1f) ?: 0.4f, pressure)
+                    radius * stroke.fine * m
+                },
+            )
+        }
+    }
 
     /** Where the middle of the drawing lies, in metres from the middle of the sheet. */
     private fun middleOf(strokes: List<InkStroke>, bounds: CanvasPanelBounds): Vector2 {
@@ -291,6 +327,7 @@ internal class PaperProxyOverlay {
     fun release() {
         scroll?.release(); scroll = null
         heart?.release(); heart = null
+        awake?.release(); awake = null
         linesOf = emptyList()
         proxyMat?.close(); proxyMat = null
         quadMesh?.close(); quadMesh = null
