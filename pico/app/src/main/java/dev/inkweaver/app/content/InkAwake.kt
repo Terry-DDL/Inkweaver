@@ -72,6 +72,8 @@ internal object InkAwake {
     /** A thread ends this far beside the middle of the sheet. */
     const val FAR_END = 1.25f
     const val SWIM = 0.003f
+    /** By this time after the seal is crushed the drawing is home, and the sheet's own lines take it. */
+    const val HOME = 0.7f
 
     /** How much of the drawing this shows instead of the lines that float before it. */
     fun share(time: AwakeTime): Float =
@@ -80,20 +82,37 @@ internal object InkAwake {
 
     /** How far the drawing has gone home to its place on the sheet. */
     fun home(time: AwakeTime): Float = when {
-        time.returnSec >= 0f -> smooth(0f, 0.7f, time.returnSec)
+        time.returnSec >= 0f -> smooth(0f, HOME, time.returnSec)
         time.returning -> PaperProxyOverlay.settled(time.returnFade)
         else -> 0f
     }
 
-    private fun backLeft(time: AwakeTime): Float = when {
-        time.returnSec >= 0f -> 1f - smooth(0.3f, 0.9f, time.returnSec)
+    /** The line before the world opens over it or anything is taken back. */
+    private fun held(time: AwakeTime): Float = share(time) * (1f - smooth(0.3f, 2.2f, time.revealSec))
+
+    /** Whether the drawing that is seen is this one, and not the lines that float before the sheet. */
+    fun woken(time: AwakeTime): Boolean = held(time) > 0.004f
+
+    /** What is seen of the line: by the seal it is whole until it is home and then gone, so that only one draws it. */
+    fun lineShown(time: AwakeTime): Float = held(time) * when {
+        time.returnSec >= 0f -> if (time.returnSec < HOME) 1f else 0f
         time.returning -> time.returnFade
         else -> 1f
     }
 
-    /** What is seen of the line, and of the threads, which go first when the world opens. */
-    fun lineShown(time: AwakeTime): Float = share(time) * backLeft(time) * (1f - smooth(0.3f, 2.2f, time.revealSec))
-    fun threadShown(time: AwakeTime): Float = share(time) * backLeft(time) * (1f - smooth(0.7f, 2.2f, time.revealSec))
+    /** The threads go first when the world opens, and are gone by the time the line is home. */
+    fun threadShown(time: AwakeTime): Float = share(time) * (1f - smooth(0.7f, 2.2f, time.revealSec)) * when {
+        time.returnSec >= 0f -> 1f - smooth(0.3f, HOME, time.returnSec)
+        time.returning -> time.returnFade
+        else -> 1f
+    }
+
+    /**
+     * How strong the sheet's own lines are on the way back by the seal. [held]: this drawing was seen at the seal; the
+     * lines then take it over where it has come home, else they fade in as they float back.
+     */
+    fun linesBack(back: Float, held: Boolean): Float =
+        (if (held) { if (back < HOME) 0f else 1f } else smooth(HOME, 1.7f, back)) * (1f - smooth(2.6f, 2.8f, back))
 
     /** The colour the far parts take when the answer is there. */
     fun breath(time: AwakeTime): Float = smooth(0f, 1.5f, maxOf(time.answerSec, time.revealSec))
@@ -203,12 +222,27 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val body: Array<FloatArray>
     val line: AwakeBuffer
     val threads: AwakeBuffer
+    /**
+     * Whether every stroke is in the mesh, within its triangles and without cutting a curve too coarse. If not, the mesh
+     * stays empty and the floating lines go on showing the whole drawing.
+     */
+    val fits: Boolean
+    /** The threads were written grown, and have to be written once more when the clock is before them again. */
+    private var grown = true
 
     init {
-        val given = drawing.filter { it.x.isNotEmpty() }.take(MOST_STROKES)
-        val length = given.sumOf { lengthOf(it).toDouble() }.toFloat()
-        val step = maxOf(SEGMENT, length / (MOST_SEGMENTS - given.size).coerceAtLeast(1))
-        strokes = given.map { cut(it, step) }
+        val given = drawing.filter { it.x.isNotEmpty() }
+        // A drop costs its rim; a line two triangles for each piece and four for its two ends. No stroke is left out.
+        var fixed = 0L
+        var length = 0f
+        for (stroke in given) {
+            val long = lengthOf(stroke)
+            if (isDrop(stroke, long)) fixed += DROP else { fixed += 6; length += long }
+        }
+        val spare = MOST_TRIANGLES - THREAD_TRIANGLES - fixed
+        val step = if (length <= 0f) SEGMENT else if (spare <= 0L) Float.MAX_VALUE else maxOf(SEGMENT, 2f * length / spare)
+        fits = spare >= 0L && step <= MOST_STEP
+        strokes = if (fits) given.map { cut(it, step) } else emptyList()
         alongStart = FloatArray(strokes.size)
         var run = 0f
         for ((i, s) in strokes.withIndex()) { alongStart[i] = run; run += lengthOf(s) }
@@ -278,18 +312,24 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val home = InkAwake.home(time)
         val size = InkAwake.size(s, home)
         val (cx, cy) = InkAwake.middle(midX, midY, s, home)
-        writeLine(time, s, size, cx, cy, 1f - home)
-        writeThreads(time, s, size, cx, cy, 1f - home)
+        writeLine(time, s, size, cx, cy, home)
+        // Before the first thread is born there is nothing of them to change.
+        val born = s >= InkAwake.BORN[0]
+        if (born || grown) writeThreads(time, s, size, cx, cy, 1f - home)
+        grown = born
     }
 
     /** Half the width of the ink at place [p] of stroke [i], full of ink or not. */
-    private fun radius(i: Int, p: Int, s: Float): Float =
-        strokes[i].r[p] * (0.9f + InkAwake.filled(alongStart[i] + along[i][p], whole, s) * body[i][p])
+    private fun radius(i: Int, p: Int, s: Float, home: Float = 0f): Float = strokes[i].r[p] *
+        (InkAwake.mix(0.9f, 1f, home) + InkAwake.filled(alongStart[i] + along[i][p], whole, s) * body[i][p] * (1f - home))
 
-    private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, away: Float) {
+    /** At the end the whole line runs out sideways after the three. */
+    private fun spread(time: AwakeTime): Float = InkAwake.smooth(0.2f, 2.4f, time.revealSec) * 2.2f
+
+    private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, home: Float) {
         var v = 0
-        // At the end the whole line runs out sideways after the three.
-        val spread = InkAwake.smooth(0.2f, 2.4f, time.revealSec) * 2.2f
+        val away = 1f - home
+        val spread = spread(time)
         val color = FloatArray(3)
         for ((i, stroke) in strokes.withIndex()) {
             val n = stroke.x.size
@@ -307,7 +347,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             }
             if (n == 1) {
                 tone(0)
-                val r = radius(i, 0, s) * size / CORE
+                val r = radius(i, 0, s, home) * size / CORE
                 val x = px(0); val y = py(0)
                 put(x, y, 0.5f, 0.5f, DARK)
                 for (k in 0 until DROP) {
@@ -323,7 +363,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 var tx = stroke.x[after] - stroke.x[before]; var ty = stroke.y[after] - stroke.y[before]
                 val long = hypot(tx, ty)
                 if (long > 1e-6f) { tx /= long; ty /= long; nx = -ty; ny = tx } else { tx = ny; ty = -nx }
-                val r = radius(i, p, s) * size / CORE
+                val r = radius(i, p, s, home) * size / CORE
                 val tip = if (place == 0) -1f else if (place == n + 1) 1f else 0f
                 val half = if (tip == 0f) r else r * 0.45f
                 val x = px(p) + tx * tip * r * 0.7f; val y = py(p) + ty * tip * r * 0.7f
@@ -338,7 +378,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private fun writeThreads(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, away: Float) {
         val breath = InkAwake.breath(time)
         // Home again, or as the world opens, they draw back into the line or go out beyond it.
-        val drawnBack = if (time.returnSec >= 0f) 1f - InkAwake.smooth(0f, 0.8f, time.returnSec) else time.returnFade
+        val drawnBack = if (time.returnSec >= 0f) 1f - InkAwake.smooth(0f, InkAwake.HOME, time.returnSec) else time.returnFade
+        val spread = spread(time)
         val color = FloatArray(3)
         for ((t, source) in sources.withIndex()) {
             val stroke = strokes[source.stroke]
@@ -349,19 +390,26 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val long = (InkAwake.FAR_END - side * x0).coerceAtLeast(0.5f)
             val head = long * InkAwake.run(t, s) * drawnBack
             val age = s - InkAwake.BORN[t]
+            // The line runs out sideways and takes the root with it; further out the thread follows less and less, over
+            // so long a way that it never doubles back.
+            val pulled = (x0 + InkAwake.swimX(x0, y0, s) * away - cx) * spread
+            val follow = maxOf(0.3f, 2f * abs(pulled))
             for (c in 0 until COLUMNS) {
                 val u = minOf(long * (c / (COLUMNS - 1f)).pow(1.5f), head)
                 val x = x0 + side * u
                 val rest = InkAwake.smooth(2.6f, 8.6f, age - u / long * 2.2f) * InkAwake.smooth(0.1f, 0.3f, u)
                 val here = InkAwake.smooth(0f, 0.2f, head - u)
-                // One stroke of the line's own width that thins to a hair; only then does it widen into a veil.
-                val half = InkAwake.mix(root, HAIR, InkAwake.smooth(0f, 0.11f, u)) / CORE * (0.3f + 0.7f * InkAwake.smooth(0f, 0.012f, u))
+                // One stroke that leaves inside the line's width and draws in to a hair in a hollow curve, as a brush
+                // lifts; only further out does it widen into a veil.
+                val half = (HAIR + (0.85f * root - HAIR).coerceAtLeast(0f) * exp(-u / TAPER)) / CORE
                 val open = InkAwake.smooth(0.13f, 0.36f, u)
                 val wave = (0.016f * sin(u * 14f - s * 0.33f + t * 2f + side) + 0.007f * sin(u * 30f - s * 0.5f + t)) *
                     InkAwake.smooth(0f, 0.2f, u)
                 // The hill: one or two summits on a level foot, its place a little another for every drawing.
                 val top = HILL_HIGH[t] * summits(t, u + 0.04f * sin(x0 * 37f + y0 * 23f + t))
-                val ridge = y0 + (HILL_BASE[t] + top) * InkAwake.smooth(0.02f, 0.3f, u)
+                // The deeper a hill lies under its thread, the longer the way down to it: never a step.
+                val ridge = y0 + HILL_BASE[t] * InkAwake.smooth(0.02f, 0.02f + maxOf(0.28f, DESCENT * abs(HILL_BASE[t])), u) +
+                    top * InkAwake.smooth(0.02f, 0.3f, u)
                 val y = InkAwake.mix(y0 + wave, ridge, rest)
                 val veil = (0.008f + 0.026f * (0.4f + 0.6f * sin(u * 7f - s * 0.12f + t).pow(2))) * here
                 val hang = InkAwake.mix(veil, HILL_DEEP[t] + top, rest) * open * here
@@ -378,7 +426,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                     // Across the stroke it is as dense as ink; the veil below it is never black.
                     val dense = if (row == 0 || row == ROWS - 1) pale * (1f - black) else InkAwake.mix(pale, DARK, black)
                     val across = InkAwake.mix(InkAwake.mix(HILL_ACROSS[row], 0.5f, 1f - rest), ACROSS[row], stroke)
-                    val wx = x + InkAwake.swimX(x, y + dy, s) * away
+                    val wx = x + InkAwake.swimX(x, y + dy, s) * away + pulled * (1f - InkAwake.smooth(0f, follow, u))
                     val wy = y + dy + InkAwake.swimY(x, y + dy, s) * away
                     threads.put(t * COLUMNS * ROWS + c * ROWS + row, wx, wy, mirrored((u + t * 0.31f) / TEXTURE_METRES), across, color, dense * left)
                 }
@@ -407,11 +455,15 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         /** So much of a ribbon's half width is full ink; outside it lie the fibres and the halo. */
         const val CORE = 0.62f
         private const val SEGMENT = 0.007f
-        private const val MOST_SEGMENTS = 3500
-        private const val MOST_STROKES = 600
+        /** A line is not cut into longer pieces than this: a curve would show its corners. */
+        private const val MOST_STEP = 0.03f
+        private const val MOST_TRIANGLES = 12_000
         private const val DROP = 10
         const val COLUMNS = 56
         private const val ROWS = 5
+        private const val THREAD_TRIANGLES = 3 * (COLUMNS - 1) * (ROWS - 1) * 2
+        private const val TAPER = 0.025f
+        private const val DESCENT = 4f
         private const val TEXTURE_METRES = 0.16f
         private const val DARK = 0.99f
 
@@ -438,11 +490,14 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             return sum
         }
 
+        /** A tap, or a stroke too short to be seen as a line: a round drop. */
+        private fun isDrop(s: AwakeStroke, length: Float): Boolean = s.x.size < 2 || length < SEGMENT * 0.5f
+
         /** The same stroke with a place at least every [step] metres and no more than that needs. */
         fun cut(s: AwakeStroke, step: Float): AwakeStroke {
             val length = lengthOf(s)
-            val pieces = ceil(length / step).toInt()
-            if (s.x.size < 2 || pieces < 1 || length < step * 0.5f) {
+            val pieces = ceil(length / step).toInt().coerceAtLeast(1)
+            if (isDrop(s, length)) {
                 return AwakeStroke(floatArrayOf(s.x[0]), floatArrayOf(s.y[0]), floatArrayOf(s.r[0]))
             }
             val x = FloatArray(pieces + 1); val y = FloatArray(pieces + 1); val r = FloatArray(pieces + 1)
@@ -492,6 +547,7 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
             val brush = picture ?: WorldTextures.uploadBitmap(brushPicture(), "inkweaver_awake_brush", premultiplied = false)
                 .also { picture = it }
             val made = AwakeShape(drawing)
+            if (!made.fits) return
             made.write(AwakeTime(InkAwake.FROM))
             points = FloatArray((made.threads.vertices + made.line.vertices) * FLOATS)
             gather(made, 1f, 1f)

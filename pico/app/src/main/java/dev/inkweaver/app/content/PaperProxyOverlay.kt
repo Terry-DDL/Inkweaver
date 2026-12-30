@@ -267,10 +267,12 @@ internal class PaperProxyOverlay {
         awake?.show(if (woken != null) time else null)
         // By silk the winding runs backwards, round a world that is still there.
         val wound = if (back >= 0f) CocoonMotion.unwound(frame.waySec, back) else frame.waySec
-        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, if (back >= 0f) 0f else frame.worldOpacity)
+        val calm = CocoonMotion.calmed(frame.waySec, frame.revealSec, back)
+        scroll?.show(wound, if (proxyActive) frame.windOpacity else 0f, if (back >= 0f) 0f else frame.worldOpacity, calm)
         if (proxyActive && back >= 0f) {
-            // The drawing comes back and goes home to the sheet.
-            heart?.show(smoothstep(0.7f, 1.7f, back) * (1f - smoothstep(2.6f, 2.8f, back)), wound * (1f - smoothstep(1.3f, 2.6f, back)))
+            // The drawing comes back and goes home to the sheet; a woken one is home already when these lines take it.
+            val held = woken != null && InkAwake.woken(time)
+            heart?.show(InkAwake.linesBack(back, held), wound * (1f - smoothstep(1.3f, 2.6f, back)), if (held) 1f else 0f)
             return
         }
         // The strokes fade as the thing itself appears where they hang.

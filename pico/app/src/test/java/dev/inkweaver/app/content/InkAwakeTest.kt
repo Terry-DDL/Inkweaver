@@ -91,6 +91,136 @@ class InkAwakeTest {
         }
     }
 
+    /** [count] short strokes and, one in [dots], taps, each in its own place on the sheet. */
+    private fun marks(dice: Random, count: Int, dots: Int): List<AwakeStroke> = List(count) { k ->
+        val x = -0.42f + 0.021f * (k % 40) + dice.nextFloat() * 0.004f
+        val y = -0.24f + 0.016f * (k / 40) + dice.nextFloat() * 0.004f
+        val n = if (k % dots == 0) 1 else 2 + dice.nextInt(4)
+        AwakeStroke(FloatArray(n) { x + 0.004f * it }, FloatArray(n) { y + 0.002f * (it % 2) }, FloatArray(n) { 0.003f })
+    }
+
+    private fun assertAllThere(drawing: List<AwakeStroke>, said: String) {
+        val shape = AwakeShape(drawing)
+        assertTrue("not taken over, $said", shape.fits)
+        val count = shape.line.triangles + shape.threads.triangles
+        assertTrue("$count triangles, $said", count <= 12_000)
+        // Home again the line lies where it was drawn: every stroke has ink at its beginning.
+        shape.write(AwakeTime(20f, returnSec = 1f, returning = true))
+        val at = shape.line.positions
+        for ((k, stroke) in drawing.withIndex()) {
+            val there = (0 until shape.line.vertices).any { hypot(at[it * 3] - stroke.x[0], at[it * 3 + 1] - stroke.y[0]) < 0.012f }
+            assertTrue("stroke $k of ${drawing.size} is missing, $said", there)
+        }
+    }
+
+    @Test
+    fun noStrokeIsEverMissing() {
+        val dice = Random(seed)
+        assertAllThere(marks(dice, 601, 7), "seed $seed")
+        assertAllThere(marks(dice, 601 + dice.nextInt(500), 2 + dice.nextInt(5)), "seed $seed")
+    }
+
+    @Test
+    fun manyDotsAndALongLineKeepWithinTheTriangles() {
+        val line = AwakeStroke(FloatArray(2000) { if ((it / 100) % 2 == 0) -0.4f + 0.008f * (it % 100) else 0.4f - 0.008f * (it % 100) },
+            FloatArray(2000) { -0.25f + 0.00025f * it }, FloatArray(2000) { 0.004f })
+        assertAllThere(marks(Random(seed), 599, 1) + line, "seed $seed")
+    }
+
+    @Test
+    fun whatCannotBeShownWholeIsNotTakenOver() {
+        for (drawing in listOf(marks(Random(seed), 1500, 1), List(400) { AwakeStroke(floatArrayOf(-0.4f, 0.4f), floatArrayOf(0f, 0.1f), floatArrayOf(0.004f, 0.004f)) })) {
+            val shape = AwakeShape(drawing)
+            assertTrue("${drawing.size} strokes", !shape.fits)
+            assertEquals(0, shape.line.triangles + shape.threads.triangles)
+        }
+    }
+
+    private fun AwakeShape.threadAt(t: Int, column: Int, row: Int): Pair<Float, Float> {
+        val v = (t * AwakeShape.COLUMNS + column) * 5 + row
+        return threads.positions[v * 3] to threads.positions[v * 3 + 1]
+    }
+
+    @Test
+    fun theRootsStayJoinedWhileTheLineRunsOut() = eachDrawing { shape, said ->
+        fun gap(t: Int): Float {
+            val (x, y) = shape.threadAt(t, 0, 2)
+            var near = Float.MAX_VALUE
+            // To the middle of the ribbon: its two edges are pulled apart with it.
+            val at = shape.line.positions
+            for (v in 0 until shape.line.vertices - 1) {
+                near = minOf(near, hypot(at[v * 3] - x, at[v * 3 + 1] - y))
+                near = minOf(near, hypot((at[v * 3] + at[v * 3 + 3]) * 0.5f - x, (at[v * 3 + 1] + at[v * 3 + 4]) * 0.5f - y))
+            }
+            return near
+        }
+        shape.write(AwakeTime(30f))
+        val before = FloatArray(3) { gap(it) }
+        for (reveal in floatArrayOf(0.3f, 0.8f, 1.3f, 1.9f, 2.2f)) {
+            shape.write(AwakeTime(30f, revealSec = reveal))
+            for (t in 0 until 3) {
+                assertTrue("thread $t parts from the line by ${gap(t)} at $reveal, $said", gap(t) < before[t] + 0.006f)
+                for (c in 1 until AwakeShape.COLUMNS) {
+                    val way = shape.threadAt(t, c, 2).first - shape.threadAt(t, c - 1, 2).first
+                    val side = if (t == 1) -1f else 1f
+                    assertTrue("thread $t doubles back at $reveal, column $c, $said", way * side > -0.004f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aThreadLeavesTheLineWithoutAWedgeAndGoesDownWithoutAStep() = eachDrawing { shape, said ->
+        shape.write(AwakeTime(60f))
+        for (t in 0 until 3) {
+            val root = shape.threadAt(t, 0, 0).first
+            var width = Float.MAX_VALUE
+            for (c in 0 until AwakeShape.COLUMNS) {
+                val (x, y) = shape.threadAt(t, c, 0)
+                if (abs(x - root) > 0.1f) break
+                val wide = y - shape.threadAt(t, c, 4).second
+                assertTrue("thread $t widens again at column $c: $width $wide, $said", wide < width + 0.0004f)
+                width = wide
+            }
+        }
+        // The near ground, the third one, lies deepest under its thread.
+        for (c in 1 until AwakeShape.COLUMNS) {
+            val (x0, y0) = shape.threadAt(2, c - 1, 0)
+            val (x1, y1) = shape.threadAt(2, c, 0)
+            val out = x0 - shape.threadAt(2, 0, 0).first
+            if (out < 0.04f || out > 0.45f || x1 - x0 < 0.004f) continue
+            assertTrue("a step at $out: ${(y1 - y0) / (x1 - x0)}, $said", abs(y1 - y0) < 0.65f * (x1 - x0))
+        }
+    }
+
+    @Test
+    fun theThreadsAreGoneWhenTheSameDrawingIsSealedAgain() {
+        val shape = AwakeShape(drawing(Random(seed)))
+        shape.write(AwakeTime(40f))
+        shape.write(AwakeTime(InkAwake.FROM + 0.2f))
+        for (v in 0 until shape.threads.vertices) assertEquals("seed $seed", 0f, shape.threads.colors[v * 4 + 3], 0f)
+    }
+
+    @Test
+    fun onReturnOnlyOneDrawsTheDrawing() {
+        for (s in floatArrayOf(7f, 12f, 30f)) {
+            var back = 0f
+            while (back < 2.6f) {
+                val time = AwakeTime(s, returnSec = back, returning = true)
+                val awake = InkAwake.lineShown(time)
+                val lines = InkAwake.linesBack(back, InkAwake.woken(time))
+                assertTrue("both at $back: $awake $lines", awake == 0f || lines == 0f)
+                assertTrue("neither at $back", awake > 0f || lines > 0f)
+                if (back >= InkAwake.HOME) assertEquals("a thread beside the lines at $back", 0f, InkAwake.threadShown(time), 0f)
+                back += 1f / 90f
+            }
+        }
+        // One that had not woken, or lies under an open world, floats back as before.
+        for (time in listOf(AwakeTime(5f), AwakeTime(30f, revealSec = 9f))) assertTrue(!InkAwake.woken(time))
+        assertEquals(0f, InkAwake.linesBack(0.7f, false), 0f)
+        assertTrue(InkAwake.linesBack(0.9f, false) > 0f)
+    }
+
     @Test
     fun atLeastAsLargeAsASheetOfManyLongStrokesKeepsWithinTheTriangles() {
         val long = List(700) { k ->

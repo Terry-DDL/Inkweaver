@@ -116,6 +116,28 @@ internal object CocoonMotion {
     /** The paper has become the room: the drawing floats by itself. */
     fun calm(s: Float): Float = smoothstep(4.4f, MELTED, s)
 
+    /** From here the ribbons come to rest and melt into one calm sheet of light paper, in so many seconds. */
+    const val REST_FROM = InkAwake.FROM
+    const val REST_SECONDS = 3f
+
+    /**
+     * How much of the calm sheet is there and the ribbons are gone, by the clocks of [AwakeTime]. An answer before
+     * [REST_FROM] leaves the way as it was. By the seal ([back] not below zero) it goes as the winding runs backwards,
+     * and from a world that already shows it never comes.
+     */
+    fun calmed(waySec: Float, revealSec: Float, back: Float): Float {
+        if (waySec - revealSec < REST_FROM) return 0f
+        val there = smoothstep(REST_FROM, REST_FROM + REST_SECONDS, waySec)
+        return if (back < 0f) there else there * (1f - smoothstep(0f, 0.6f, back)) * (1f - smoothstep(0f, 0.8f, revealSec))
+    }
+
+    /** The clock of the ribbons: from [REST_FROM] on slower and slower, and it stands before they are gone. */
+    fun rested(s: Float): Float {
+        if (s <= REST_FROM) return s
+        val p = ((s - REST_FROM) / REST_SECONDS).coerceAtMost(1f)
+        return REST_FROM + REST_SECONDS * (p - p * p * 0.5f)
+    }
+
     /** From the third turn to the sixth: each new one quicker, softer and more see through. */
     private val TURN_BORN = floatArrayOf(3.14f, 3.24f, 3.66f, 3.92f, 4.2f, 4.5f, 4.78f, 5.06f, 5.34f, 5.62f, 5.9f)
     private val TURN_MOST = floatArrayOf(0.97f, 0.96f, 0.93f, 0.9f, 0.87f, 0.83f, 0.79f, 0.75f, 0.71f, 0.67f, 0.63f)
@@ -216,6 +238,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private val turns = ArrayList<InkPiece>()
     private val waits = ArrayList<InkPiece>()
     private val rods = ArrayList<InkPiece>()
+    /** One even paper all round, behind everything of the way: no edge and nothing that moves. */
+    private var sheet: InkPiece? = null
     private var texture: TextureResource? = null
     private var failed = false
 
@@ -231,6 +255,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         if (failed || painted) return
         upload { texture = loadPicture() }
         val picture = texture ?: return
+        waiting.add { sheet = piece("calm", calmShape(), CALM_ORDER, null) }
         for (c in 0 until COLUMNS) waiting.add {
             val from = -CocoonMotion.EDGE + c * MIDDLE_LONG
             middle += Part(0, from, piece("sheet_$c", sheetShape(from), MIDDLE_ORDER, picture))
@@ -270,8 +295,11 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         }
     }
 
-    /** [s] seconds after the seal, the whole as strong as [cover]; before a clear [world] the paper goes. */
-    fun show(s: Float, cover: Float, world: Float) {
+    /**
+     * [s] seconds after the seal, the whole as strong as [cover]; before a clear [world] the paper goes. [calm] of the
+     * ribbons has melted into the even sheet, and then those that are left stand by the clock of [CocoonMotion.rested].
+     */
+    fun show(s: Float, cover: Float, world: Float, calm: Float = 0f) {
         val strength = cover * (1f - smoothstep(0f, 0.8f, world))
         val visible = strength > 0.004f && painted
         if (holder.selfEnabled != visible) holder.enabled = visible
@@ -302,14 +330,17 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             val az = CocoonMotion.secondHead(i, s) * if (i == 0) 1f else -1f
             place(piece, centreY - CocoonMotion.SECOND_SLOPE * CocoonMotion.RADIUS * az, az)
         }
+        sheet?.show(calm * strength, centre)
+        val clock = if (calm > 0f) CocoonMotion.rested(s) else s
+        val loose = (1f - calm) * strength
         for ((k, piece) in turns.withIndex()) {
-            piece.show(CocoonMotion.turnAlpha(k, s) * strength)
-            if (piece.shown) place(piece, centreY, CocoonMotion.turnAz(k, s))
+            piece.show(CocoonMotion.turnAlpha(k, clock) * loose)
+            if (piece.shown) place(piece, centreY, CocoonMotion.turnAz(k, clock))
         }
         for ((slot, piece) in waits.withIndex()) {
-            val k = CocoonMotion.ribbonIn(slot, s)
-            piece.show(CocoonMotion.waitAlpha(k, s) * strength)
-            if (piece.shown) place(piece, centreY, CocoonMotion.waitAz(k, s))
+            val k = CocoonMotion.ribbonIn(slot, clock)
+            piece.show(CocoonMotion.waitAlpha(k, clock) * loose)
+            if (piece.shown) place(piece, centreY, CocoonMotion.waitAz(k, clock))
         }
         for ((i, rod) in rods.withIndex()) showRod(rod, i, s, strength)
     }
@@ -347,6 +378,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         holder.enabled = false
         pieces.forEach { it.release() }; pieces.clear()
         middle.clear(); first.clear(); second.clear(); turns.clear(); waits.clear(); rods.clear()
+        sheet = null
         waiting.clear()
         texture?.close()
         texture = null
@@ -393,6 +425,21 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
 
     /** The light on a slanting ribbon falls off a little away from the sheet. */
     private fun light(az: Float): Float = 1f - 0.07f * smoothstep(CocoonMotion.EDGE, 1.2f, abs(az))
+
+    /** A ball of bare paper about the person, of one tone, so near that nothing of the room is left behind it. */
+    private fun calmShape(): InkShape = InkShape().apply {
+        val tone = PaperPlaceTones.linear(PaperPlaceTones.WHITE)
+        val made = (0..CALM_ROWS).map { row ->
+            val up = PI.toFloat() * (row / CALM_ROWS.toFloat() - 0.5f)
+            (0..CALM_COLUMNS).map { c ->
+                val az = 2f * PI.toFloat() * c / CALM_COLUMNS
+                point(sin(az) * cos(up) * CALM_RADIUS, sin(up) * CALM_RADIUS, -cos(az) * cos(up) * CALM_RADIUS, tone, 1f)
+            }
+        }
+        for (row in 0 until CALM_ROWS) for (c in 0 until CALM_COLUMNS) {
+            quad(made[row][c], made[row][c + 1], made[row + 1][c + 1], made[row + 1][c])
+        }
+    }
 
     /** A column of the sheet itself, on the same curve as all that grows out of it. */
     private fun sheetShape(from: Float): InkShape = InkShape().apply {
@@ -495,6 +542,11 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val SOFT_COLUMNS = 32
         const val LINE = 0.0032f
         const val SHADE = 0.03f
+        const val CALM_ORDER = 99
+        /** Just beyond the sheet's corners, and short of the floor under the sheet's middle. */
+        const val CALM_RADIUS = 1.45f
+        const val CALM_ROWS = 16
+        const val CALM_COLUMNS = 32
         // Whatever crosses goes behind the sheet and all that grows out of it: else a step would show at its edges.
         const val SOFT_ORDER = 100
         const val SECOND_ORDER = 101
