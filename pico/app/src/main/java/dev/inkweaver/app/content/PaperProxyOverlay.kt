@@ -1,5 +1,7 @@
 package dev.inkweaver.app.content
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.scale
 import android.graphics.Bitmap
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.resource.MeshModel
@@ -209,7 +211,10 @@ internal class PaperProxyOverlay {
         rollMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
 
         // Once: the same paper for every drawing.
-        scroll?.paint { WorldTextures.uploadBitmap(renderPaper(brushes), "inkweaver_way_paper") }
+        scroll?.paint(
+            { WorldTextures.uploadBitmap(renderPaper(brushes), "inkweaver_way_paper") },
+            { WorldTextures.uploadBitmap(renderGrain(brushes), "inkweaver_calm_grain") },
+        )
         prepareLines(strokes + story, bounds)
         heart?.takeStamp { WorldTextures.uploadBitmap(renderStamps(bounds, marks), "inkweaver_heart_stamp", premultiplied = false) }
     }
@@ -218,6 +223,23 @@ internal class PaperProxyOverlay {
     private fun renderPaper(brushes: InkPaperBrushes): Bitmap = sheetSized {
         drawRect(PaperSheetStyle.PaperWarmFallback)
         drawRect(brushes.xuanBrush)
+    }
+
+    /** One whole tile of the sheet's paper, point for point as large as its picture, made into the calm sheet's grain. */
+    private fun renderGrain(brushes: InkPaperBrushes): Bitmap {
+        val size = CalmPaper.SIZE
+        val image = ImageBitmap(size, size)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(size.toFloat(), size.toFloat())) {
+            scale(1f / PaperSheetStyle.XUAN_SHADER_SCALE, pivot = Offset.Zero) {
+                val tile = size * PaperSheetStyle.XUAN_SHADER_SCALE
+                drawRect(brushes.xuanBrush, size = Size(tile, tile))
+            }
+        }
+        val drawn = image.asAndroidBitmap()
+        val pixels = IntArray(size * size)
+        drawn.getPixels(pixels, 0, size, 0, 0, size, size)
+        drawn.recycle()
+        return Bitmap.createBitmap(CalmPaper.grain(pixels), size, size, Bitmap.Config.ARGB_8888)
     }
 
     private fun renderStamps(bounds: CanvasPanelBounds, marks: List<SealMark>): Bitmap = sheetSized {
@@ -272,7 +294,10 @@ internal class PaperProxyOverlay {
         if (proxyActive && back >= 0f) {
             // The drawing comes back and goes home to the sheet; a woken one is home already when these lines take it.
             val held = woken != null && InkAwake.woken(time)
-            heart?.show(InkAwake.linesBack(back, held), wound * (1f - smoothstep(1.3f, 2.6f, back)), if (held) 1f else 0f)
+            val beside = if (held) InkAwake.floatingBack(time) else 0f
+            // While both are seen they are one drawing: the same clock and the same way home.
+            val clock = if (beside > 0f) frame.waySec else wound * (1f - smoothstep(1.3f, 2.6f, back))
+            heart?.show(maxOf(beside, InkAwake.linesBack(back, held)), clock, if (held) InkAwake.home(time) else 0f)
             return
         }
         // The strokes fade as the thing itself appears where they hang.
