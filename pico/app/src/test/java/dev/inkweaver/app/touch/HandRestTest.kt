@@ -316,6 +316,19 @@ class HandRestTest {
     }
 
     @Test
+    fun aLongBeingIsAsNearAsItsNearestEnd() {
+        val eye = P3(0f, 1.6f, 0f)
+        for (yaw in listOf(0f, 0.7f, (Math.PI / 2).toFloat())) {
+            val body = corners(-3f, 0f, -0.5f, 3f, 2f, 0.5f, 0f, 0f, -SignTurn.REACH_M - 0.3f, yaw)
+            val fish = HandThing("fish", body, emptyList(), {}, being = true)
+            val turn = SignTurn()
+            var shown: HandThing? = null
+            for (ms in 0L..600L step 10) shown = turn.step(ms, towards(eye, P3(0f, 1f, -SignTurn.REACH_M - 0.3f)), eye, listOf(fish), false, false)
+            assertNotNull("yaw $yaw", shown)
+        }
+    }
+
+    @Test
     fun aChosenActRunsToItsEndAndOnlyThenTheSignsComeBack() {
         val random = Random(seed.value)
         repeat(30) {
