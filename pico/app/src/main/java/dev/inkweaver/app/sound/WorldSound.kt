@@ -78,6 +78,7 @@ class WorldSound internal constructor(
         val entity: SoundEntityHandle,
         val controller: SoundControllerHandle,
         var remainingSec: Float,
+        val voice: Boolean = false,
     )
 
     private val ambientResources = HashMap<AmbientLoop, SoundAssetHandle>()
@@ -502,12 +503,12 @@ class WorldSound internal constructor(
 
     /**
      * Plays a shaped spatial one-shot [cue] from [place] (world-local metres, converted to stage coordinates).
-     * Enforces [SoundTuning.MAX_ACTIVE_PLAYERS] by retiring the oldest active motion player when full.
+     * Enforces [SoundTuning.MAX_ACTIVE_PLAYERS] by retiring the oldest motion that is not a call. A call is never pushed out.
      */
     fun playMotionSound(cue: SoundCue, place: Vec3, voice: Boolean = false) {
         if (released || !foreground || !loaded) return
         music.stepBack()
-        evictOldestIfFull()
+        if (!evictOldestIfFull()) return
         playPlaced(
             "mot", cue,
             Vec3(place.x + worldOriginOffset.x, place.y + worldOriginOffset.y, place.z + worldOriginOffset.z),
@@ -536,7 +537,7 @@ class WorldSound internal constructor(
         ctrl.setVolume(cue.volume.coerceIn(0f, 1f))
         ctrl.play()
         val hold = if (countedOnce) voiceHold(cue, ctrl.durationMs) else seconds
-        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = hold)
+        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = hold, voice = countedOnce)
         backend.logInfo("sound_motion label=$label spd=${"%.2f".format(cue.speed)} vol=${"%.2f".format(cue.volume)} ${counts()}")
     }
 
@@ -545,7 +546,6 @@ class WorldSound internal constructor(
         val table = VoiceSounds.fileSeconds(cue.event)
         val reported = reportedMs / 1000f
         val file = when {
-            table > 0f && reported > 0f -> minOf(table, reported)
             table > 0f -> table
             reported in 0.05f..8f -> reported
             else -> 0f
@@ -683,7 +683,8 @@ class WorldSound internal constructor(
         while (m >= 0) {
             val am = activeMotions[m]
             am.remainingSec -= dt
-            if (am.remainingSec <= 0f || !am.controller.isPlaying) {
+            val finished = if (am.voice) am.remainingSec <= 0f else am.remainingSec <= 0f || !am.controller.isPlaying
+            if (finished) {
                 activeMotions.removeAt(m)
                 stopAndClose(am.label, am.controller)
                 am.entity.destroy()
@@ -901,17 +902,20 @@ class WorldSound internal constructor(
         }
     }
 
-    private fun evictOldestIfFull() {
+    /** Frees a player for a new motion. A call already playing is never the one pushed out. */
+    private fun evictOldestIfFull(): Boolean {
         while (activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) {
-            if (activeMotions.isNotEmpty()) {
-                val oldest = activeMotions.removeAt(0)
-                stopAndClose(oldest.label, oldest.controller)
-                oldest.entity.destroy()
-            } else {
-                val playingEv = eventControllers.entries.firstOrNull { it.value.isPlaying } ?: break
-                playingEv.value.stop()
+            val oldest = activeMotions.indexOfFirst { !it.voice }
+            if (oldest >= 0) {
+                val motion = activeMotions.removeAt(oldest)
+                stopAndClose(motion.label, motion.controller)
+                motion.entity.destroy()
+                continue
             }
+            val playingEv = eventControllers.entries.firstOrNull { it.value.isPlaying } ?: return false
+            playingEv.value.stop()
         }
+        return true
     }
 
     private fun stopAllMotions() {

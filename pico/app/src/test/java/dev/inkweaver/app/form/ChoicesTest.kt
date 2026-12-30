@@ -1,6 +1,8 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.TestSeed
+import dev.inkweaver.app.sound.SoundEvent
+import dev.inkweaver.app.sound.VoiceSounds
 import java.io.File
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -12,7 +14,7 @@ import org.junit.Test
 class ChoicesTest {
     private val ANY_BEING = listOf("Come closer", "Spin")
     private val CALL_WORDS = setOf(
-        "Meow", "Bark", "Sing", "Neigh", "Moo", "Roar", "Growl", "Hiss", "Squeak", "Bleat", "Croak",
+        "Meow", "Bark", "Sing", "Neigh", "Moo", "Roar", "Growl", "Hiss", "Squeak", "Bleat", "Croak", "Song", "Grunt",
     )
     @get:Rule val seed = TestSeed
 
@@ -214,6 +216,45 @@ class ChoicesTest {
 
         val breeze = choicesOf(withLife(LifePlan(voice = LifeVoice(VoiceFamily.WIND))), canMove = false)
         assertTrue(breeze.none { it.step?.action == LifeAction.CALL })
+    }
+
+    @Test
+    fun aLargeWaterBeingSingsAndASmallOneCroaksAndAHeavyBodyGrunts() {
+        val big = LifeVoice(VoiceFamily.WATER)
+        val song = VoiceSounds.heardVoice(big, 0.8f, 0, false, true, true)
+        assertEquals(SoundEvent.VOICE_SONG, VoiceSounds.eventFor(song, 0.8f))
+        assertEquals("Song", VoiceSounds.livingWord(big, 0.8f, 0, false, true, true))
+
+        val small = LifeVoice(VoiceFamily.WATER)
+        val croak = VoiceSounds.heardVoice(small, 0.4f, 0, false, true, true)
+        assertEquals(SoundEvent.VOICE_CROAK, VoiceSounds.eventFor(croak, 0.4f))
+        assertEquals("Croak", VoiceSounds.livingWord(small, 0.4f, 0, false, true, true))
+
+        val heavy = LifeVoice(legs = 4)
+        assertEquals(SoundEvent.VOICE_GRUNT, VoiceSounds.eventFor(heavy, 0.6f))
+        assertEquals("Grunt", VoiceSounds.livingWord(heavy, 0.6f, 4, false, false, true))
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(LifeVoice(legs = 4), 0.45f))
+    }
+
+    @Test
+    fun aFourLeggedBeingWithoutALegCountUsesTheCallItStandsWith() {
+        val design = withLife(LifePlan(size = 0.50f, motion = MotionParams(), voice = LifeVoice()))
+        assertEquals(null, design.declaredLegs)
+        val heard = VoiceSounds.heardVoice(LifeVoice(), 0.50f, 4, false, false, true)
+        // Four legs at this size bleat. Zero legs at this size growl. The sign must follow the standing body.
+        assertEquals(SoundEvent.VOICE_BLEAT, VoiceSounds.eventFor(heard, 0.50f))
+        assertEquals(SoundEvent.VOICE_GROWL, VoiceSounds.eventFor(VoiceSounds.heardVoice(LifeVoice(), 0.50f, 0, false, false, true), 0.50f))
+        val sign = choicesOf(design, canMove = true, heard)
+        assertTrue(sign.any { it.word == "Bleat" && it.step?.action == LifeAction.CALL })
+        assertTrue(sign.none { it.word == "Growl" })
+    }
+
+    @Test
+    fun aChoiceThatAlreadyUsesTheCallWordStillInvokesTheVoice() {
+        val design = withLife(LifePlan(voice = LifeVoice(VoiceFamily.ROAR)))
+        val offered = withCall(design, listOf(Choice("Roar", step = LifeStep(LifeAction.SPIN))))
+        assertTrue(offered.any { it.word == "Roar" && it.step?.action == LifeAction.CALL })
+        assertTrue(offered.none { it.step?.action == LifeAction.SPIN })
     }
 
     private fun withLife(life: LifePlan?, tag: String = ""): FormDesign {

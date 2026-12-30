@@ -334,6 +334,32 @@ class WorldSoundTest {
         }
     }
 
+    @Test
+    fun aSlowGrowlStaysWhenEveryPlayerIsTaken() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+
+        sound.playMotionSound(SoundCue(SoundEvent.VOICE_GROWL, 0.5f, SoundTuning.PITCH_MIN), Vec3(0f, 0f, 0f), voice = true)
+        val growl = fake.controllers.last { it.label.contains("voice_growl") }
+        growl.isPlaying = false
+        var added = 0
+        while (sound.activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS && added < 16) {
+            sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(1f, 0f, 0f))
+            added++
+        }
+        assertTrue("players ${sound.activePlayerCount}", sound.activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS)
+        sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(2f, 0f, 0f))
+        assertEquals(0, growl.stopCount)
+        sound.tick(0.05f)
+        assertEquals(0, growl.stopCount)
+        assertTrue(sound.openMotionCount > 0)
+        sound.release()
+    }
+
     /** Longest variant of [event], from the file header. Not from the player under test. */
     private fun longestVoiceSeconds(event: SoundEvent): Float {
         var best = 0f

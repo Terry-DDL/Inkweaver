@@ -97,6 +97,10 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_BLEAT("audio/voice_bleat_1.wav"),
     /** A frog, from a recording. */
     VOICE_CROAK("audio/voice_croak_1.wav"),
+    /** A long low call of a large being in water, from a recording. */
+    VOICE_SONG("audio/voice_song_1.wav"),
+    /** A short low call of a heavy four-legged body, from a recording. */
+    VOICE_GRUNT("audio/voice_grunt_1.wav"),
 
     /** Neutral CC0 foley sounds shaped by size pitch, loudness, and material/ground (IW-40). */
     FX_SOFT("audio/fx_soft_1.wav", "audio/fx_soft_2.wav", "audio/fx_soft_3.wav"),

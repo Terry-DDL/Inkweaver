@@ -31,6 +31,8 @@ object VoiceSounds {
         SoundEvent.VOICE_SQUEAK to 0.400000f,
         SoundEvent.VOICE_BLEAT to 0.709708f,
         SoundEvent.VOICE_CROAK to 1.000000f,
+        SoundEvent.VOICE_SONG to 3.400000f,
+        SoundEvent.VOICE_GRUNT to 0.480000f,
     )
 
     fun fileSeconds(event: SoundEvent): Float = FILE_SECONDS[event] ?: 0f
@@ -119,16 +121,19 @@ object VoiceSounds {
         SoundEvent.VOICE_SQUEAK -> "Squeak"
         SoundEvent.VOICE_BLEAT -> "Bleat"
         SoundEvent.VOICE_CROAK -> "Croak"
+        SoundEvent.VOICE_SONG -> "Song"
+        SoundEvent.VOICE_GRUNT -> "Grunt"
         else -> "Call"
     }
 
     private fun kindCall(voice: LifeVoice, size: Float): SoundEvent {
-        if (voice.water) return SoundEvent.VOICE_CROAK
-        if (voice.winged) return SoundEvent.VOICE_BIRD
         val s = size.coerceIn(0f, 1f)
+        if (voice.water) return if (s >= 0.7f) SoundEvent.VOICE_SONG else SoundEvent.VOICE_CROAK
+        if (voice.winged) return SoundEvent.VOICE_BIRD
         val legs = voice.legs
         return when {
             legs >= 4 && s >= 0.7f -> SoundEvent.VOICE_ROAR
+            legs >= 4 && s >= 0.55f -> SoundEvent.VOICE_GRUNT
             legs >= 4 && s >= 0.40f -> SoundEvent.VOICE_BLEAT
             legs >= 4 && s >= 0.22f -> SoundEvent.VOICE_GROWL
             legs >= 4 -> SoundEvent.VOICE_SQUEAK
@@ -147,8 +152,8 @@ object VoiceSounds {
         SoundEvent.VOICE_BIRD -> VoiceFamily.CHIRP
         SoundEvent.VOICE_HORSE -> VoiceFamily.NEIGH
         SoundEvent.VOICE_COW -> VoiceFamily.MOO
-        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_CROAK -> VoiceFamily.ROAR
-        SoundEvent.VOICE_GROWL, SoundEvent.VOICE_BLEAT -> VoiceFamily.GROWL
+        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_CROAK, SoundEvent.VOICE_SONG -> VoiceFamily.ROAR
+        SoundEvent.VOICE_GROWL, SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_GRUNT -> VoiceFamily.GROWL
         SoundEvent.VOICE_HISS -> VoiceFamily.HISS
         SoundEvent.VOICE_SQUEAK -> VoiceFamily.SQUEAK
         else -> VoiceFamily.NONE

@@ -107,7 +107,7 @@ internal class SubjectStage(
 
     /** Its box at rest about its own middle, for the resting hand. */
     private val box = ActBox.around(prepared.batches.toList().mapNotNull { ActBox.of(batches[it].batch.positions) })
-    private val choices = choicesOf(prepared.design, life.canMove && CreatureLife.isAlive(prepared.design))
+    private val choices = choicesOf(prepared.design, life.canMove && CreatureLife.isAlive(prepared.design), life.voice)
         .filter { c -> c.rule?.let(acts::canChoose) ?: true }
 
     fun handThing(): HandThing? {

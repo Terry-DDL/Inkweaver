@@ -16,21 +16,27 @@ data class Choice(
 }
 
 /** The first usable choice in each of travel, body movement and world effects. */
-fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
+fun choicesOf(design: FormDesign, canMove: Boolean, heard: LifeVoice? = null): List<Choice> {
     val own = design.life?.takeUnless { it.isWordlessDefault() }?.let { ownChoices(design, it, canMove) }.orEmpty()
     val base = own.ifEmpty { if (canMove) anyBeing else emptyList() }
-    return withCall(design, base)
+    return withCall(design, base, heard)
 }
 
 /** Resting a hand on a living being offers its call among the three signs. */
-private fun withCall(design: FormDesign, base: List<Choice>): List<Choice> {
-    val word = callWord(design) ?: return base.take(3)
-    if (base.any { it.step?.action == LifeAction.CALL || it.word == word }) return base.take(3)
-    val room = if (base.size >= 3) base.dropLast(1) else base
+internal fun withCall(design: FormDesign, base: List<Choice>, heard: LifeVoice? = null): List<Choice> {
+    val word = callWord(design, heard) ?: return base.take(3)
+    if (base.any { it.step?.action == LifeAction.CALL }) return base.take(3)
+    val kept = base.filter { it.word != word }
+    val room = if (kept.size >= 3) kept.dropLast(1) else kept
     return (room + Choice(word, step = LifeStep(LifeAction.CALL))).take(3)
 }
 
-private fun callWord(design: FormDesign): String? {
+private fun callWord(design: FormDesign, heard: LifeVoice? = null): String? {
+    if (heard != null) {
+        val event = VoiceSounds.eventFor(heard, design.life?.size ?: 0.4f) ?: return null
+        if (!event.name.startsWith("VOICE_")) return null
+        return VoiceSounds.signWord(event)
+    }
     val life = design.life
     val voice = life?.voice ?: LifeVoice()
     val movesItself = design.nature.moves || life?.motion != null || life?.stature != null
