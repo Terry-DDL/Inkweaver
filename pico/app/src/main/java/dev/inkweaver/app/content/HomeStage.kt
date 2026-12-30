@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import kotlin.math.cos
 import kotlin.math.sin
+import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.padPoint
 import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.SheetPlane
@@ -125,8 +127,7 @@ private const val ISLE_REACH_M = 0.2f
 private const val BEING_NEAR_M = 0.3f
 /** The desk's brush stays in the hand this far past the paper's edge. */
 private const val PAPER_SPARE_M = 0.05f
-private const val WORLD_PADS_WIDE_M = 0.46f
-private const val WORLD_PADS_HIGH_M = 0.42f
+private const val SCROLL_PAD_NEARER_M = 0.005f
 private const val FLIGHT_ARC_M = 0.05f
 private const val SHEET_UNSEEN = 0.005f
 /** Ends below the canvas, so that it takes no stroke from it. */
@@ -646,30 +647,31 @@ fun HomeStage(
             TapPad(at(DeskLayout.BOWL_X)) { wash() }
         }
     }
-    val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
+    // One panel to each place on the rock and none between them: nothing else of it stops a ray.
+    val sealPad = attachmentPanelComponent(size = panelSize(dpOf(SEAL_PAD_WIDE_M * StoneShapes.SIZE), dpOf(SEAL_PAD_HIGH_M * StoneShapes.SIZE))) {
         returnOnBack()
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val on = { pad: Int, wide: Float, high: Float ->
-                val (right, up) = stonePads[pad]
-                Modifier.offset(x = dpOf(right), y = -dpOf(up)).size(dpOf(wide), dpOf(high))
+        HoldPad(Modifier.fillMaxSize(), onPointed = { endPress.pointed = it }) {
+            // It rocks and knocks as soon as it is pressed: it breaks only for who goes on holding it.
+            if (it && !padHeld[0]) {
+                endPress.rock(); worldSound.play(SoundEvent.FX_WOOD)
+                // With the brush in the hand it flies back first; then the seal is taken.
+                if (brushBackFirst(true, brush)) worldSound.play(SoundEvent.BRUSH)
             }
-            TapPad(on(2, POT_PAD_WIDE_M * StoneShapes.SIZE, POT_PAD_HIGH_M * StoneShapes.SIZE)) {
-                val was = brush.held
-                brush.tapPot()
-                // A drag that draws keeps the brush: then nothing is heard.
-                if (brush.held != was) worldSound.play(SoundEvent.BRUSH)
-                Log.i(TAG, "pot tapped: brush held=${brush.held}")
-            }
-            HoldPad(on(0, SEAL_PAD_WIDE_M * StoneShapes.SIZE, SEAL_PAD_HIGH_M * StoneShapes.SIZE), onPointed = { endPress.pointed = it }) {
-                // It rocks and knocks as soon as it is pressed: it breaks only for who goes on holding it.
-                if (it && !padHeld[0]) {
-                    endPress.rock(); worldSound.play(SoundEvent.FX_WOOD)
-                    // With the brush in the hand it flies back first; then the seal is taken.
-                    if (brushBackFirst(true, brush)) worldSound.play(SoundEvent.BRUSH)
-                }
-                padHeld[0] = it
-            }
-            if (storyRolled) TapPad(on(1, SCROLL_PAD_WIDE_M * StoneShapes.SIZE, SCROLL_PAD_HIGH_M * StoneShapes.SIZE)) { learned.did(Step.STORY); inscription.onRolledScrollClick() }
+            padHeld[0] = it
+        }
+    }
+    val scrollPad = attachmentPanelComponent(size = panelSize(dpOf(SCROLL_PAD_WIDE_M * StoneShapes.SIZE), dpOf(SCROLL_PAD_HIGH_M * StoneShapes.SIZE))) {
+        returnOnBack()
+        TapPad(Modifier.fillMaxSize()) { learned.did(Step.STORY); inscription.onRolledScrollClick() }
+    }
+    val potPad = attachmentPanelComponent(size = panelSize(dpOf(POT_PAD_WIDE_M * StoneShapes.SIZE), dpOf(POT_PAD_HIGH_M * StoneShapes.SIZE))) {
+        returnOnBack()
+        TapPad(Modifier.fillMaxSize()) {
+            val was = brush.held
+            brush.tapPot()
+            // A drag that draws keeps the brush: then nothing is heard.
+            if (brush.held != was) worldSound.play(SoundEvent.BRUSH)
+            Log.i(TAG, "pot tapped: brush held=${brush.held}")
         }
     }
     val padScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
@@ -679,7 +681,10 @@ fun HomeStage(
     val deskPadsEntity = remember { panelEntity("InkDeskPads", deskPads) }
     // Inside, drawn as interface, over the grass and whoever stands near.
     fun overWorld(entity: Entity) = entity.apply { components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f) }
-    val worldPadsEntity = remember { overWorld(panelEntity("InkWorldPads", worldPads)) }
+    // In the order of stonePads: seal, scroll, pot.
+    val worldPads = remember {
+        listOf("InkSealPad" to sealPad, "InkScrollPad" to scrollPad, "InkPotPad" to potPad).map { (name, pad) -> overWorld(panelEntity(name, pad)) }
+    }
 
     val paperEntity = remember {
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
@@ -699,7 +704,7 @@ fun HomeStage(
         jadeAt[0] = null
         floating[0] = null
         if (crush.burst in 0f..SealCrush.DUST_SECONDS) inside[0]?.hideStanding() else inside[0]?.hide()
-        worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+        worldPads.forEach { it.layPad(false, Vector3(0f, 0f, 0f), padScale) }
     }
 
     // The jade seal's pieces and cracks, made once the shared pictures are there and no way in is running.
@@ -785,7 +790,7 @@ fun HomeStage(
             share = stoneShare(share, frame.bloomProgress, dt)
             if (share == 0f) {
                 things.hideStanding()
-                worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+                worldPads.forEach { it.layPad(false, Vector3(0f, 0f, 0f), padScale) }
                 laid = null
                 floating[0] = null
                 jadeAt[0] = null
@@ -813,11 +818,12 @@ fun HomeStage(
                 it.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, scale = sealScale)
                 it.show(crush.cracks)
             }
+            val rolled = scrollState == ScrollButtonState.ROLLED
             // Laid anew only when the person, the stone or what is done with it has changed.
             val look = listOf(
                 (floats.x * 100f).roundToInt(), (floats.y * 50f).roundToInt(), (floats.z * 100f).roundToInt(),
                 (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
-                endPress.pointed || crush.held || crush.cracks > 0f,
+                endPress.pointed || crush.held || crush.cracks > 0f, rolled,
             )
             // The pads face the person; while the seal is pointed at or held they keep still.
             val eyes = P3(head.x, head.y, head.z)
@@ -839,12 +845,16 @@ fun HomeStage(
                     val (right, up) = onPad(floats.at(thing), middle, eyes) ?: (0f to 0f)
                     (right / PAD_STEP_M).roundToInt() * PAD_STEP_M to (up / PAD_STEP_M).roundToInt() * PAD_STEP_M
                 }
-                worldPadsEntity.layPad(true, Vector3(middle.x, middle.y, middle.z), padScale, facing)
+                for ((i, pad) in worldPads.withIndex()) {
+                    val (right, up) = stonePads[i]
+                    // The scroll lies in front: where its pad and another cross, it is the nearer.
+                    val at = padPoint(SignV(middle.x, middle.y, middle.z), SignV(eyes.x, eyes.y, eyes.z), right, up, if (i == 1) SCROLL_PAD_NEARER_M else 0f)
+                    pad.layPad(i != 1 || rolled, Vector3(at.x, at.y, at.z), padScale, facing)
+                }
             }
             laid = look
             val roll = floats.at(StoneThings.SCROLL)
             scrollRest = BarPose(roll.x, roll.y, roll.z, floats.yawDeg, facing.pitchDeg)
-            val rolled = scrollState == ScrollButtonState.ROLLED
             things.story.there(if (rolled) share else 0f)
             things.story.stand(roll.x, roll.y, roll.z, yaw = floats.yawDeg, scale = sealScale)
             storyRolled = rolled
@@ -1189,6 +1199,7 @@ fun HomeStage(
                         // One owner for each press, from the first finger down to the last one up.
                         if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
                             press.down(handTouching(event.changes.first { it.pressed }.interactionKindExtra))
+                            choosing[0]?.press()
                         }
                         if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) press.up()
                         // With the brush in the hand a drag draws, and neither strokes nor points.
@@ -1335,8 +1346,8 @@ fun HomeStage(
             // The meadow's rock is there before the first way in.
             within.props.grow(StoneLand.MEADOW)
             if (within.props.closed) return@SpatialView
-            for (thing in listOf(within.props.root, within.stone.entity, within.story, worldPadsEntity, groundLine.pad)) byHead.addChild(thing)
-            worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+            for (thing in listOf(within.props.root, within.stone.entity, within.story, groundLine.pad) + worldPads) byHead.addChild(thing)
+            worldPads.forEach { it.layPad(false, Vector3(0f, 0f, 0f), padScale) }
             // The scroll is placed before the head in tracked metres too: under the home it would be moved twice.
             byHead.addChild(inscription.entity)
             mounted = true
