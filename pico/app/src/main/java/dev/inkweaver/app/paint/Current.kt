@@ -155,7 +155,7 @@ internal class RoarWave {
     fun clear() { strength = 0f }
 
     companion object {
-        const val SPEED = 11f
+        const val SPEED = 7f
         const val SECONDS = 2.0f
         const val LINGER = 0.8f
         const val REACH = 14f

@@ -176,10 +176,12 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         Transform(Vector3(copy.x, copy.y, copy.z), EulerAngles(0f, copy.yaw * 180f / PI.toFloat(), 0f), Vector3(1f, (copy.height * risen * (1f - LIE_DEPTH * down)).coerceAtLeast(0.001f), if (copy.mirrored) -1f else 1f))
     }
 
-    private companion object {
-        const val SUNK = 0.4f
+    companion object {
+        /** How finely, and how far, grass lies down under a roar. */
         const val LIE_STEPS = 6
         const val LIE_DEPTH = 0.88f
-        const val TAG = "InkweaverCarpet"
+
+        private const val SUNK = 0.4f
+        private const val TAG = "InkweaverCarpet"
     }
 }

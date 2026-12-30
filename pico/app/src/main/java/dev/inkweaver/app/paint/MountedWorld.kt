@@ -111,7 +111,23 @@ internal class MountedWorld(
     private var lastRunGustSec = -1f
     private var lastWaveGustBloom = -1f
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
-    private class FieldMeta(val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean) {
+    private class FieldMeta(
+        val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean,
+        private val poses: List<InstancePose>,
+    ) {
+        /** How far each copy lies down now, in steps, so that only a change is written. */
+        private val lying = IntArray(poses.size)
+
+        /** Each copy lies down as far as [down] says for its place, 0 upright to 1 flat. */
+        fun press(batch: MountedInstancedBatch, down: (x: Float, z: Float) -> Float) {
+            for ((i, pose) in poses.withIndex()) {
+                val step = (down(pose.x, pose.z).coerceIn(0f, 1f) * CarpetMount.LIE_STEPS).roundToInt()
+                if (step == lying[i]) continue
+                lying[i] = step
+                batch.instances.update(i.toString(), pose.toTransform(1f - CarpetMount.LIE_DEPTH * step / CarpetMount.LIE_STEPS))
+            }
+        }
+
         val ink = MountedTransform()
         val color = MountedTransform()
 
@@ -453,7 +469,7 @@ internal class MountedWorld(
             val meanZ = if (fld.poses.isEmpty()) 0f else fld.poses.sumOf { it.z.toDouble() }.toFloat() / fld.poses.size
             val meanR = if (fld.poses.isEmpty()) 6f else fld.poses.sumOf { kotlin.math.hypot(it.x.toDouble(), it.z.toDouble()) }.toFloat() / fld.poses.size
             val seedFrac = (((idx * 37 + fld.name.hashCode()) and 0x7FFFFFFF) % 100) / 100f
-            val meta = FieldMeta(meanX, meanZ, meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
+            val meta = FieldMeta(meanX, meanZ, meanR, seedFrac, Metamorphosis.isFlowerField(fld.name), fld.poses)
             mounts += fld.layer to {
                 MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) { mounted ->
                     fieldMetas[mounted] = meta
@@ -1000,7 +1016,9 @@ internal class MountedWorld(
         if (!on && !roaring) return
         roaring = on
         lifeFx.toss(roar, timeSec)
-        carpet?.press { x, z -> FLATTEN * roar.push(hypot(x - roar.x, z - roar.z), timeSec) }
+        val down = { x: Float, z: Float -> FLATTEN * roar.push(hypot(x - roar.x, z - roar.z), timeSec) }
+        carpet?.press(down)
+        for ((b, meta) in fieldMetas) if (b.layer == PaintLayer.NEAR || b.layer == PaintLayer.MIDDLE) meta.press(b, down)
         val off = hypot(roar.x, roar.z)
         for (b in group.batches) {
             val at = standsAt[b.inkEntity.getName()] ?: continue
@@ -1051,9 +1069,9 @@ internal class MountedWorld(
      */
     private fun shineShare(layer: PaintLayer) = when (layer) {
         PaintLayer.SCULPTURE -> BEING_SHINE
-        PaintLayer.NEAR -> 0.75f
-        PaintLayer.MIDDLE -> 0.45f
-        PaintLayer.RIDGES -> 0.15f
+        PaintLayer.NEAR -> 0.5f
+        PaintLayer.MIDDLE -> 0.3f
+        PaintLayer.RIDGES -> 0.1f
     }
 
     fun letPetalsFall(fall: Boolean) {
@@ -1145,16 +1163,9 @@ internal class MountedWorld(
             if (standing) {
                 for ((b, meta) in fieldMetas) {
                     val localGust = airField.sampleAt(meta.meanX, meta.meanZ)
-                    val distance = hypot(meta.meanX - roar.x, meta.meanZ - roar.z)
-                    val push = roar.push(distance, timeSec)
                     val strength = kotlin.math.abs(localGust)
-                    if (strength > 0.004f || push > 0.004f) {
-                        val away = if (distance > 0.1f) (meta.meanX - roar.x) / distance else 0f
-                        meta.colorAt(
-                            b,
-                            height = (1f - strength * 0.55f).coerceIn(0.84f, 1f) * (1f - 0.75f * push),
-                            sway = localGust * 0.20f + away * push * 0.3f,
-                        )
+                    if (strength > 0.004f) {
+                        meta.colorAt(b, height = (1f - strength * 0.55f).coerceIn(0.84f, 1f), sway = localGust * 0.20f)
                     } else meta.colorAt(b)
                 }
             }
@@ -1495,9 +1506,9 @@ internal class MountedWorld(
     }
 
     companion object {
-        private const val BEING_SHINE = 1.3f
-        private const val CARPET_SHINE = 0.7f
-        private const val GROUND_SHINE = 0.7f
+        private const val BEING_SHINE = 0.45f
+        private const val CARPET_SHINE = 0.5f
+        private const val GROUND_SHINE = 0.5f
         /** A roar's push this many times over lays the grass flat. */
         private const val FLATTEN = 1.6f
         private const val ROAR_LEAN = 0.12f

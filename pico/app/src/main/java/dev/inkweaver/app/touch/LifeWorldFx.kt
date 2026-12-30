@@ -365,7 +365,7 @@ internal class PetalShower(val count: Int, seed: Int) {
             own[at + 1] = sin(round) * distance
             own[at + 2] = random.nextFloat()
             own[at + 3] = 0.3f + 0.3f * random.nextFloat()
-            own[at + 4] = 0.032f + 0.016f * random.nextFloat()
+            own[at + 4] = 0.036f + 0.019f * random.nextFloat()
             own[at + 5] = random.nextFloat() * 2f * PI.toFloat()
             own[at + 6] = (random.nextFloat() - 0.5f) * 2f
             own[at + 7] = 1.2f + 2.6f * random.nextFloat()

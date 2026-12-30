@@ -345,7 +345,7 @@ class LifeWorldFxTest {
 
     @Test fun `hundreds of petals are before the person at any moment of the shower`() {
         repeat(5) {
-            val shower = PetalShower(1700, kotlin.random.Random.nextInt())
+            val shower = PetalShower(2600, kotlin.random.Random.nextInt())
             val x = kotlin.random.Random.nextFloat() * 10f - 5f
             var seconds = 2.5f
             while (seconds < 7.5f) {

@@ -381,7 +381,7 @@ internal class LifeFxLayer(
         fun ride(ent: Entity, i: Int, place: (x: Float, z: Float, high: Float, distance: Float) -> Unit) {
             // The same scatter every time, by the golden angle, a little before and behind the front.
             val angle = i * 2.39996f
-            val distance = wave.front(nowSec) - ((i * 0.618034f) % 1f) * 1.3f
+            val distance = wave.front(nowSec) * (1f - 0.28f * ((i * 0.618034f) % 1f))
             val visible = on && whole > 0.01f && distance > 0.3f
             setEntVisible(ent, visible)
             if (visible) {
@@ -392,7 +392,7 @@ internal class LifeFxLayer(
         petals.forEachIndexed { i, ent ->
             ride(ent, i) { x, z, high, distance ->
                 PaintedBatchRenderer.setTransform(
-                    ent, pos = Vector3(x, 0.05f + high * (0.1f + (i % 4) * 0.1f), z),
+                    ent, pos = Vector3(x, 0.25f + high * (i % 4) * 0.12f, z),
                     eulerDeg = EulerAngles(0f, i * 37f + distance * 40f, 0f),
                 )
             }
@@ -401,7 +401,7 @@ internal class LifeFxLayer(
         dust.forEachIndexed { i, ent ->
             ride(ent, i + 7) { x, z, high, distance ->
                 val width = 0.9f + distance * 0.16f
-                val tall = 0.35f + 0.45f * high
+                val tall = 0.55f + 0.55f * high
                 val yaw = kotlin.math.atan2(eye.x - x, eye.z - z) * 180f / PI.toFloat()
                 PaintedBatchRenderer.setTransform(
                     ent, pos = Vector3(x, tall * 0.45f, z), eulerDeg = EulerAngles(0f, yaw, 0f), scale = Vector3(width, tall, 1f),
@@ -706,7 +706,7 @@ internal class LifeFxLayer(
         const val QUAD_TRIS = 2
         const val HANDFUL = 10
         const val LYING_COUNT = 420
-        const val SHOWER_COUNT = 1700
+        const val SHOWER_COUNT = 2600
         const val MIST_COUNT = 5
 
         /**
@@ -734,7 +734,7 @@ internal class LifeFxLayer(
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
-        val DUST_LINEAR = floatArrayOf(0.62f, 0.55f, 0.40f)
+        val DUST_LINEAR = floatArrayOf(0.72f, 0.62f, 0.42f)
         val MIST_LINEAR = floatArrayOf(0.90f, 0.94f, 0.93f)
         val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
         val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
