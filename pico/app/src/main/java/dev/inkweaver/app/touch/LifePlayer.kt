@@ -355,6 +355,10 @@ class LifePlayer(
     var effStride = this.motion.stride; private set
     var callNow = false; private set
     var worldFx: LifeAction? = null; private set
+    private var asked: List<LifeStep>? = null
+    private var askedNow = false
+    /** True while [worldFx] is the shower that the person chose: the wish travels with that one event. */
+    val showerChosen: Boolean get() = askedNow && worldFx == LifeAction.PETALS
 
     private val headingOffsetRad = this.motion.headingDeg * (PI.toFloat() / 180f)
     private var activeSteps: List<LifeStep> = emptyList()
@@ -550,6 +554,7 @@ class LifePlayer(
         activeSteps = emptyList(); stepIdx = -1
         // It begins inside the next frame, where its call and its effect are read.
         chosen = steps
+        asked = steps
     }
     private var chosen: List<LifeStep>? = null
     /** True from the moment something is chosen until it has been done. */
@@ -727,7 +732,7 @@ class LifePlayer(
         pitchRad = 0f; rollRad = 0f; rollSpinRad = 0f; scaleMul = 1f; squashY = 1f
         speedNow = 0f; turnRateNow = 0f; cyclePhase = 0f; speed = 0f; turnRate = 0f
         effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
-        callNow = false; worldFx = null
+        callNow = false; worldFx = null; asked = null; askedNow = false
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         chosen = null
         pointStill = POINT_QUIET; felt = FELT_OVER; feltX = Float.NaN; fond = 0
@@ -759,7 +764,7 @@ class LifePlayer(
     fun advance(dtRaw: Float, headX: Float, headZ: Float) {
         val dt = dtRaw.coerceIn(0f, 0.05f)
         callNow = false
-        worldFx = null
+        worldFx = null; askedNow = false
         if (dt <= 0f) return
         clockSec += dt
         chosen?.let { chosen = null; startList(it, headX, headZ) }
@@ -2147,7 +2152,7 @@ class LifePlayer(
         when (s.action) {
             LifeAction.CALL -> callNow = true
             LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
-            LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> worldFx = s.action
+            LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> { worldFx = s.action; askedNow = activeSteps === asked }
             LifeAction.COME -> {
                 val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
                 val ux = headX / d; val uz = headZ / d
