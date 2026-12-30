@@ -1,5 +1,6 @@
 package dev.inkweaver.app.sound
 
+import dev.inkweaver.app.form.ChoiceStrokes
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
@@ -69,6 +70,15 @@ class VoiceParityTest {
         for (family in listOf(VoiceFamily.WATER, VoiceFamily.WIND, VoiceFamily.BELL, VoiceFamily.WOOD, VoiceFamily.STRING)) {
             val layers = VoiceSounds.compose(LifeVoice(family), 0.5f, 1f, null, Feeling.ANGRY)
             assertTrue("$family", layers.isNotEmpty() && layers.none { it.cue.event.name.startsWith("VOICE_") })
+        }
+    }
+
+    /** A sign without strokes is an empty mesh, and the headset closes the app when it is uploaded. */
+    @Test
+    fun everyCallSignHasAPicture() {
+        for (family in VoiceFamily.entries) {
+            val word = VoiceSounds.of(LifeVoice(family)).word ?: continue
+            assertTrue("$family $word", !ChoiceStrokes.of(word).isNullOrEmpty())
         }
     }
 
