@@ -111,7 +111,8 @@ internal class CreatureLife(
     manners: Manners = Manners(),
     /** So long that head-on it would be a knot: it rests with its body across. */
     standsAcross: Boolean = false,
-    private val selfMoving: Boolean = false,
+    /** An animal or other being, not a thing that moves: see [living]. */
+    private val living: Boolean = false,
     private val wingedBody: Boolean = false,
     /** Body thickness against length, and the longest leg against that length. Both come from the drawing at mounting. */
     private val thickOverLength: Float = 0f,
@@ -152,7 +153,7 @@ internal class CreatureLife(
         ),
         // Only one drawn from the side has a side to stand across with.
         standsAcross = abs(cos(frontAngle)) > 0.7f && BodyFront.long(design, frontAngle, if (legCount == 0) LEGLESS_ACROSS else ACROSS),
-        selfMoving = design.nature.moves || design.effectiveLife().motion != null || design.effectiveLife().stature != null,
+        living = living(design),
         wingedBody = hasWings(design) || design.nature.gait == Gait.FLY,
         thickOverLength = VoiceSounds.proportions(design.parts).thickOverLength,
         legOverLength = VoiceSounds.proportions(design.parts).legOverLength,
@@ -470,7 +471,7 @@ internal class CreatureLife(
         legCount,
         wingedBody || flyer,
         setting == Setting.WATER || setting == Setting.UNDERWATER,
-        selfMoving || plan.motion != null || plan.stature != null,
+        living,
         thickOverLength,
         legOverLength,
     )
@@ -854,12 +855,10 @@ internal class CreatureLife(
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
         }
 
-        // A sounding voice answers a touch at once. A living voice also answers near, idle and the opening.
-        // A silent voice never calls.
+        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely. A living being also calls as it appears.
+        val hasVoice = !call.silent
         var called = false
-        if (call.silent) {
-            touchCallPending = false
-        } else if (touchCallPending || player.callNow) {
+        if (touchCallPending || player.callNow) {
             touchCallPending = false
             idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
             lastCallGainScale = 1f
@@ -867,13 +866,13 @@ internal class CreatureLife(
         } else {
             val distToHead = hypot(headX - offsetX, headZ - offsetZ)
             val isNear = distToHead < 2.8f
-            if (isNear && !wasNear && call.offersItself) {
+            if (isNear && !wasNear && hasVoice) {
                 wasNear = true
                 lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
                 called = true
             } else {
                 if (!isNear) wasNear = false
-                if (call.offersItself && player.atHome) {
+                if (hasVoice && player.atHome) {
                     idleCallTimer -= dt
                     if (idleCallTimer <= 0f) {
                         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -1040,6 +1039,12 @@ internal class CreatureLife(
          */
         fun rigid(design: FormDesign): Boolean = design.kind == DesignKind.OBJECT ||
             design.kind == DesignKind.ABSTRACT && BodyFront.faceAngle(design) == null
+
+        /**
+         * The one place that says what is living. The answer judges what was drawn: a creature is a being with an animal
+         * call. Everything else, also one that moves (a fountain, a bell, a kite), keeps the sound it was given.
+         */
+        fun living(design: FormDesign): Boolean = design.kind == DesignKind.CREATURE
 
         /** A creature or ink spirit, or anything the answer says walks, swims, flies or rolls. */
         fun isAlive(design: FormDesign): Boolean =

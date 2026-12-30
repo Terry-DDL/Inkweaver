@@ -6,6 +6,7 @@ import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.VoiceSounds
 import java.io.File
 import kotlin.random.Random
+import dev.inkweaver.app.paint.CreatureLife
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -30,7 +31,7 @@ class ChoicesTest {
             touch = listOf(listOf(LifeStep(LifeAction.WAIT), come, LifeStep(LifeAction.CIRCLE), LifeStep(LifeAction.SPIN), glow)),
         )
 
-        val design = withLife(plan)
+        val design = withLife(plan, kind = DesignKind.OBJECT)
         val choices = offered(design, canMove = true)
         assertEquals(listOf("Spin", "Come closer", "Shine"), choices.map { it.word })
         assertSame(turn, choices[0].rule)
@@ -50,14 +51,14 @@ class ChoicesTest {
             rules = listOf(bodyTurn, slide, leafTurn, petalRule),
             touch = listOf(listOf(LifeStep(LifeAction.COME), LifeStep(LifeAction.SWAY))),
         )
-        val leaf = withLife(plan, tag = "leaf")
+        val leaf = withLife(plan, tag = "leaf", kind = DesignKind.OBJECT)
         val choices = offered(leaf, canMove = false)
         assertEquals(listOf("Turn", "Shed petals"), choices.map { it.word })
         assertSame(leafTurn, choices[0].rule)
         assertSame(petalRule, choices[1].rule)
 
         val still = LifePlan(near = listOf(LifeStep(LifeAction.BUBBLES), LifeStep(LifeAction.SPIN)))
-        val bubbles = withLife(still)
+        val bubbles = withLife(still, kind = DesignKind.OBJECT)
         assertEquals(listOf("Blow bubbles"), offered(bubbles, canMove = false).map { it.word })
     }
 
@@ -68,8 +69,11 @@ class ChoicesTest {
             rules = listOf(ActRule(ActWhen.TOUCH, ActKind.STEP), ActRule(ActWhen.TOUCH, ActKind.LIGHT)),
         )
         for (life in listOf(quiet, null)) {
-            assertEquals(ANY_BEING, offered(withLife(life), canMove = true).map { it.word })
-            assertTrue(offered(withLife(life), canMove = false).isEmpty())
+            val moving = offered(withLife(life), canMove = true)
+            assertEquals(ANY_BEING, moving.dropLast(1).map { it.word })
+            assertEquals(LifeAction.CALL, moving.last().step?.action)
+            assertEquals(listOf(LifeAction.CALL), offered(withLife(life), canMove = false).map { it.step?.action })
+            assertTrue(offered(withLife(life, kind = DesignKind.OBJECT), canMove = false).isEmpty())
         }
 
         val emptyAnswer = madeUpHead(Random(seed.value)).dropLast(1) + ""","life":{}}"""
@@ -149,7 +153,7 @@ class ChoicesTest {
             val primary = listOf(travel, body, effect).filter { rng.nextBoolean() }.shuffled(rng)
             val duplicates = primary.map { it.copy(secs = it.secs + 1f) }
             val life = LifePlan(touch = listOf(primary + duplicates), idle = listOf(LifeStep(LifeAction.WAIT)))
-            val design = FormDesign(base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, base.world, life = life)
+            val design = FormDesign(base.name, base.story, DesignKind.OBJECT, base.viewDistance, base.skin, base.parts, base.details, base.world, life = life)
 
             val canMove = rng.nextBoolean()
             val expected = if (canMove) primary else primary.filter { it === effect }
@@ -222,7 +226,12 @@ class ChoicesTest {
         assertTrue(song.size <= 3)
         assertTrue(song.any { it.word == "Sing" && it.step?.action == LifeAction.CALL })
 
-        val breeze = offered(withLife(LifePlan(voice = LifeVoice(VoiceFamily.WIND))), canMove = false)
+        val still2 = withLife(LifePlan(voice = LifeVoice(VoiceFamily.WIND)))
+        val chime = FormDesign(
+            still2.name, still2.story, DesignKind.OBJECT, still2.viewDistance, still2.skin, still2.parts, still2.details,
+            still2.world, nature = Nature(Temper.CALM, Voice.NONE, Gait.FLY), life = still2.life,
+        )
+        val breeze = offered(chime, canMove = true)
         assertTrue(breeze.none { it.step?.action == LifeAction.CALL })
     }
 
@@ -343,7 +352,6 @@ class ChoicesTest {
     private fun mounted(design: FormDesign): MountedVoice {
         val life = design.life
         val voice = life?.voice ?: LifeVoice()
-        val movesItself = design.nature.moves || life?.motion != null || life?.stature != null
         val winged = design.nature.gait == Gait.FLY ||
             design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
             design.details.any { it is Fan && it.move == PartMove.FLAP }
@@ -353,7 +361,7 @@ class ChoicesTest {
         val body = VoiceSounds.proportions(design.parts)
         val legs = design.declaredLegs ?: body.legs
         return VoiceSounds.mount(
-            voice, life?.size ?: 0.4f, legs, winged, water, movesItself, body.thickOverLength, body.legOverLength,
+            voice, life?.size ?: 0.4f, legs, winged, water, CreatureLife.living(design), body.thickOverLength, body.legOverLength,
         )
     }
 
@@ -379,11 +387,11 @@ class ChoicesTest {
         )
     }
 
-    private fun withLife(life: LifePlan?, tag: String = ""): FormDesign {
+    private fun withLife(life: LifePlan?, tag: String = "", kind: DesignKind = DesignKind.CREATURE): FormDesign {
         val base = parsed(madeUpHead(Random(seed.value)))
         base.parts.first().tag = tag
         return FormDesign(
-            base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, base.world, life = life,
+            base.name, base.story, kind, base.viewDistance, base.skin, base.parts, base.details, base.world, life = life,
         )
     }
 }

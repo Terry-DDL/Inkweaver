@@ -28,7 +28,6 @@ object VoiceSounds {
         VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK,
         VoiceFamily.GRUNT, VoiceFamily.BLEAT, VoiceFamily.CROAK, VoiceFamily.SONG,
     )
-    private val ASSIGNABLE = setOf(VoiceFamily.NONE, VoiceFamily.WATER, VoiceFamily.WIND)
 
     /** Longest variant of each living call, in seconds, from the file headers. */
     private val FILE_SECONDS = mapOf(
@@ -94,25 +93,25 @@ object VoiceSounds {
         legs: Int,
         winged: Boolean,
         water: Boolean,
-        movesItself: Boolean,
+        living: Boolean,
         thickOverLength: Float = 0f,
         legOverLength: Float = Float.POSITIVE_INFINITY,
-    ): MountedVoice = of(resolve(voice, size, legs, winged, water, movesItself, thickOverLength, legOverLength))
+    ): MountedVoice = of(resolve(voice, size, legs, winged, water, living, thickOverLength, legOverLength), living)
 
     /** Wraps a call that is already resolved. Does not choose again. */
-    fun of(voice: LifeVoice): MountedVoice {
+    fun of(voice: LifeVoice, living: Boolean = true): MountedVoice {
         val event = eventFor(voice.family)
         return MountedVoice(
             voice = voice,
             event = event,
             word = event?.let(::signWord),
-            offersItself = event?.name?.startsWith("VOICE_") == true,
+            offersItself = living && event?.name?.startsWith("VOICE_") == true,
         )
     }
 
     /**
-     * The one place a call is chosen. An authored family stays. A body that moves, with no call of its own,
-     * takes one from its size, legs and proportions, and that choice is what is stored.
+     * The one place a call is chosen. An authored animal family stays, and a thing keeps whatever it was given. A
+     * living being with no animal call takes one from its size, legs and proportions, and that choice is stored.
      */
     fun resolve(
         voice: LifeVoice,
@@ -120,12 +119,11 @@ object VoiceSounds {
         legs: Int,
         winged: Boolean,
         water: Boolean,
-        movesItself: Boolean,
+        living: Boolean,
         thickOverLength: Float = 0f,
         legOverLength: Float = Float.POSITIVE_INFINITY,
     ): LifeVoice {
-        if (voice.legs < 0 && voice.family in AUTHORED) return voice.copy(legs = -1)
-        if (!movesItself || voice.family !in ASSIGNABLE) return voice.copy(legs = -1)
+        if (!living || voice.family in AUTHORED) return voice.copy(legs = -1)
         val carried = voice.copy(
             legs = if (voice.legs >= 0) voice.legs else legs.coerceAtLeast(0),
             winged = voice.winged || winged,
@@ -232,7 +230,8 @@ object VoiceSounds {
         )
         val layers = ArrayList<VoiceLayer>()
         for ((delay, speed, volume) in feeling.calls) layers += VoiceLayer(shaped(body, speed, volume), delay)
-        if (feeling == Feeling.ANGRY && body.event != SoundEvent.VOICE_GROWL) {
+        // Anger adds a growl to an animal's call only, never to the sound of a thing.
+        if (feeling == Feeling.ANGRY && body.event != SoundEvent.VOICE_GROWL && body.event.name.startsWith("VOICE_")) {
             layers.add(1, VoiceLayer(shaped(body.copy(event = SoundEvent.VOICE_GROWL), 0.85f, 0.6f), 0f))
         }
         val touch = when (material) {

@@ -1,0 +1,130 @@
+package dev.inkweaver.app.sound
+
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Gait
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Nature
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.Temper
+import dev.inkweaver.app.form.Voice
+import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.form.choicesOf
+import dev.inkweaver.app.paint.CreatureLife
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoiceParityTest {
+    private val seed = kotlin.random.Random.nextLong()
+
+    /**
+     * The resource holds what the trunk did (commit 6dec54cd), written by this same [row] before any change. A thing
+     * must still do exactly that. A living being differs only in what was wanted: always an animal call, one call as
+     * it appears, and its sign.
+     */
+    @Test
+    fun thingsKeepTheTrunkAndLivingBeingsDifferOnlyAsWanted() {
+        val trunk = javaClass.getResource("/sound/trunk-voices.txt")!!.readText().trim().lines()
+            .associate { it.substringBefore(": ") to it.substringAfter(": ") }
+        assertEquals(TRUNK_ROWS, trunk.size)
+        val table = StringBuilder()
+        val wrong = ArrayList<String>()
+        for (family in VoiceFamily.entries) for (living in listOf(true, false)) for (size in listOf(0.2f, 0.5f, 0.85f)) {
+            for (legs in listOf(0, 4)) {
+                val key = "$family ${if (living) "living" else "thing"} $size $legs"
+                val now = row(family, living, size, legs)
+                table.append("$key: $now\n")
+                val event = now.substringAfter("event=").substringBefore(' ')
+                val old = trunk[key]
+                val wanted = when {
+                    living -> {
+                        // An animal call the trunk already had stays the same one.
+                        val kept = old?.substringAfter("event=")?.substringBefore(' ')?.takeIf { it.startsWith("VOICE_") }
+                        val call = kept ?: VoiceSounds.eventFor(family)?.name?.takeIf { it.startsWith("VOICE_") } ?: event
+                        if (!call.startsWith("VOICE_")) "an animal call"
+                        else "event=$call opens=yes near=yes touch=yes idle=yes sign=yes"
+                    }
+                    // The four new animal families have no trunk row: a thing given one behaves like any sounding thing.
+                    else -> old ?: "event=VOICE_${family.name} opens=yes near=yes touch=yes idle=yes sign=no"
+                }
+                if (now != wanted) wrong += "$key: $now, wanted $wanted"
+            }
+        }
+        java.io.File("build/voice-parity.txt").writeText(table.toString())
+        assertTrue("seed=$seed, ${wrong.size} rows differ:\n" + wrong.take(12).joinToString("\n"), wrong.isEmpty())
+    }
+
+    @Test
+    fun angerNeverGivesAThingAnAnimalCall() {
+        for (family in listOf(VoiceFamily.WATER, VoiceFamily.WIND, VoiceFamily.BELL, VoiceFamily.WOOD, VoiceFamily.STRING)) {
+            val layers = VoiceSounds.compose(LifeVoice(family), 0.5f, 1f, null, Feeling.ANGRY)
+            assertTrue("$family", layers.isNotEmpty() && layers.none { it.cue.event.name.startsWith("VOICE_") })
+        }
+    }
+
+    private fun row(family: VoiceFamily, living: Boolean, size: Float, legs: Int): String {
+        val design = design(family, living, size, call = false)
+        fun fresh() = Run(CreatureLife(design, radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = legs))
+        val first = fresh()
+        val event = VoiceSounds.callCue(first.life.voice, first.life.size, 1f)?.event
+        first.calls(FAR, 1f)
+        // Worlds show a being for the first time as they open.
+        val opening = fresh().apply { life.firstSeen = true; life.comesNearer = true }
+        val opens = opening.calls(floatArrayOf(0f, 1.6f, 6f), 1f)
+        val near = first.calls(floatArrayOf(first.life.offsetX, 1.6f, first.life.offsetZ + 1f), 1f)
+        val touched = fresh().let { it.calls(FAR, 1f); it.life.forwardTouch(Any(), 0f, FAR); it.calls(FAR, 0.2f) }
+        val idle = fresh().let { it.calls(FAR, 1f); it.calls(FAR, SoundTuning.IDLE_CALL_GAP_SEC * 2f) }
+        val asked = design(family, living, size, call = true)
+        val taken = Run(CreatureLife(asked, radius = 0.4f, obstacles = emptyList(), seed = seed, legCount = legs))
+        taken.calls(FAR, 1f)
+        val sign = choicesOf(asked, taken.life.canMove && CreatureLife.isAlive(asked), taken.life.call)
+            .find { it.step?.action == LifeAction.CALL }
+        val signSounds = if (sign == null) false else { taken.life.choose(sign.step); taken.calls(FAR, 1f) }
+        fun yes(b: Boolean) = if (b) "yes" else "no"
+        return "event=$event opens=${yes(opens)} near=${yes(near)} touch=${yes(touched)} idle=${yes(idle)} sign=${yes(signSounds)}"
+    }
+
+    private class Run(val life: CreatureLife) {
+        private var time = 0f
+        fun calls(head: FloatArray, seconds: Float): Boolean {
+            var called = false
+            var left = seconds
+            while (left > 0f) {
+                time += STEP
+                left -= STEP
+                if (life.advance(time, head)) called = true
+            }
+            return called
+        }
+    }
+
+    private fun design(family: VoiceFamily, living: Boolean, size: Float, call: Boolean) = FormDesign(
+        name = "being",
+        story = "",
+        kind = if (living) DesignKind.CREATURE else DesignKind.OBJECT,
+        viewDistance = null,
+        skin = Skin(SkinPattern.NONE, 0, 0, 0f),
+        parts = emptyList(),
+        details = emptyList(),
+        world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList()),
+        nature = Nature(Temper.CALM, Voice.NONE, if (living) Gait.WALK else Gait.FLY),
+        life = LifePlan(size = size, voice = LifeVoice(family), touch = if (call) listOf(listOf(LifeStep(LifeAction.CALL))) else emptyList()),
+    )
+
+    private companion object {
+        const val STEP = 0.05f
+        /** Fifteen families of the trunk, living or thing, three sizes, with and without legs. */
+        const val TRUNK_ROWS = 180
+        val FAR = floatArrayOf(30f, 1.6f, 30f)
+    }
+}
