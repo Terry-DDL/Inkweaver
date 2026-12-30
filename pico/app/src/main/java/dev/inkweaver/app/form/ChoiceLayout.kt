@@ -11,6 +11,21 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * The place [right] and [up] of [middle] on the plane there that faces [eyes], brought [nearer] towards them: where a
+ * pad of the rock stands.
+ */
+internal fun padPoint(middle: SignV, eyes: SignV, right: Float, up: Float, nearer: Float = 0f): SignV {
+    val to = eyes - middle
+    val far = sqrt(to.x * to.x + to.y * to.y + to.z * to.z)
+    val flat = hypot(to.x, to.z)
+    if (far < 1e-4f || flat < 1e-4f) return middle
+    val n = to * (1f / far)
+    val across = SignV(n.z, 0f, -n.x) * (far / flat)
+    val upward = SignV(-n.y * n.x, n.z * n.z + n.x * n.x, -n.y * n.z) * (far / flat)
+    return middle + across * right + upward * up + n * nearer
+}
+
 /** A point in the same space as the hand and the eye. */
 internal data class SignV(val x: Float, val y: Float, val z: Float) {
     operator fun plus(o: SignV) = SignV(x + o.x, y + o.y, z + o.z)

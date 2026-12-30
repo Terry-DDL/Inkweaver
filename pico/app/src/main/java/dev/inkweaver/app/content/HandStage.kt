@@ -454,6 +454,8 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private val panes = TouchColliders.mount(signs.holder, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
     private val turn = SignTurn()
     private var out: Out? = null
+    /** What was out at the last press: the sign seen there is the sign one gets. */
+    private var seen: Out? = null
     /** The last signs that came: still carried until they have faded. */
     private var placed: Out? = null
 
@@ -499,9 +501,15 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         if (!onScreen) placed = null
     }
 
-    /** A click on a pane: the sign there is taken. */
+    /** A press begins: the signs as they are now, whatever comes before its release. */
+    fun press() {
+        seen = out?.let { Out(it.thing, it.layout, it.room, it.follow) }
+    }
+
+    /** A click on a pane: the sign that was there at the press is taken. */
     fun tap(entity: Entity?) {
-        val o = out ?: return
+        val o = seen ?: out ?: return
+        seen = null
         val choice = signOrder(o.thing.choices).getOrNull(panes.entities.indexOf(entity)) ?: return
         Log.i(TAG, "sign taken: ${choice.word}")
         turn.take(o.thing, choice)
@@ -509,6 +517,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     }
 
     fun clear() {
+        seen = null
         turn.clear()
         away()
     }
