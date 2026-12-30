@@ -516,8 +516,8 @@ class InkAwakeTest {
                         low = minOf(low, up); high = maxOf(high, up)
                         out = maxOf(out, Math.toDegrees(kotlin.math.atan((abs(x) / away).toDouble())).toFloat())
                     }
-                    assertTrue("hill $hill reaches $out degrees aside at $s, seed ${seed + k}", out in 28f..40f)
-                    assertTrue("hill $hill is ${high - low} degrees high at $s, seed ${seed + k}", high - low in 17f..28f)
+                    assertTrue("hill $hill reaches $out degrees aside at $s, seed ${seed + k}", out in 28f..45f)
+                    assertTrue("hill $hill is ${high - low} degrees high at $s, seed ${seed + k}", high - low in 9f..28f)
                     assertTrue("hill $hill from $low to $high at $s, seed ${seed + k}", low > -44f && high < 44f)
                 }
             }
@@ -580,9 +580,9 @@ class InkAwakeTest {
         }
         for (hill in 0..1) {
             var before = 0f
-            for (s in floatArrayOf(14f, 18f, 30f, 45f, 62f)) {
+            for (s in floatArrayOf(14f, 18f, 30f, 38f)) {
                 val now = inked(hill, s)
-                assertTrue("hill $hill has no more line at $s than before: $before $now, seed $seed", now > before + 0.15f)
+                assertTrue("hill $hill has no more line at $s than before: $before $now, seed $seed", now > before + 0.05f)
                 before = now
             }
         }
@@ -599,7 +599,69 @@ class InkAwakeTest {
                 for (e in 0..2) {
                     val a = corners[e]; val b = corners[(e + 1) % 3]
                     val long = hypot(at[a * 3] - at[b * 3], at[a * 3 + 1] - at[b * 3 + 1])
-                    assertTrue("a triangle reaches $long at $s, $said", long < 0.16f)
+                    // The veil hangs straight down; nothing reaches sideways across.
+                    assertTrue("a triangle reaches $long at $s, $said", abs(at[a * 3] - at[b * 3]) < 0.16f && long < 0.45f)
+                }
+            }
+        }
+    }
+
+    /** The ridges of [hill] as they are drawn, the nearest first: of each column the middle of its line and its strength. */
+    private fun ridgeLines(shape: AwakeShape, hill: Int): List<List<FloatArray>> {
+        val columns = (3 * AwakeShape.THREAD_POINTS until shape.threads.vertices).filter { shape.hillOf(it) == hill }
+        val at = shape.threads.positions
+        return columns.chunked(96 * 4).map { ridge ->
+            ridge.chunked(4).map { c ->
+                // As the person sees it from between the eyes: brought back to the sheet.
+                val farther = 1f - at[c[2] * 3 + 2] / 1.308f
+                floatArrayOf(at[c[2] * 3] / farther, 0.16f + (at[c[2] * 3 + 1] - 0.16f) / farther, shape.threads.colors[c[0] * 4 + 3])
+            }
+        }
+    }
+
+    @Test
+    fun noLineOfARidgeLiesInTheBodyOfANearerOne() {
+        var hidden = 0
+        for (k in 0 until 200) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            for (s in floatArrayOf(26f, 60f)) {
+                shape.write(AwakeTime(s))
+                for (hill in 0..1) {
+                    val ridges = ridgeLines(shape, hill)
+                    for (n in 1 until ridges.size) for (p in ridges[n]) for (m in 0 until n) {
+                        val under = ridges[m].zipWithNext().any { (a, b) ->
+                            (p[0] - a[0]) * (p[0] - b[0]) <= 0f && abs(b[0] - a[0]) > 1e-5f &&
+                                p[1] < a[1] + (b[1] - a[1]) * (p[0] - a[0]) / (b[0] - a[0]) - 0.006f
+                        }
+                        if (under) {
+                            hidden++
+                            assertTrue("ridge $n is seen through ridge $m of hill $hill at $s: ${p[2]}, seed ${seed + k}", p[2] < 0.03f)
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("nothing stands behind anything, seed $seed", hidden > 0)
+    }
+
+    @Test
+    fun eachMountainIsBroadWithUnequalSummits() {
+        for (k in 0 until 100) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            shape.write(AwakeTime(40f))
+            for (hill in 0..1) {
+                val ridges = ridgeLines(shape, hill)
+                if (ridges.isEmpty() || shape.sources.none { it.thread == hill }) continue
+                val main = ridges[0]
+                val foot = minOf(main.first()[1], main.last()[1])
+                val top = main.maxOf { it[1] }
+                val wide = abs(main.last()[0] - main.first()[0])
+                assertTrue("hill $hill is $wide wide and ${top - foot} high, seed ${seed + k}", wide > 2.5f * (top - main.last()[1]))
+                assertTrue("hill $hill is flat, seed ${seed + k}", top - main.last()[1] > 0.15f)
+                // Behind, the summits are clearly smaller than the mountain's.
+                for (n in 1 until ridges.size) {
+                    val own = ridges[n].maxOf { it[1] } - maxOf(ridges[n].first()[1], ridges[n].last()[1])
+                    assertTrue("ridge $n of hill $hill is as large as the mountain: $own, seed ${seed + k}", own < 0.85f * (top - main.last()[1]))
                 }
             }
         }
