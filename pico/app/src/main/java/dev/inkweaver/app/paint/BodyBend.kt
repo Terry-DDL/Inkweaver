@@ -92,6 +92,7 @@ internal class BodyBend private constructor(
     private class Capsule(val a: P3, val b: P3, val rx: Float, val ry: Float, val rz: Float) {
         /** Which part of the drawing it is a piece of. */
         var of = 0
+        var part: Part? = null
 
         /** Signed distance to the surface, near enough for ellipsoids. */
         fun distance(x: Float, y: Float, z: Float): Float {
@@ -1369,7 +1370,7 @@ internal class BodyBend private constructor(
             val low = solids.minOf { min(it.a.y, it.b.y) - it.ry }
             val eyeX = eyes.map { frame.toCanonX(it.x, it.z) }.average().toFloat()
             val eyeY = eyes.map { it.y }.average().toFloat()
-            var head = headSolids(solids, eyes)
+            var head = bigHead(design, solids, eyes) ?: headSolids(solids, eyes)
             if (buriedShare(head, solids) > MAX_BURIED) head = emptyList()
             val whole = solids.maxOf { max(it.a.y, it.b.y) + it.ry } - low
             if (head.isEmpty()) return Face(eyeX, eyeY, SUNK_FACE * whole, max(low, eyeY - SUNK_FACE * whole / 2), low)
@@ -1415,7 +1416,8 @@ internal class BodyBend private constructor(
             val face = if (eyes.isNotEmpty()) eyes else listOf(
                 P3(frame.toDesignX(chain[0], chain[2]), chain[1], frame.toDesignZ(chain[0], chain[2])),
             )
-            var parts = headSolids(solids, face)
+            // Only real eyes can tell of a large head; the point that stands for a face without them cannot.
+            var parts = bigHead(design, solids, eyes) ?: headSolids(solids, face)
             val buried = buriedShare(parts, solids)
             if (buried > MAX_BURIED) parts = emptyList()
 
@@ -1612,7 +1614,7 @@ internal class BodyBend private constructor(
         private fun solids(design: FormDesign): List<Capsule> {
             var n = 0
             return design.parts.flatMap { p ->
-                sides(p.mirror).flatMap { side -> n++; solids(listOf(p), side).onEach { it.of = n } }
+                sides(p.mirror).flatMap { side -> n++; solids(listOf(p), side).onEach { it.of = n; it.part = p } }
             }
         }
 
@@ -1636,13 +1638,16 @@ internal class BodyBend private constructor(
             return out
         }
 
+        /** The head of a being drawn with a head larger than its body, by `Anatomy`'s rule; null for any other. */
+        private fun bigHead(design: FormDesign, solids: List<Capsule>, eyes: List<P3>): List<Capsule>? =
+            Anatomy.bigHead(design, eyes)?.let { big -> solids.filter { it.part in big.head } }
+
         /**
          * The solids that hold the eyes and the smaller ones standing on them. Empty when that is the body itself:
          * the largest solid, or more than half of everything.
          */
         private fun headSolids(solids: List<Capsule>, eyes: List<P3>): List<Capsule> {
             if (solids.size < 2) return emptyList()
-            bigHead(solids, eyes)?.let { return it }
             // The trunk is the largest solid. A lump with the eyes on it that a whole part outweighs is a head on a long
             // body, however much larger it is than each single piece of that body.
             val biggest = solids.maxBy { it.volume }
@@ -1681,33 +1686,6 @@ internal class BodyBend private constructor(
             val all = solids.sumOf { it.volume.toDouble() }.toFloat()
             val most = all * if (long) MAX_LONG_HEAD_SHARE else MAX_HEAD_SHARE
             return if (found.sumOf { it.volume.toDouble() }.toFloat() > most) emptyList() else found.toList()
-        }
-
-        /**
-         * The head of a being drawn with a head larger than its body: the largest solid when it bears all the eyes and
-         * stands on a body of its own, with everything that sits on it above its chin. Null for any other, above all for
-         * a face on a body whose own legs grow out of it. `Anatomy` goes by the same rule.
-         */
-        private fun bigHead(solids: List<Capsule>, eyes: List<P3>): List<Capsule>? {
-            val skull = solids.maxBy { it.volume }
-            if (eyes.isEmpty() || eyes.any { skull.distance(it.x, it.y, it.z) > Anatomy.ON_SKULL * min(skull.rx, skull.ry) }) return null
-            val chin = min(skull.a.y, skull.b.y) - skull.ry
-            val floor = solids.minOf { min(it.a.y, it.b.y) - it.ry }
-            val crown = solids.maxOf { max(it.a.y, it.b.y) + it.ry }
-            if (chin - floor < Anatomy.LEAST_BODY * (crown - floor)) return null
-            val over = chin + 0.1f * skull.ry
-            val head = linkedSetOf(skull)
-            do {
-                val more = solids.filter { s -> s !in head && min(s.a.y, s.b.y) > over && head.any { h ->
-                    touch(h, s) || s.a === s.b && h.distance(s.a.x, s.a.y, s.a.z) < max(s.rx, max(s.ry, s.rz))
-                } }
-                head += more
-            } while (more.isNotEmpty())
-            val body = solids.filter { it !in head }
-            // Something as wide as a body has to stand under it, and no leg may come out of the skull.
-            if (body.none { max(it.a.y, it.b.y) < chin + 0.1f * skull.ry && it.a === it.b && it.volume > Anatomy.LEAST_TRUNK * skull.volume }) return null
-            if (body.any { s -> s.a !== s.b && listOf(s.a to s.b, s.b to s.a).any { (top, low) -> low.y < chin - 0.3f * (chin - floor) && skull.distance(top.x, top.y, top.z) < 0f } }) return null
-            return head.toList()
         }
 
         /** The joints of [p] if it is a neck: it runs from inside the head into the rest of the body. */

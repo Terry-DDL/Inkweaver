@@ -6,6 +6,20 @@ import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Ball
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.Part
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.look.SubjectStage
 import java.io.File
 import kotlin.math.max
@@ -63,5 +77,78 @@ class BigHeadTest {
             }
             assertTrue("torn by $most m at $time s", most < 0.12f)
         }
+    }
+
+    private val skull = Ball(P3(0f, 1.8f, 0f), P3(1f, 1f, 1f), false, 0.1f, false)
+
+    private fun being(eyes: List<P3>, vararg parts: Part) = FormDesign(
+        "made", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f),
+        parts.toList(), eyes.map { Eye(it, 0.1f, P3(-1f, 0f, 0f), 0x302010, false) },
+        WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+    )
+
+    private val twoEyes = listOf(P3(-0.93f, 2.1f, 0.3f), P3(-0.93f, 2.1f, -0.3f))
+
+    private fun stroke(vararg n: Float, mirror: Boolean = false) = Limb(n, 0.1f, mirror)
+    private fun ball(x: Float, y: Float, z: Float, rx: Float, ry: Float = rx, rz: Float = rx) =
+        Ball(P3(x, y, z), P3(rx, ry, rz), false, 0.1f, false)
+
+    private fun turned(d: FormDesign) = Anatomy.faceAttachments(d).flatMap { a -> a.parts.map { it.part } }.toSet()
+
+    /** Legs of three short joints from the round body itself, [out] beyond its surface, and a belly under it. */
+    private fun roundWithLegs(out: Float): FormDesign {
+        val top = 1.8f - sqrt(1f - 0.45f * 0.45f) - out
+        val legs = floatArrayOf(-0.45f, 0.45f).map { x ->
+            stroke(x, top + 0.06f, 0f, 0.16f, x, 0.72f, 0f, 0.14f, x, 0.45f, 0f, 0.13f, x, 0.12f, 0f, 0.12f, mirror = false)
+        }
+        return being(twoEyes, skull, ball(0f, 0.8f, 0f, 0.4f), legs[0], legs[1])
+    }
+
+    @Test
+    fun aLegOfSeveralJointsOutOfTheRoundThingMakesItNoHead() {
+        val d = roundWithLegs(0f)
+        assertTrue("the round body turns as a head", skull !in turned(d))
+        assertTrue("the rig turns the round body", necks(d).all { it < 2 })
+    }
+
+    @Test
+    fun aLegRootedJustOutsideTheSurfaceIsJoinedByItsThickness() {
+        val d = roundWithLegs(0.1f)
+        assertTrue("the round body turns as a head", skull !in turned(d))
+        assertTrue("the rig turns the round body", necks(d).all { it < 2 })
+    }
+
+    @Test
+    fun aBodyDrawnAsOneThickStrokeCarriesItsLargeHead() {
+        val body = stroke(-0.2f, 1.1f, 0f, 0.42f, 0.3f, 0.5f, 0f, 0.45f, 1.3f, 0.42f, 0f, 0.3f)
+        val muzzle = ball(-1f, 1.6f, 0f, 0.28f)
+        val d = being(twoEyes, skull, muzzle, body)
+        val head = turned(d)
+        assertTrue("the skull does not turn", skull in head)
+        assertTrue("the muzzle stays behind", muzzle in head)
+        assertTrue("the body turns with the head", body !in head)
+    }
+
+    @Test
+    fun anEyeThatLiesBetterOnASecondHeadStaysThere() {
+        val small = ball(1.45f, 1.9f, 0f, 0.42f)
+        val eyes = listOf(P3(-0.93f, 2.1f, 0.3f), P3(1.03f, 1.9f, 0f))
+        val d = being(eyes, skull, small, ball(0.4f, 0.55f, 0f, 1.1f, 0.6f, 0.8f))
+        assertEquals("two heads", 2, Anatomy.faceAttachments(d).size)
+    }
+
+    /** The solids of each head the rig turns by itself. */
+    private fun necks(d: FormDesign): List<Int> {
+        val bend = BodyBend.create(d, -1f) ?: return emptyList()
+        fun read(o: Any, name: String) = o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o)
+        return (read(bend, "necks") as List<*>).map { (read(it!!, "head") as List<*>).size }
+    }
+
+    /** Without eyes there is no face to make a head of, wherever its long stroke starts. */
+    @Test
+    fun theRuleIsNotAskedWithAPointThatIsNoEye() {
+        val tail = stroke(-0.2f, 1.8f, 0f, 0.2f, 1.6f, 1.0f, 0f, 0.2f, 3f, 0.6f, 0f, 0.18f, 4.4f, 0.6f, 0f, 0.12f)
+        val d = being(emptyList(), skull, ball(0.3f, 0.6f, 0f, 0.45f), tail)
+        assertTrue("turned without eyes: ${necks(d)}", necks(d).isEmpty())
     }
 }
