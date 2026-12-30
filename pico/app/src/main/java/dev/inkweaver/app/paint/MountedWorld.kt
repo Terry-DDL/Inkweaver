@@ -104,8 +104,6 @@ internal class MountedWorld(
     /** The clock and the person's head of this frame, for a call that comes back from a companion. */
     private var clockSec = 0f
     private var personHead: FloatArray? = null
-    /** For each near and middle batch that stands, how far its things are from the world's middle. */
-    private val standsAt = HashMap<String, Float>()
     private var prevOffsetY = 0f
     private var prevVertSpeed = 0f
     private var lastRunGustSec = -1f
@@ -213,8 +211,10 @@ internal class MountedWorld(
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
             group, othersRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
-            onCall = { voice, size, gain, at ->
-                if (standing) roar.call(voice.family, size, gain, at[0], at[2], null, personHead, clockSec)
+            onCall = { voice, size, gain, at, mouth, facing ->
+                // A companion's call stirs the grass beside it, and a great one roars from its own head.
+                airField.pulse(at[0], at[2], strength = (0.42f + gain * 0.58f).coerceIn(0.25f, 1f), durationSec = 0.85f, freqHz = 3.8f)
+                if (standing) roar.call(voice.family, size, gain, at[0], at[2], mouth, personHead, clockSec, facing)
                 if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain, at)
             },
             onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
@@ -415,6 +415,12 @@ internal class MountedWorld(
         }
     }
 
+    private val faceAngle = prepared.design?.let { dev.inkweaver.app.form.BodyFront.faceAngle(it) ?: dev.inkweaver.app.form.BodyFront.angle(it) }
+
+    /** Which way the face looks now, on the ground. */
+    private fun facing(): FloatArray? =
+        faceAngle?.let { RoarWave.turned(it, if (creatureMoves && life != null) life.yaw else subjectTurn) }
+
     /** Where the head is now, in the world's own metres: x, y, z, radius. */
     fun headPlace(): FloatArray? {
         val head = headBall ?: return null
@@ -504,12 +510,10 @@ internal class MountedWorld(
                         for ((bi, pair) in bands.withIndex()) {
                             val (sliced, window) = pair
                             val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + bi, isDynamic = false)
-                            standsAt["b_${idx}_r${bi}_Ink"] = meanRadius(sliced)
                             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_r$bi", parent, texture, sampler, bloomWindow = window)
                             queue += measured()
                         }
                     } else {
-                        standsAt["b_${idx}_Ink"] = meanRadius(bands[0].first)
                         PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler, bloomWindow = bands[0].second)
                         queue += measured()
                     }
@@ -1007,27 +1011,15 @@ internal class MountedWorld(
         return FadingInk(batch, entity, material)
     }
 
-    /**
-     * What cannot move trembles in its place as the roar gets there, and is then exactly where it was. The ground, the
-     * ridges, the sky and the person's own things stand still.
-     */
+    /** The grass lies down before the roar as it gets there. Stones, signs and all that cannot move stand still. */
     private fun shake(timeSec: Float) {
         val on = roar.active(timeSec)
         if (!on && !roaring) return
         roaring = on
-        lifeFx.toss(roar, timeSec)
-        val down = { x: Float, z: Float -> FLATTEN * roar.push(hypot(x - roar.x, z - roar.z), timeSec) }
+        lifeFx.toss(roar, timeSec, personHead, grass = carpet != null)
+        val down = { x: Float, z: Float -> FLATTEN * roar.push(x, z, timeSec) }
         carpet?.press(down)
         for ((b, meta) in fieldMetas) if (b.layer == PaintLayer.NEAR || b.layer == PaintLayer.MIDDLE) meta.press(b, down)
-        val off = hypot(roar.x, roar.z)
-        for (b in group.batches) {
-            val at = standsAt[b.inkEntity.getName()] ?: continue
-            val distance = kotlin.math.abs(at - off)
-            val place = Vector3(roar.tremble(distance, timeSec, 0f), 0f, roar.tremble(distance, timeSec, 1.9f))
-            PaintedBatchRenderer.setTransform(b.inkEntity, pos = place)
-            PaintedBatchRenderer.setTransform(b.colorEntity, pos = place)
-            b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = place) }
-        }
     }
 
     private fun stillTheRoar() {
@@ -1069,7 +1061,7 @@ internal class MountedWorld(
      */
     private fun shineShare(layer: PaintLayer) = when (layer) {
         PaintLayer.SCULPTURE -> BEING_SHINE
-        PaintLayer.NEAR -> 0.5f
+        PaintLayer.NEAR -> 0.7f
         PaintLayer.MIDDLE -> 0.3f
         PaintLayer.RIDGES -> 0.1f
     }
@@ -1153,8 +1145,9 @@ internal class MountedWorld(
         if (dt > 0f) airField.advance(dt)
         if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
             lastCurrentUpdateSec = timeSec
+            // The plants that bend lean the way the call goes.
             val gust = airField.sampleAt(0f, 0f) +
-                roar.push(hypot(roar.x, roar.z), timeSec) * if (roar.x > 0f) -ROAR_LEAN else ROAR_LEAN
+                roar.push(roar.x + roar.dirX * ROAR_LEAN_AT, roar.z + roar.dirZ * ROAR_LEAN_AT, timeSec) * roar.dirX * ROAR_LEAN
             for ((layer, c) in currents) {
                 val layerScale = if (layer == PaintLayer.NEAR) 1f else 0.65f
                 c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm, gustShare = gust * layerScale)
@@ -1265,7 +1258,7 @@ internal class MountedWorld(
             airField.pulse(life.offsetX, life.offsetZ, strength = (0.42f + life.lastCallGainScale * 0.58f).coerceIn(0.25f, 1.0f), durationSec = 0.85f, freqHz = 3.8f)
             if (standing) roar.call(
                 life.voice.family, maxOf(life.size, 2f * subjectRadius * life.scale), life.lastCallGainScale,
-                life.offsetX, life.offsetZ, headPlace(), head, timeSec,
+                life.offsetX, life.offsetZ, headPlace(), head, timeSec, facing(),
             )
             if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
                 onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
@@ -1507,11 +1500,13 @@ internal class MountedWorld(
 
     companion object {
         private const val BEING_SHINE = 0.45f
-        private const val CARPET_SHINE = 0.5f
+        private const val CARPET_SHINE = 0.85f
         private const val GROUND_SHINE = 0.5f
         /** A roar's push this many times over lays the grass flat. */
         private const val FLATTEN = 1.6f
         private const val ROAR_LEAN = 0.12f
+        /** Metres before the mouth where the lean of the bending plants is read. */
+        private const val ROAR_LEAN_AT = 5f
         private const val WARM_STEPS = 20
         /** The step over which the speed along a path is measured. */
         private const val PATH_DT = 0.05f

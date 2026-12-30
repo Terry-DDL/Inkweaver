@@ -67,27 +67,15 @@ class LifeWorldFxTest {
     }
 
     @Test
-    fun theRoarReachesNearThingsFirstAndLeavesNothingDisplaced() {
+    fun theRoarReachesNearThingsFirstAndPassesOn() {
         val wave = RoarWave()
         wave.start(0f, 0f, 1f, nowSec = 10f)
         val there = 10f + 2f / RoarWave.SPEED + 0.1f
         assertTrue(wave.push(2f, there) > 0f)
         assertEquals(0f, wave.push(12f, there), 0f)
-        var t = 10f
-        var moved = 0f
-        while (t < 13f) {
-            for (d in listOf(0f, 5f, 12f)) {
-                val off = hypot(wave.tremble(d, t, 0f), wave.tremble(d, t, 1.9f))
-                assertTrue("moved $off m", off <= 0.03f)
-                moved = maxOf(moved, off)
-                if (t > 10f + RoarWave.SECONDS) assertEquals(0f, off, 0f)
-            }
-            t += 1f / 90f
-        }
-        assertTrue(moved > 0.005f)
-        wave.start(0f, 0f, 1f, nowSec = 20f)
+        assertEquals(0f, wave.push(2f, 10f + RoarWave.SECONDS + 0.1f), 0f)
         wave.clear()
-        assertEquals(0f, wave.tremble(0f, 20.2f, 0f), 0f)
+        assertEquals(0f, wave.push(0f, 2f, there), 0f)
     }
 
     @Test
@@ -320,8 +308,9 @@ class LifeWorldFxTest {
             val wave = RoarWave()
             // The person stands somewhere else than where the head points.
             assertTrue(wave.call(VoiceFamily.ROAR, 2f, 1f, 0f, 0f, head, floatArrayOf(9f, 1.6f, -9f), 2f))
-            assertEquals(head[0], wave.x, 0f)
-            assertEquals(head[2], wave.z, 0f)
+            // The mouth is on the person's side of the head, within the head.
+            assertTrue(hypot(wave.x - head[0], wave.z - head[2]) <= head[3])
+            assertTrue((wave.x - head[0]) * (9f - head[0]) + (wave.z - head[2]) * (-9f - head[2]) > 0f)
             val near = 1f + random.nextFloat() * 4f
             val far = near + 4f + random.nextFloat() * 6f
             fun firstAt(distance: Float) = (0..300).map { 2f + it * 0.01f }.first { wave.push(distance, it) > 0.02f }
@@ -366,6 +355,84 @@ class LifeWorldFxTest {
                 assertTrue("$seen at $seconds", seen >= 300)
                 seconds += 0.5f
             }
+        }
+    }
+
+    /** A great call from a random place in a random direction. */
+    private fun anyRoar(random: Random): RoarWave {
+        val turn = random.nextFloat() * 6.2831855f
+        val facing = floatArrayOf(cos(turn), sin(turn))
+        val head = floatArrayOf(random.nextFloat() * 6f - 3f, 0.3f + random.nextFloat() * 3f, random.nextFloat() * 6f - 3f, 0.15f + random.nextFloat())
+        return RoarWave().apply { assertTrue(call(VoiceFamily.ROAR, 0.5f + random.nextFloat() * 3f, 1f, 0f, 0f, head, null, 2f, facing)) }
+    }
+
+    @Test fun `no dust and no torn grass goes behind the mouth, and it is there within a tenth of a second`() {
+        val random = Random(seed.value)
+        repeat(30) {
+            val wave = anyRoar(random)
+            for (blade in listOf(false, true)) {
+                val shreds = GustShreds(110, random.nextInt(), blade)
+                for (age in floatArrayOf(0.1f, 0.4f, 0.8f, 1.2f, 2f)) {
+                    shreds.at(wave, 2f + age, random.nextFloat() * 10f - 5f, 1.6f, 7f)
+                    var seen = 0
+                    for (n in 0 until shreds.count) {
+                        val o = n * GustShreds.VERTICES * 3
+                        val p = shreds.positions
+                        if (p[o] == 0f && p[o + 1] == 0f && p[o + 2] == 0f) continue
+                        seen++
+                        for (k in 0 until GustShreds.VERTICES) {
+                            val at = o + k * 3
+                            val ahead = (p[at] - wave.x) * wave.dirX + (p[at + 2] - wave.z) * wave.dirZ
+                            assertTrue("$ahead m at $age, seed ${seed.value}", ahead > -0.4f)
+                        }
+                    }
+                    assertTrue("$seen shreds at $age", seen > shreds.count / 2)
+                }
+            }
+        }
+    }
+
+    @Test fun `the roar is a fan before the mouth and not a ring`() {
+        val random = Random(seed.value)
+        repeat(30) {
+            val wave = anyRoar(random)
+            val far = 1f + random.nextFloat() * 6f
+            val now = 2f + far / RoarWave.SPEED + 0.1f
+            fun at(degrees: Float): Float {
+                val a = degrees * 0.017453292f
+                val x = wave.x + (wave.dirX * cos(a) + wave.dirZ * sin(a)) * far
+                val z = wave.z + (wave.dirZ * cos(a) - wave.dirX * sin(a)) * far
+                return wave.push(x, z, now)
+            }
+            assertTrue(at(0f) > 0f)
+            assertTrue(at(70f) > 0f && at(-70f) > 0f)
+            for (behind in floatArrayOf(110f, 150f, 180f, -110f, -150f)) assertEquals(0f, at(behind), 0f)
+        }
+    }
+
+    @Test fun `a companion roars from its own head, whatever side the person is on`() {
+        val random = Random(seed.value)
+        repeat(30) {
+            val turn = random.nextFloat() * 6.2831855f
+            val yaw = random.nextFloat() * 6.2831855f
+            val facing = RoarWave.turned(turn, yaw)
+            val head = floatArrayOf(random.nextFloat() * 8f - 4f, 1f, random.nextFloat() * 8f - 4f, 0.4f)
+            fun roar(person: FloatArray) = RoarWave().apply { call(VoiceFamily.ROAR, 1.5f, 1f, 9f, 9f, head, person, 0f, facing) }
+            val one = roar(floatArrayOf(10f, 1.6f, 0f))
+            val other = roar(floatArrayOf(-10f, 1.6f, 0f))
+            assertEquals(one.x, other.x, 0f)
+            assertEquals(one.z, other.z, 0f)
+            assertEquals(facing[0], one.dirX, 1e-4f)
+            assertTrue(hypot(one.x - head[0], one.z - head[2]) <= head[3])
+        }
+    }
+
+    @Test fun `every colour the shine touched is white again when it has gone`() {
+        val random = Random(seed.value)
+        repeat(30) {
+            val colour = LifeWorldFx.shineColour(floatArrayOf(random.nextFloat(), random.nextFloat(), random.nextFloat()))
+            val gone = LifeWorldFx.shineStrength(LifeWorldFx.SHINE_SECONDS, random.nextFloat())
+            assertTrue(LifeWorldFx.shineTint(colour, gone * random.nextFloat()).all { it == 1f })
         }
     }
 }
