@@ -465,9 +465,9 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private fun sceneBuffer(): AwakeBuffer {
         if (strokes.isEmpty()) return AwakeBuffer(0, IntArray(0))
         val indices = ArrayList<Int>()
-        fun sheet(first: Int, columns: Int, rows: Int, upper: Int) {
+        /** Quads between [rows] rows from [upper] on, of columns that have [per] points each. */
+        fun sheet(first: Int, columns: Int, per: Int, rows: Int, upper: Int) {
             for (c in 0 until columns - 1) for (row in upper until upper + rows - 1) {
-                val per = if (columns == COLUMNS) ROWS else RIDGE_ROWS
                 val a = first + c * per + row
                 indices += a; indices += a + 1; indices += a + per + 1
                 indices += a; indices += a + per + 1; indices += a + per
@@ -476,10 +476,10 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         for (k in ridges.indices.reversed()) {
             val first = 3 * THREAD_POINTS + k * RIDGE_POINTS
             // Its veil, then its line over it.
-            sheet(first, RIDGE_COLUMNS, 2, 2)
-            sheet(first, RIDGE_COLUMNS, 2, 0)
+            sheet(first, RIDGE_COLUMNS, RIDGE_ROWS, 2, 2)
+            sheet(first, RIDGE_COLUMNS, RIDGE_ROWS, 2, 0)
         }
-        for (t in 0 until 3) sheet(t * THREAD_POINTS, COLUMNS, ROWS, 0)
+        for (t in 0 until 3) sheet(t * THREAD_POINTS, COLUMNS, ROWS, ROWS, 0)
         return AwakeBuffer(3 * THREAD_POINTS + ridges.size * RIDGE_POINTS, indices.toIntArray())
     }
 

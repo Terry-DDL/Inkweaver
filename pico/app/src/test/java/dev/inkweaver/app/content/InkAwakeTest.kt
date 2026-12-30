@@ -587,4 +587,21 @@ class InkAwakeTest {
             }
         }
     }
+
+    @Test
+    fun noTriangleOfAThreadOrHillReachesAcrossThePicture() = eachDrawing { shape, said ->
+        for (s in floatArrayOf(9f, 18f, 45f)) {
+            shape.write(AwakeTime(s))
+            val at = shape.threads.positions
+            for (k in shape.threads.indices.indices step 3) {
+                val corners = IntArray(3) { shape.threads.indices[k + it] }
+                if (corners.all { shape.threads.colors[it * 4 + 3] == 0f }) continue
+                for (e in 0..2) {
+                    val a = corners[e]; val b = corners[(e + 1) % 3]
+                    val long = hypot(at[a * 3] - at[b * 3], at[a * 3 + 1] - at[b * 3 + 1])
+                    assertTrue("a triangle reaches $long at $s, $said", long < 0.16f)
+                }
+            }
+        }
+    }
 }
