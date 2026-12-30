@@ -14,6 +14,9 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
 import dev.inkweaver.app.form.SignCover
+import dev.inkweaver.app.form.SignHold
+import dev.inkweaver.app.form.SignShift
+import dev.inkweaver.app.form.ChoiceSignClear
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.SignFollow
@@ -65,6 +68,7 @@ import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.pointedAt
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.unit
+import kotlin.math.exp
 
 /** Which brush a hand may hold: the desk's, or the long one out of the stone's pot. */
 internal enum class Brush { DESK, STONE }
@@ -466,20 +470,58 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     val onScreen: Boolean get() = out != null || signs.visible
 
     private var under = -1
+    private var aim: HandRay? = null
+    private var held: Held? = null
 
-    /** The ray rests on a sign that is out. Such a sign wins over whatever else a tap lands on. */
-    val onSign: Boolean get() = out != null && under >= 0
+    /** The sign that was pressed, of the signs that were out then. */
+    private class Held(val of: Out, val index: Int, val hold: SignHold)
+
+    /** The press that is down, or was last, is a sign's: nothing else may answer it. */
+    var pressed = false
+        private set
+
+    /** A press begins. The sign the ray rests on is held until the release. */
+    fun press() {
+        held = null
+        pressed = false
+        val o = out ?: return
+        val ray = aim ?: return
+        val sign = o.layout.places.getOrNull(under) ?: return
+        held = Held(o, under, SignHold(ray.origin.sign(), ray.direction.sign(), o.follow.toStage(sign.center)))
+        pressed = true
+    }
+
+    /** The press on [on] ends. True when its sign was taken: not when the ray has gone clearly away from it. */
+    fun release(on: String): Boolean {
+        val h = held ?: return false
+        held = null
+        val ray = aim
+        if (h.of !== out || (ray != null && !h.hold.stays(ray.origin.sign(), ray.direction.sign()))) {
+            Log.i(TAG, "sign let go (press on $on)")
+            return false
+        }
+        return take(h.index, "press on $on")
+    }
 
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
     fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean, cover: SignCover? = null) {
+        aim = ray
         placed?.let { p ->
             val thing = things.firstOrNull { it.key == p.thing.key } ?: return@let
             p.thing = thing
             p.follow.step(anchor(thing, eye).top.sign(), eye.sign(), dt)
+            // Softly out from behind the cover; a held sign stays where it is.
+            if (held == null) {
+                val want = clear(p, eye, cover)
+                val k = 1f - exp(-dt / CLEAR_SOFT_SEC)
+                val now = p.follow.shift
+                p.follow.shift(SignShift(now.right + (want.right - now.right) * k, now.up + (want.up - now.up) * k))
+            }
             signs.carry(p.follow)
         }
-        val among = ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
+        // While a sign is held its signs stay, wherever the ray slides.
+        val among = held != null || ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
         val shown = turn.step(nowMs, ray, eye, things, among, blocked)
         val had = out
         if (shown == null) {
@@ -488,10 +530,11 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             val seen = anchor(shown, eye)
             // The same numbers the signs are placed by.
             val words = signOrder(shown.choices).map { it.word }
-            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm, cover)
+            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
             val follow = SignFollow(eye.sign(), seen.top.sign())
             out = Out(shown, layout, SignRoom(eye, seen, layout), follow).also { placed = it }
             signs.show(layout)
+            follow.shift(clear(checkNotNull(out), eye, cover))
             signs.carry(follow)
             layPanes(layout)
             Log.i(TAG, "signs ${words.joinToString()}")
@@ -506,15 +549,23 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         if (!onScreen) placed = null
     }
 
-    /** A click that landed on [on]. On a pane, its sign is taken; else the sign the ray rests on. */
-    fun tap(entity: Entity?, on: String) {
-        val o = out ?: return
+    /** A click on a pane whose press held no sign, as of a touching hand: the pane's sign is taken. */
+    fun tap(entity: Entity?) {
         val pane = panes.entities.indexOf(entity)
-        val choice = signOrder(o.thing.choices).getOrNull(if (pane >= 0) pane else under) ?: return
-        Log.i(TAG, "sign taken: ${choice.word} (tap on ${if (pane >= 0) "its pane" else on})")
+        if (pane >= 0) take(pane, "tap on its pane")
+    }
+
+    private fun take(index: Int, how: String): Boolean {
+        val o = out ?: return false
+        val choice = signOrder(o.thing.choices).getOrNull(index) ?: return false
+        Log.i(TAG, "sign taken: ${choice.word} ($how)")
         turn.take(o.thing, choice)
         away()
+        return true
     }
+
+    private fun clear(o: Out, eye: P3, cover: SignCover?) =
+        ChoiceSignClear.shift(o.layout, eye.sign(), o.follow.ahead, cover, o.follow.shift, o.follow::stage)
 
     fun clear() {
         turn.clear()
@@ -524,6 +575,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private fun away() {
         out = null
         under = -1
+        held = null
         signs.hide()
         panes.setEnabled(false)
     }
@@ -555,5 +607,6 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private companion object {
         const val TAG = "InkweaverHands"
         const val PANE_THICK_M = 0.02f
+        const val CLEAR_SOFT_SEC = 0.2f
     }
 }

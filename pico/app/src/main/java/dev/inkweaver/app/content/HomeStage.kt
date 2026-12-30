@@ -655,20 +655,15 @@ fun HomeStage(
         // rests on a sign is the sign's, and none of the places below hears it.
         val signFirst = Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
-                var forSign = false
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.type == PointerEventType.Press) {
-                        forSign = choosing[0]?.onSign == true
-                        Log.i(TAG, "press on the rock's panel, on a sign: $forSign")
+                    if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
+                        choosing[0]?.press()
+                        Log.i(TAG, "press on the rock's panel, on a sign: ${choosing[0]?.pressed == true}")
                     }
-                    if (!forSign) continue
+                    if (choosing[0]?.pressed != true) continue
                     event.changes.forEach { it.consume() }
-                    if (event.type == PointerEventType.Release) {
-                        forSign = false
-                        choosing[0]?.tap(null, "the rock's panel")
-                        learned.did(Step.HAND)
-                    }
+                    if (event.type == PointerEventType.Release && choosing[0]?.release("the rock's panel") == true) learned.did(Step.HAND)
                 }
             }
         }
@@ -1214,16 +1209,22 @@ fun HomeStage(
                         val event = awaitPointerEvent()
                         // One owner for each press, from the first finger down to the last one up.
                         if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
-                            press.down(handTouching(event.changes.first { it.pressed }.interactionKindExtra))
+                            val hand = handTouching(event.changes.first { it.pressed }.interactionKindExtra)
+                            press.down(hand)
+                            // A sign under the ray is held from here; a touching hand has no ray to hold it with.
+                            if (hand == null) choosing[0]?.press()
                         }
-                        if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) press.up()
+                        if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) {
+                            press.up()
+                            if (choosing[0]?.release("the world") == true) learned.did(Step.HAND)
+                        }
                         // With the brush in the hand a drag draws, and neither strokes nor points.
                         if (brush.held) continue
                         // Held down and moving over the being strokes it.
                         val drag = event.changes.firstOrNull { it.pressed && it.interactionKindExtra != InteractionKindExtra.Unknown }
                         val nowMs = SystemClock.elapsedRealtime()
                         if (event.type == PointerEventType.Press) strokedMs = nowMs
-                        if (event.type == PointerEventType.Move && drag != null && nowMs - strokedMs >= STROKE_EVERY_MS) {
+                        if (event.type == PointerEventType.Move && drag != null && choosing[0]?.pressed != true && nowMs - strokedMs >= STROKE_EVERY_MS) {
                             val p = drag.position3d()
                             subjectLocalOf(viewContent.value, worldController, stageOff(), Vector3(p.x, p.y, p.z))?.let {
                                 if (worldController.stroke(it, moverTimeSec)) { strokedMs = nowMs; press.claim(PressFor.STROKE) }
@@ -1283,9 +1284,9 @@ fun HomeStage(
                         }
                         return@detectSpatialTapGesture
                     }
-                    choosing[0]?.takeIf { it.owns(tap.targetEntity) || it.onSign }?.let { choice ->
-                        choice.tap(tap.targetEntity, tap.targetEntity?.getName() ?: "nothing")
-                        learned.did(Step.HAND)
+                    // A press on a sign is answered at its release; a pane never lets the tap through.
+                    choosing[0]?.takeIf { it.pressed || it.owns(tap.targetEntity) }?.let { choice ->
+                        if (!choice.pressed) { choice.tap(tap.targetEntity); learned.did(Step.HAND) }
                         return@detectSpatialTapGesture
                     }
                     if (tap.targetEntity?.getName() == GroundLine.PAD) return@detectSpatialTapGesture

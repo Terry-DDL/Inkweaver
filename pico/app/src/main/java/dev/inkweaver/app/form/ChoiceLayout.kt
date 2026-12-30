@@ -73,6 +73,101 @@ internal fun SignPlace.signArea(): SignArea {
     return SignArea(halfW * k, -(glyphH * 0.5f + wordGap + wordH) * k, glyphH * 0.5f * k)
 }
 
+/**
+ * A sign held from the press to the release (IW-556): where the ray aimed when it pressed. It stays the sign's while the
+ * ray still aims there, give or take the size of a sign.
+ */
+internal class SignHold(origin: SignV, direction: SignV, sign: SignV) {
+    private val aimed = origin + signNorm(direction) * signLen(sign - origin)
+
+    fun stays(origin: SignV, direction: SignV): Boolean =
+        signDot(signNorm(aimed - origin), signNorm(direction)) >= cos(SLIP_DEGREES * PI.toFloat() / 180f)
+
+    companion object {
+        const val SLIP_DEGREES = ChoiceSignLayout.SIGN_DEGREES * ChoiceSignLayout.HOVER_SCALE
+    }
+}
+
+/** How far the signs are turned about the eye from their usual place: to the right and up, in radians. */
+internal data class SignShift(val right: Float, val up: Float) {
+    companion object {
+        val NONE = SignShift(0f, 0f)
+    }
+}
+
+/**
+ * Where the signs have to go so that none lies behind a cover, as the eye sees both now (IW-556): up while there is
+ * height, else to a side, all of them together. A cover beyond the signs counts for nothing.
+ */
+internal object ChoiceSignClear {
+    const val MOST_UP_DEGREES = 34f
+    private const val SPARE = 0.01f
+    /** The way taken is kept while it is not much longer than the shortest, so that the signs do not go to and fro. */
+    private const val KEEP = 1.6f
+
+    private class Box(val left: Float, val right: Float, val low: Float, val high: Float, val far: Float)
+
+    /** [stage] says where a point of [layout] stands when the signs are turned so; [ahead] is the way to their thing. */
+    fun shift(
+        layout: SignLayout, eye: SignV, ahead: SignV, cover: SignCover?, was: SignShift, stage: (SignV, SignShift) -> SignV,
+    ): SignShift {
+        if (cover == null || layout.places.isEmpty()) return SignShift.NONE
+        val forward = signNorm(SignV(ahead.x, 0f, ahead.z))
+        val side = signNorm(signCross(forward, SignV(0f, 1f, 0f)))
+        fun box(points: List<SignV>): Box {
+            var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE; var low = Float.MAX_VALUE; var high = -Float.MAX_VALUE
+            var far = 0f
+            for (p in points) {
+                val v = p - eye
+                val f = signDot(v, forward)
+                val s = signDot(v, side)
+                val az = atan2(s, f)
+                val el = atan2(v.y, hypot(f, s))
+                left = minOf(left, az); right = maxOf(right, az); low = minOf(low, el); high = maxOf(high, el)
+                far += signLen(v) / points.size
+            }
+            return Box(left, right, low, high, far)
+        }
+        val across = signNorm(signCross(signNorm(cover.middle - eye), SignV(0f, 1f, 0f))) * cover.halfWide
+        val tall = SignV(0f, cover.halfHigh, 0f)
+        // With the middles of the edges: seen from the eye the top one stands higher than its corners.
+        val hide = box(listOf(-1f, 0f, 1f).flatMap { x -> listOf(-1f, 1f).map { y -> cover.middle + across * x + tall * y } })
+        fun boxes(by: SignShift) = layout.places.map { sign ->
+            val area = sign.signArea()
+            box(listOf(-area.halfW, 0f, area.halfW).flatMap { x ->
+                listOf(area.bottom, area.top).map { y -> stage(sign.center + sign.right * x + sign.up * y, by) }
+            })
+        }
+        fun hidden(by: SignShift) = boxes(by).filter {
+            it.far > hide.far && it.left < hide.right && it.right > hide.left && it.low < hide.high && it.high > hide.low
+        }
+        if (hidden(SignShift.NONE).isEmpty()) return SignShift.NONE
+
+        /* One way out: its angle grown until no sign is left behind the cover; null where that way does not lead out. */
+        fun way(turned: (Float) -> SignShift, need: (Box) -> Float): Pair<SignShift, Float>? {
+            var angle = 0f
+            repeat(6) {
+                val still = hidden(turned(angle))
+                if (still.isEmpty()) return turned(angle) to angle
+                angle += still.maxOf(need) + SPARE
+            }
+            return null
+        }
+        val up = way({ SignShift(0f, it) }, { hide.high - it.low })
+            ?.takeIf { (by, _) -> boxes(by).all { it.high <= MOST_UP_DEGREES * PI.toFloat() / 180f } }
+        val right = way({ SignShift(it, 0f) }, { hide.right - it.left })
+        val left = way({ SignShift(-it, 0f) }, { it.right - hide.left })
+        // Height first; a side only where the height is not enough.
+        val best = up ?: listOfNotNull(left, right).minByOrNull { it.second } ?: return was
+        val kept = when {
+            was.right > 0f -> right
+            was.right < 0f -> left
+            else -> null
+        }
+        return if (kept != null && kept.second <= best.second * KEEP) kept.first else best.first
+    }
+}
+
 /** The order the signs stand in, left to right: the call to come is on the left, the others keep their places. */
 internal fun signOrder(choices: List<Choice>): List<Choice> {
     val shown = choices.take(3).toMutableList()
@@ -107,9 +202,7 @@ internal object ChoiceSignLayout {
     private const val ARC_HALF = 0.014f
     private const val ARC_STEPS = 48
 
-    fun places(
-        words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float, cover: SignCover? = null,
-    ): SignLayout {
+    fun places(words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float): SignLayout {
         val shown = words.take(3).filter { it.isNotEmpty() }
         if (shown.isEmpty() || halfWidth.isNaN()) return SignLayout(emptyList(), emptyList(), 0f, SignV(0f, 0f, 1f))
         val look = lookOf(top, eye)
@@ -162,16 +255,6 @@ internal object ChoiceSignLayout {
                 xs = if (n == 3) floatArrayOf(-span, 0f, span) else floatArrayOf(-span, span)
                 ys = FloatArray(n) { if (n == 3 && it == 1) yOuter + rise else yOuter }
             }
-            if (cover != null) {
-                // The signs rise together until none of those beside the cover reaches down into it.
-                val highest = eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f
-                val lift = (0 until n).maxOf { liftOver(cover, look, eye, h, xs[it], ys[it], halves[it], stack) }
-                if (lift > 0f) {
-                    ys = FloatArray(n) { minOf(ys[it] + lift, maxOf(highest, ys[it])) }
-                    yOuter = ys[0]
-                    if (n == 3) rise = (ys[1] - ys[0]).coerceAtLeast(0f)
-                }
-            }
             far = (0 until n).maxOf { signLen(at(look, eye, h, xs[it], ys[it]) - eye) }.coerceAtLeast(h)
         }
         val places = shown.mapIndexed { i, word ->
@@ -217,19 +300,6 @@ internal object ChoiceSignLayout {
         }
         val mid = places[places.size / 2]
         return SignLayout(places, arc, mid.glyphH * ARC_HALF, signNorm(eye - mid.center))
-    }
-
-    /** How far a sign at [x], [y] of the plane must rise to stand over [cover] as the eye sees both; 0 if it is clear. */
-    private fun liftOver(cover: SignCover, look: Look, eye: SignV, h: Float, x: Float, y: Float, half: Float, below: Float): Float {
-        val to = cover.middle - eye
-        val ahead = signDot(to, look.ahead)
-        // What is behind the visitor hides nothing.
-        if (ahead <= 0.05f) return 0f
-        // The cover as the signs' plane has it.
-        val k = h / ahead
-        if (kotlin.math.abs(x - signDot(to, look.right) * k) >= (half + cover.halfWide * k) * HOVER_SCALE) return 0f
-        val top = eye.y + (to.y + cover.halfHigh) * k
-        return (top + below * HOVER_SCALE - y).coerceAtLeast(0f)
     }
 
     /** Index of the sign under [at], or -1. Left to right, the order of the words. */
@@ -351,6 +421,13 @@ internal class SignFollow(private val eye0: SignV, private val anchor0: SignV) {
     private var eye = eye0
     private val back0 = heading(anchor0 - eye0).let { floatArrayOf(-it[0], -it[1], -it[2], it[3]) }
 
+    private var base = floatArrayOf(0f, 0f, 0f, 1f)
+    /** How far the signs are turned away from their usual place. */
+    var shift = SignShift.NONE
+        private set
+    /** The way to the thing. */
+    val ahead: SignV get() = at - eye
+
     /** How the built picture is turned (x, y, z, w) and how large it is made. */
     var turn = floatArrayOf(0f, 0f, 0f, 1f)
         private set
@@ -367,9 +444,28 @@ internal class SignFollow(private val eye0: SignV, private val anchor0: SignV) {
         val far = signLen(behind)
         if (far > MOST_BEHIND_M) at = anchor - behind * (MOST_BEHIND_M / far)
         eye = eyeNow
-        turn = times(heading(at - eye), back0)
+        base = times(heading(at - eye), back0)
         scale = (signLen(at - eye) / signLen(anchor0 - eye0).coerceAtLeast(1e-3f)).coerceAtLeast(1e-3f)
+        shift(shift)
+    }
+
+    fun shift(by: SignShift) {
+        shift = by
+        turn = turned(by)
         origin = toStage(SignV(0f, 0f, 0f))
+    }
+
+    /** Where [built] would stand with the signs turned [by]. */
+    fun stage(built: SignV, by: SignShift): SignV = eye + signRotate(turned(by), built - eye0) * scale
+
+    private fun turned(by: SignShift): FloatArray {
+        if (by == SignShift.NONE) return base
+        val flat = signNorm(SignV(ahead.x, 0f, ahead.z))
+        val side = signNorm(signCross(flat, SignV(0f, 1f, 0f)))
+        val s = sin(by.up / 2f)
+        val raise = floatArrayOf(side.x * s, side.y * s, side.z * s, cos(by.up / 2f))
+        val swing = floatArrayOf(0f, sin(-by.right / 2f), 0f, cos(by.right / 2f))
+        return times(swing, times(raise, base))
     }
 
     fun toStage(built: SignV): SignV = eye + signRotate(turn, built - eye0) * scale
