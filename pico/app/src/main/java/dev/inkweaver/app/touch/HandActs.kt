@@ -413,9 +413,11 @@ internal class HandThing(
     val being: Boolean = false,
     /** Whether what was last chosen for it still runs. */
     val busy: () -> Boolean = { false },
+    /** Told in every frame that its signs are out, and once when they go: it stays where it is meanwhile. */
+    val hold: (Boolean) -> Unit = {},
 ) {
     /** The same thing with its corners told in other metres. */
-    fun at(corners: List<P3>) = HandThing(key, corners, choices, play, being, busy)
+    fun at(corners: List<P3>) = HandThing(key, corners, choices, play, being, busy, hold)
 }
 
 /** The corners of a box at rest, made [scale] times as large, turned by [yaw] and put at [x], [y], [z]. */
@@ -571,8 +573,6 @@ internal class SignTurn {
     private val rest = HandRest()
     private val acting = HashSet<Any>()
     private var out: Any? = null
-    private var waitAt = 0L
-    private var waitUntil = 0L
 
     /** The thing whose signs are to be out. [among] says that the hand is on those signs or the way to them. */
     fun step(nowMs: Long, ray: HandRay?, eye: P3, things: List<HandThing>, among: Boolean, blocked: Boolean): HandThing? {
@@ -585,19 +585,8 @@ internal class SignTurn {
             .minByOrNull { it.first }?.second
         val key = rest.step(nowMs, under?.key, among, blocked)
         val shown = free.firstOrNull { it.key == key }
-        if (shown != null && shown.key != out) {
-            waitAt = nowMs
-            waitUntil = nowMs + WAIT_FOR_MS
-        }
         out = shown?.key
         return shown
-    }
-
-    /** Whether to tell the thing with the signs to stand still now; after [WAIT_FOR_MS] it goes on living. */
-    fun wait(nowMs: Long, everyMs: Long): Boolean {
-        if (out == null || nowMs < waitAt || nowMs >= waitUntil) return false
-        waitAt = nowMs + everyMs
-        return true
     }
 
     /** A sign of [thing] was taken: it does that, and is left to it until it is over. */
@@ -629,6 +618,5 @@ internal class SignTurn {
         const val FAR_M = 6f
         /** A being this far off has gone away. Where it stands at first, and wherever a hand finds it nearby, it has signs. */
         const val REACH_M = 15f
-        const val WAIT_FOR_MS = 12_000L
     }
 }

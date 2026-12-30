@@ -1,5 +1,9 @@
 package dev.inkweaver.app.content
 
+import kotlin.math.roundToInt
+import kotlin.math.hypot
+import kotlin.math.atan2
+import kotlin.math.acos
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Quat
 import dev.inkweaver.app.form.ChoiceSignLayout
@@ -13,8 +17,6 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
-import dev.inkweaver.app.form.LifeAction
-import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.SignFollow
 import dev.inkweaver.app.form.ChoiceWordFont
 import dev.inkweaver.app.form.signArea
@@ -432,9 +434,6 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 }
 
-/** A step that only waits, said again every [STILL_EVERY_MS], before it has run out, while the signs are out. */
-internal val STILL = Choice("Wait", step = LifeStep(LifeAction.WAIT, secs = 1.5f))
-internal const val STILL_EVERY_MS = 1_000L
 
 /** The same ray where the signs were made, for they have been carried from there (IW-474). */
 internal fun HandRay.built(follow: SignFollow): HandRay {
@@ -468,11 +467,17 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
 
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
-    fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
+    /** [keepOut] are balls no sign is put on: a middle and a radius. */
+    fun frame(
+        nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean,
+        keepOut: List<Pair<P3, Float>> = emptyList(),
+    ) {
         placed?.let { p ->
             val thing = things.firstOrNull { it.key == p.thing.key } ?: return@let
             p.thing = thing
-            p.follow.step(anchor(thing, eye).top.sign(), eye.sign(), dt)
+            // A thing that waits breathes and beats its wings; its signs do not move with that.
+            val slack = (p.layout.places.firstOrNull()?.glyphH ?: 0f) * STILL_WITHIN
+            p.follow.step(anchor(thing, eye).top.sign(), eye.sign(), dt, slack)
             signs.carry(p.follow)
         }
         val among = ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
@@ -481,20 +486,33 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         if (shown == null) {
             if (had != null) away()
         } else if (had == null || had.thing.key != shown.key) {
+            had?.thing?.hold?.invoke(false)
             val seen = anchor(shown, eye)
             // The same numbers the signs are placed by.
             val words = signOrder(shown.choices).map { it.word }
-            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
+            // How far the far corners of its box stand above its middle top, seen from here.
+            val over = shown.corners.maxOf { rise(it, eye) } - rise(seen.top, eye)
+            val layout = ChoiceSignLayout.places(
+                words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm,
+                over, keepOut.map { it.first.sign() to it.second },
+            )
             val follow = SignFollow(eye.sign(), seen.top.sign())
             out = Out(shown, layout, SignRoom(eye, seen, layout), follow).also { placed = it }
             signs.show(layout)
             signs.carry(follow)
             layPanes(layout)
             Log.i(TAG, "signs ${words.joinToString()}")
+            measure = Measure(nowMs, seen.top, signsMiddle(out!!, eye))
         }
         val now = out
-        // So that one can choose, it does not set out for somewhere else while its signs are new.
-        if (now != null && turn.wait(nowMs, STILL_EVERY_MS)) now.thing.play(STILL)
+        // While its signs are out it stays where it is, so that they stand still and can be taken.
+        now?.thing?.hold?.invoke(true)
+        measure?.takeIf { nowMs - it.ms >= MEASURE_MS }?.let { m ->
+            measure = null
+            if (now == null) return@let
+            Log.i(TAG, "signs after ${MEASURE_MS} ms: signs moved ${degrees(eye, m.signs, signsMiddle(now, eye))} deg, " +
+                "thing ${degrees(eye, m.top, anchor(now.thing, eye).top)} deg")
+        }
         val on = if (ray == null || now == null) -1 else ray.built(now.follow).signUnder(now.layout)
         signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
         signs.advance(dt)
@@ -522,7 +540,25 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         away()
     }
 
+    private fun rise(at: P3, eye: P3) = atan2(at.y - eye.y, hypot(at.x - eye.x, at.z - eye.z))
+
+    private class Measure(val ms: Long, val top: P3, val signs: P3)
+    private var measure: Measure? = null
+
+    private fun signsMiddle(o: Out, eye: P3): P3 {
+        val at = o.layout.places.getOrNull(o.layout.places.size / 2)?.center ?: return eye
+        val now = o.follow.toStage(at)
+        return P3(now.x, now.y, now.z)
+    }
+
+    private fun degrees(eye: P3, a: P3, b: P3): Int {
+        val u = (a - eye).unit() ?: return 0
+        val v = (b - eye).unit() ?: return 0
+        return Math.toDegrees(acos(u.dot(v).coerceIn(-1f, 1f)).toDouble()).roundToInt()
+    }
+
     private fun away() {
+        out?.thing?.hold?.invoke(false)
         out = null
         signs.hide()
         panes.setEnabled(false)
@@ -555,5 +591,8 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private companion object {
         const val TAG = "InkweaverHands"
         const val PANE_THICK_M = 0.02f
+        const val MEASURE_MS = 2_000L
+        /** Of a sign's height. */
+        const val STILL_WITHIN = 0.5f
     }
 }

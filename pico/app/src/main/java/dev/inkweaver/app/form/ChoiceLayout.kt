@@ -2,7 +2,9 @@ package dev.inkweaver.app.form
 
 import java.util.Collections
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.math.asin
+import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -118,8 +120,41 @@ internal object ChoiceSignLayout {
     private const val SIDE_DEGREES = 28.5f
     private const val ARC_HALF = 0.014f
     private const val ARC_STEPS = 48
+    private const val MOST_OVER = 0.35f
+    private const val MOST_LIFT_DEGREES = 25f
 
-    fun places(words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float): SignLayout {
+    /**
+     * Laid out in the eye's own view of the thing: as if its top were level with the eye, then tipped up or down to
+     * where the top is. So looking steeply down on a small thing squeezes nothing together and no sign falls on it.
+     * [over] is how far above the line to [top] the thing reaches in that view, in radians. The signs rise together
+     * until none is within a ball of [keepOut] (a middle and a radius) as the eye sees it.
+     */
+    fun places(
+        words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float,
+        over: Float = 0f, keepOut: List<Pair<SignV, Float>> = emptyList(),
+    ): SignLayout {
+        val to = top - eye
+        val flat = hypot(to.x, to.z)
+        val tip = atan2(to.y, flat)
+        val ahead = if (flat < 1e-4f) SignV(0f, 0f, 1f) else SignV(to.x / flat, 0f, to.z / flat)
+        fun tipped(v: SignV): SignV {
+            val a = signDot(v, ahead)
+            return v + ahead * (a * cos(tip) - v.y * sin(tip) - a) + SignV(0f, a * sin(tip) + v.y * cos(tip) - v.y, 0f)
+        }
+        val level = laid(words, eye + ahead * signLen(to), halfWidth, eye, perEm, over.coerceIn(0f, MOST_OVER), ::tipped, keepOut)
+        fun turned(p: SignV) = eye + tipped(p - eye)
+        return SignLayout(
+            level.places.map { it.copy(center = turned(it.center), right = tipped(it.right), up = tipped(it.up), normal = tipped(it.normal)) },
+            level.arc.map { run -> run.map(::turned) },
+            level.arcHalf,
+            tipped(level.normal),
+        )
+    }
+
+    private fun laid(
+        words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float,
+        over: Float, tipped: (SignV) -> SignV, keepOut: List<Pair<SignV, Float>>,
+    ): SignLayout {
         val shown = words.take(3).filter { it.isNotEmpty() }
         if (shown.isEmpty() || halfWidth.isNaN()) return SignLayout(emptyList(), emptyList(), 0f, SignV(0f, 0f, 1f))
         val look = lookOf(top, eye)
@@ -143,10 +178,10 @@ internal object ChoiceSignLayout {
             stack = g * 0.5f + em * (WORD_GAP_OF_WORD + 1f)
             // The sign plane is nearer than the crown, so the crown is taken as the eye sees it on that plane.
             val depth = if (look.reach < 1e-3f) 1f else (h / look.reach).coerceIn(0.05f, 1f)
-            val crown = maxOf(top.y, eye.y + (top.y - eye.y) * depth)
             val width = halfWidth.coerceAtLeast(0f) * depth
-            val highest = eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f
-            val above = crown + stack + g * MARGIN
+            val above = eye.y + h * kotlin.math.tan(over) + stack + g * MARGIN
+            // Never so low that a sign would have to lie on the thing.
+            val highest = maxOf(eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f, above + 2f * g)
             val maxX = (h * tanDeg(SIDE_DEGREES) - halves.max()).coerceAtLeast(0f)
             val outer = if (n == 3) max(halves[0], halves[2]) else halves.max()
             val beside = width + outer + g * MARGIN
@@ -157,8 +192,8 @@ internal object ChoiceSignLayout {
             } else {
                 val usual = minOf((if (n == 3) SPREAD else SPREAD_TWO) * g, maxX)
                 val full = usual * RISE_OF_SPREAD * if (n == 3) 1f else 0.6f
-                // Of two or three only the picture of a sign has to clear the thing; its word may reach over a corner.
-                val apart = width + g * (0.5f + MARGIN)
+                // Picture and word both stand clear of the thing.
+                val apart = beside
                 if (apart <= maxX) {
                     span = maxOf(usual, apart)
                     yOuter = minOf(top.y, highest - if (n == 3) full else 0f)
@@ -172,6 +207,22 @@ internal object ChoiceSignLayout {
                 xs = if (n == 3) floatArrayOf(-span, 0f, span) else floatArrayOf(-span, span)
                 ys = FloatArray(n) { if (n == 3 && it == 1) yOuter + rise else yOuter }
             }
+            var lift = 0f
+            fun covered(i: Int): Boolean {
+                val below = (stack - g * 0.5f) * 0.5f
+                val from = tipped(at(look, eye, h, xs[i], ys[i] + lift - below) - eye)
+                val own = atan(hypot(halves[i], (stack + g * 0.5f) * 0.5f) / signLen(from).coerceAtLeast(1e-3f))
+                return keepOut.any { (middle, radius) ->
+                    val at = middle - eye
+                    val away = signLen(at).coerceAtLeast(1e-3f)
+                    acos((signDot(from, at) / (signLen(from) * away).coerceAtLeast(1e-6f)).coerceIn(-1f, 1f)) <
+                        own + asin((radius / away).coerceIn(0f, 1f))
+                }
+            }
+            val most = h * tanDeg(MOST_LIFT_DEGREES)
+            while (lift < most && (0 until n).any(::covered)) lift += g * 0.25f
+            for (i in 0 until n) ys[i] += lift
+            yOuter += lift
             far = (0 until n).maxOf { signLen(at(look, eye, h, xs[it], ys[it]) - eye) }.coerceAtLeast(h)
         }
         val places = shown.mapIndexed { i, word ->
@@ -347,12 +398,18 @@ internal class SignFollow(private val eye0: SignV, private val anchor0: SignV) {
     var origin = SignV(0f, 0f, 0f)
         private set
 
-    /** [anchor] is the thing's top now. Soft, and never more than [MOST_BEHIND_M] behind it. */
-    fun step(anchor: SignV, eyeNow: SignV, dt: Float) {
-        at += (anchor - at) * (1f - exp(-dt.coerceAtLeast(0f) / SOFT_SEC))
+    /**
+     * [anchor] is the thing's top now. Soft, and never more than [MOST_BEHIND_M] behind it. What stirs within [slack]
+     * metres of where the signs hold it, a breath or a wing beat, does not move them.
+     */
+    fun step(anchor: SignV, eyeNow: SignV, dt: Float, slack: Float = 0f) {
+        val off = anchor - at
+        val stirred = signLen(off)
+        val goal = if (stirred <= slack || stirred < 1e-6f) at else anchor - off * (slack / stirred)
+        at += (goal - at) * (1f - exp(-dt.coerceAtLeast(0f) / SOFT_SEC))
         val behind = anchor - at
         val far = signLen(behind)
-        if (far > MOST_BEHIND_M) at = anchor - behind * (MOST_BEHIND_M / far)
+        if (far > slack + MOST_BEHIND_M) at = anchor - behind * ((slack + MOST_BEHIND_M) / far)
         eye = eyeNow
         turn = times(heading(at - eye), back0)
         scale = (signLen(at - eye) / signLen(anchor0 - eye0).coerceAtLeast(1e-3f)).coerceAtLeast(1e-3f)

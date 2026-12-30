@@ -290,8 +290,9 @@ class ChoiceSignsTest {
             for (words in bags) {
                 val layout = signs(words, top, halfWidth, eye)
                 assertEquals(words.size, layout.places.size)
-                val clear = clearanceRequired(top, halfWidth, eye, words)
-                holdWindow(layout, top, halfWidth, eye, clear)
+                val clear = clearanceRequired(levelled(layout, top, eye).second, halfWidth, eye, words)
+                val level = levelled(layout, top, eye)
+                holdWindow(level.first, level.second, halfWidth, eye, clear)
                 for (place in layout.places) assertAngularSize(place, eye)
             }
         }
@@ -481,6 +482,79 @@ class ChoiceSignsTest {
             }
         }
     }
+
+    /** The layout and the top tipped back to the height of the eye: as the eye sees them when it looks at the top. */
+    private fun levelled(layout: SignLayout, top: SignV, eye: SignV): Pair<SignLayout, SignV> {
+        val to = top - eye
+        val flat = SignV(to.x, 0f, to.z)
+        val ahead = signNorm(flat)
+        val tip = kotlin.math.atan2(to.y, signLen(flat))
+        fun tipped(v: SignV): SignV {
+            val a = signDot(v, ahead)
+            val c = kotlin.math.cos(tip)
+            val s = kotlin.math.sin(tip)
+            return v + ahead * (a * c + v.y * s - a) + SignV(0f, v.y * c - a * s - v.y, 0f)
+        }
+        val places = layout.places.map {
+            it.copy(center = eye + tipped(it.center - eye), right = tipped(it.right), up = tipped(it.up), normal = tipped(it.normal))
+        }
+        return layout.copy(places = places) to eye + ahead * signLen(to)
+    }
+
+    /** How high above the level of the eye, in degrees. */
+    private fun elevation(at: SignV, eye: SignV) =
+        Math.toDegrees(kotlin.math.atan2((at.y - eye.y).toDouble(), kotlin.math.hypot(at.x - eye.x, at.z - eye.z).toDouble()))
+
+    @Test
+    fun noSignLiesOnTheThingFromWhereverOneLooks() {
+        val random = Random(seed.value)
+        repeat(300) {
+            val eye = SignV(0f, 1f + random.nextFloat(), 0f)
+            // From steeply below one's feet to high overhead.
+            val tip = Math.toRadians(random.nextDouble() * 115.0 - 60.0).toFloat()
+            val far = 0.5f + random.nextFloat() * 8f
+            val yaw = random.nextFloat() * 6.28f
+            val top = eye + SignV(kotlin.math.cos(yaw) * kotlin.math.cos(tip), kotlin.math.sin(tip), kotlin.math.sin(yaw) * kotlin.math.cos(tip)) * far
+            val over = random.nextFloat() * 0.3f
+            val halfWidth = far * (0.02f + random.nextFloat() * 0.35f)
+            val layout = signs3(top, halfWidth, eye, over)
+            val level = levelled(layout, top, eye).first
+            val wide = Math.toDegrees(kotlin.math.atan2(halfWidth, far).toDouble())
+            for (place in level.places) {
+                val word = place.center - place.up * (place.glyphH * 0.5f + place.wordGap + place.wordH)
+                val beside = listOf(-place.halfW, place.halfW).map { place.center + place.right * it }
+                val across = beside.map { Math.toDegrees(kotlin.math.asin(signDot(signNorm(it - eye), signNorm(signCross(signNorm(SignV(top.x - eye.x, 0f, top.z - eye.z)), SignV(0f, 1f, 0f)))).toDouble())) }
+                val clear = across.min() > wide - 0.5 || across.max() < -wide + 0.5 || elevation(word, eye) > Math.toDegrees(over.toDouble()) - 0.5
+                assertTrue("tip $tip far $far: ${place.word} lies on the thing", clear)
+            }
+        }
+    }
+
+    @Test
+    fun signsRiseClearOfWhatMustStayFree() {
+        val random = Random(seed.value)
+        repeat(200) {
+            val eye = SignV(0f, 1.6f, 0f)
+            val top = SignV(random.nextFloat() - 0.5f, random.nextFloat() * 1.5f, -2f - random.nextFloat() * 3f)
+            val halfWidth = 0.1f + random.nextFloat() * 0.5f
+            val plain = signs3(top, halfWidth, eye, 0f)
+            // Something stands just where one of the signs would be, nearer or farther.
+            val hit = plain.places.random(random)
+            val depth = 0.4f + random.nextFloat()
+            val middle = eye + (hit.center - eye) * depth
+            val radius = signLen(middle - eye) * (0.01f + random.nextFloat() * 0.06f)
+            val moved = signs3(top, halfWidth, eye, 0f, listOf(middle to radius))
+            val ball = kotlin.math.asin(radius / signLen(middle - eye))
+            for (place in moved.places) {
+                val own = kotlin.math.atan(place.glyphH * 0.5f / signLen(place.center - eye))
+                val between = kotlin.math.acos(signDot(signNorm(place.center - eye), signNorm(middle - eye)).coerceIn(-1f, 1f))
+                assertTrue("${place.word} stands on it", between > ball + own - 0.01f)
+            }
+        }
+    }
+
+    private fun signs3(top: SignV, halfWidth: Float, eye: SignV, over: Float, keepOut: List<Pair<SignV, Float>> = emptyList()) =
+        ChoiceSignLayout.places(listOf("Come closer", "Shine", "Spin"), top, halfWidth, eye, ::perEm, over, keepOut)
 
     private fun close(want: SignV, got: SignV) {
         assertEquals(want.x, got.x, 1e-4f)

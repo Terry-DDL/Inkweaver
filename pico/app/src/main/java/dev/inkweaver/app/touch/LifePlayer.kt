@@ -205,6 +205,22 @@ class LifePlayer(
         leading = true; leadX = x; leadZ = z
     }
     fun leadEnd() { leading = false }
+    /**
+     * Its signs are out: nothing it would do of itself goes on. It comes to rest where it is, in the air at the height
+     * it has, and only breathes and looks; a touch is still answered.
+     */
+    var waiting = false
+        set(value) {
+            if (value && !field) {
+                endShow(); stopIdle(); stopRun()
+                activeSteps = emptyList(); stepIdx = -1
+                lookIn = 0f
+            }
+            field = value
+        }
+    /** Something asked of it is under way. */
+    val stepping: Boolean get() = chosen != null || activeSteps.isNotEmpty() && !idling
+
     /** How it carries itself near someone, from what its bond is made of. */
     private val carriage: Character = when {
         bond.has(BondWord.ROAR, BondWord.LUNGE, BondWord.STALK) -> Character.BOLD
@@ -726,6 +742,7 @@ class LifePlayer(
 
     /** Ends everything at once and puts the subject cleanly at home (Return, Reset, AI handover). */
     fun reset() {
+        waiting = false
         posX = 0f; posZ = 0f; offsetY = 0f
         heading = initialHeading; lookYaw = 0f
         carriedPitch = 0f; carriedRoll = 0f
@@ -772,7 +789,7 @@ class LifePlayer(
         sense(dt, dist, headX, headZ)
         stage(dt, headX, headZ)
         val carried = carryX != 0f || carryZ != 0f
-        if (alive && !thing && !carried) {
+        if (alive && !thing && !carried && !waiting) {
             relation.advance(
                 dt, atX, atZ, heading, headX, headZ, approach, headSpeed, minHeadDist, standOff(headX, headZ), span, noticeEdge,
                 busy = performing || galloping,
@@ -797,8 +814,10 @@ class LifePlayer(
         val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
         val toward = atan2(headZ - atZ, headX - atX)
 
-        ownAccord(dt, headX, headZ)
-        showOff(dt, headX, headZ)
+        if (!waiting) {
+            ownAccord(dt, headX, headZ)
+            showOff(dt, headX, headZ)
+        }
         if (performing) own?.interrupt()
         if (lookIn > 0f) {
             lookIn -= dt
@@ -810,6 +829,9 @@ class LifePlayer(
         hand(dt)
         if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
+        } else if (waiting) {
+            own?.suspend()
+            baseCrouchY = 0f; targetY = 0f
         } else if ((lookLeft > 0f || pointing || felt < STROKE_GAP) && alive && !thing && !flying) {
             own?.suspend()
             own?.rest(dt, headX, headZ)
@@ -847,7 +869,7 @@ class LifePlayer(
         } else if (!carried) {
             // Keep the breadth already presented to the visitor while getting off their line.
             if (!bodyX.isNaN() && passSide != 0f) { goalOn = false; faceOn = false }
-            if (leading) {
+            if (leading && !waiting) {
                 // Aimed past the place, so that it does not slow before each point of the line.
                 val far = hypot(leadX - posX, leadZ - posZ).coerceAtLeast(1e-3f)
                 val reach = maxOf(far, LED_AIM) / far
@@ -856,8 +878,9 @@ class LifePlayer(
                 wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * LED_PACE
             }
             steer(dt, headX, headZ)
-            drift(dt, headX, headZ)
-            if (staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
+            // Who walks into it is still let by.
+            if (!waiting || dist < standOff(headX, headZ)) drift(dt, headX, headZ)
+            if (!waiting && staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
             if (pressed) {
                 targetSquashY = minOf(targetSquashY, 0.63f)
                 targetLean -= 0.06f
@@ -1487,6 +1510,7 @@ class LifePlayer(
             altitude = 0f
             return
         }
+        if (waiting) return
         // With the person gone it lands at once.
         if (!engaged && flightSec < LAND_AT) flightSec = LAND_AT
         flightSec += dt
@@ -1756,7 +1780,7 @@ class LifePlayer(
         val behind = relation.situation == Situation.BEHIND
         if ((!rushed && rushing || relation.call && !behind) && !showing) turnForVisitor(toward)
         rushed = rushing
-        val canTurn = !goalOn && !faceOn && spin == 0f && !flying && !galloping && !relation.still
+        val canTurn = !goalOn && !faceOn && spin == 0f && !flying && !galloping && !relation.still && !waiting
         if (!behind && !relation.faceTo.isNaN() && canTurn) {
             faceOn = true; watching = true; faceTo = wrapAngle(relation.faceTo - headingOffsetRad)
         }

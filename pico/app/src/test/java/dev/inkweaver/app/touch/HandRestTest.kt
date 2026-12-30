@@ -10,15 +10,12 @@ import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.P3
-import dev.inkweaver.app.content.STILL
-import dev.inkweaver.app.content.STILL_EVERY_MS
 import dev.inkweaver.app.content.built
 import dev.inkweaver.app.form.SignFollow
 import dev.inkweaver.app.form.SignV
 import dev.inkweaver.app.form.signRotate
 import dev.inkweaver.app.form.signArea
 import dev.inkweaver.app.form.choicesOfRules
-import kotlin.math.hypot
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -257,26 +254,6 @@ class HandRestTest {
         }
     }
 
-    @Test
-    fun whileItsSignsAreOutItDoesNotSetOutForANewWalk() {
-        val random = Random(seed.value)
-        repeat(40) {
-            val player = LifePlayer(LifePlan(), 0.3f + random.nextFloat(), emptyList(), seed = random.nextLong())
-            val head = 3f + random.nextFloat() * 4f
-            repeat(random.nextInt(600)) { player.advance(0.05f, 0f, head) }
-            val still = listOf(STILL.step!!)
-            var x = 0f
-            var z = 0f
-            for (frame in 0 until 600) {
-                if (frame % (STILL_EVERY_MS / 50).toInt() == 0) player.choose(still, 0f, head)
-                player.advance(0.05f, 0f, head)
-                // A second to come to rest.
-                if (frame == 20) { x = player.posX; z = player.posZ }
-                if (frame > 20) assertTrue("walked off", hypot(player.posX - x, player.posZ - z) < 0.1f)
-            }
-        }
-    }
-
     private fun box(at: P3, half: Float, high: Float) = corners(-half, 0f, -half, half, high, half, at.x, 0f, at.z)
 
     private fun towards(eye: P3, at: P3) = HandRay(eye, (at - eye).unit()!!)
@@ -302,7 +279,6 @@ class HandRestTest {
             // It has gone off; the hand stays on a sign all the while.
             for (ms in 610L..3000L step 10) {
                 assertNull("still out", turn.step(ms, ray, eye, listOf(thing(far, true)), true, false))
-                assertTrue(!turn.wait(ms, STILL_EVERY_MS))
             }
             // None open out there either, but a thing that only stands has them from afar.
             val there = towards(eye, P3(away(far).x, high / 2f, away(far).z))
@@ -337,11 +313,11 @@ class HandRestTest {
             val player = LifePlayer(LifePlan(), 0.3f + random.nextFloat() * 0.5f, emptyList(), seed = random.nextLong(), alive = false)
             val secs = 6f + random.nextFloat() * 6f
             val act = LifeStep(LifeAction.SWAY, strength = 1f, secs = secs)
-            var waits = 0
+            var held = false
             val thing = HandThing(
                 "a", box(at, 0.5f, 1f), emptyList(),
-                { c -> if (c === STILL) waits++; player.choose(listOfNotNull(c.step), 0f, 7f) },
-                being = true, busy = { player.acting },
+                { c -> player.choose(listOfNotNull(c.step), 0f, 7f) },
+                being = true, busy = { player.acting }, hold = { held = it },
             )
             val turn = SignTurn()
             val ray = towards(eye, P3(0f, 0.5f, -3f))
@@ -349,14 +325,14 @@ class HandRestTest {
             fun frame(hand: HandRay?): HandThing? {
                 ms += 50
                 val shown = turn.step(ms, hand, eye, listOf(thing), false, false)
-                if (shown != null && turn.wait(ms, STILL_EVERY_MS)) shown.play(STILL)
+                shown?.hold?.invoke(true)
                 player.advance(0.05f, 0f, 7f)
                 return shown
             }
             var shown: HandThing? = null
             repeat(20) { shown = frame(ray) }
             turn.take(shown!!, Choice("Sway", step = act))
-            waits = 0
+            held = false
             val from = ms
             var frames = 0
             // The hand leaves and comes back, again and again.
@@ -364,27 +340,11 @@ class HandRestTest {
                 assertNull("signs during the act", frame(if (frames / 30 % 2 == 0) ray else null))
                 assertTrue("never ends", ++frames < 600)
             }
-            assertEquals(0, waits)
+            assertTrue("held during the act", !held)
             assertTrue("cut short after ${ms - from} ms of $secs s", ms - from >= (secs * 900).toLong())
             repeat(20) { shown = frame(ray) }
             assertNotNull(shown)
         }
-    }
-
-    @Test
-    fun signsLeftOutLongLetTheBeingGoOnLiving() {
-        val eye = P3(0f, 1.6f, 0f)
-        val thing = HandThing("a", box(P3(0f, 0f, -3f), 0.5f, 1f), emptyList(), {}, being = true)
-        val turn = SignTurn()
-        val ray = towards(eye, P3(0f, 0.5f, -3f))
-        val waits = ArrayList<Long>()
-        for (ms in 0L..30_000L step 10) {
-            val shown = turn.step(ms, ray, eye, listOf(thing), false, false)
-            assertTrue(ms < 600 || shown != null)
-            if (turn.wait(ms, STILL_EVERY_MS)) waits += ms
-        }
-        assertTrue(waits.size >= 11)
-        assertTrue("held too long", waits.last() - waits.first() <= SignTurn.WAIT_FOR_MS)
     }
 
     @Test

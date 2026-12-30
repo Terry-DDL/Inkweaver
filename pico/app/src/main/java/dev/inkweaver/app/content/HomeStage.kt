@@ -1055,7 +1055,16 @@ fun HomeStage(
                 val inWorld = isEntered && !frame.waitingInk
                 val things = if (!inWorld) emptyList() else worldController.handThings()
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
-                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
+                // No sign is put on the rock that floats beside the person, nor on the pot, the seal or the scroll there.
+                val rock = stone?.let { s ->
+                    listOf(
+                        StoneThings.POT + P3(0f, POT_MIDDLE_M, 0f) to POT_PAD_HIGH_M / 2f,
+                        StoneThings.SEAL + P3(0f, SEAL_MIDDLE_M, 0f) to SEAL_PAD_HIGH_M / 2f,
+                        StoneThings.SCROLL to SCROLL_PAD_WIDE_M / 2f,
+                        P3(0f, ISLE_MIDDLE_M, 0f) to ISLE_REACH_M,
+                    ).map { (at, radius) -> s.at(at) to radius * StoneShapes.SIZE }
+                }.orEmpty()
+                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy, keepOut = rock)
                 // The story's card never lies on the signs: it stays closed while they are out.
                 inscription.entity.enabled = !choice.onScreen
             }

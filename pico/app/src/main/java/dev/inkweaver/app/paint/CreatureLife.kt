@@ -422,8 +422,11 @@ internal class CreatureLife(
             f.snout = max(0f, drawn[0] - it.eyeX) * k
             f.low = it.low * k
         }
-        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
-            head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
+        if (waits) f.hover(dt, head?.get(0), head?.get(2) ?: 0f, nose[0] * k)
+        else f.step(
+            dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
+            head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f,
+        )
         // A rigid subject can drift through the air while keeping the facing of its drawing.
         val shown = if (rigid) player.heading else f.heading
         offsetX = f.x - (nose[0] * cos(shown) - nose[2] * sin(shown)) * k
@@ -558,6 +561,7 @@ internal class CreatureLife(
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) {
         if (stands) untoldTouches++
         endHold()
+        answering = true
         touchCallPending = true
         player.triggerTouch(headX, headZ)
     }
@@ -567,6 +571,7 @@ internal class CreatureLife(
             lastTouchEvent = event
             if (stands) untoldTouches++
             endHold()
+            answering = true
             (event as? TouchEvent)?.let { player.feel(it.x - homeX, it.z - homeZ) }
             touchCallPending = !player.stroked
         }
@@ -580,6 +585,7 @@ internal class CreatureLife(
     fun stroke(x: Float, z: Float): Boolean {
         if (hypot(x - offsetX, z - offsetZ) > player.frame.radius + STROKE_NEAR) return false
         endHold()
+        answering = true
         player.stroke(x - homeX, z - homeZ)
         return true
     }
@@ -587,6 +593,7 @@ internal class CreatureLife(
     /** One body step asked for by a rule (IW-43). */
     fun play(step: LifeStep) {
         endHold()
+        answering = true
         player.play(listOf(step), lastHeadX, lastHeadZ)
     }
 
@@ -597,6 +604,12 @@ internal class CreatureLife(
         player.leadEnd()
         player.choose(listOfNotNull(step), lastHeadX, lastHeadZ)
     }
+
+    /** Its signs are out: it stays where it is, breathes and attends, and then goes on with what it did. */
+    var waiting = false
+    /** Touched or called meanwhile, it answers first. */
+    private var answering = false
+    private val waits get() = waiting && !answering
 
     /** Whoever touches it has seen it. */
     private fun endHold() { seenSec = max(seenSec, HOLD_SEC + HEAD_FIRST_SEC) }
@@ -660,6 +673,7 @@ internal class CreatureLife(
         wasNear = false
         touchCallPending = false
         lastTouchEvent = null
+        waiting = false; answering = false
         lastCallGainScale = 1f
         mouthOpen = 0f
         runningMouths.clear()
@@ -796,7 +810,9 @@ internal class CreatureLife(
             // What lives in the air shows that all along.
             if (!flyer) player.firstSight()
         }
-        if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
+        if (answering && !player.stepping) answering = false
+        player.waiting = waits
+        if (!waits && grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         val guided = planningOpeningDescent || retreating
         // The guided body uses its planned path. Refresh the motor's obstacle frame when it resumes.
         if (!guided) refreshObstacles()
@@ -811,7 +827,7 @@ internal class CreatureLife(
         }
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
-        run?.let {
+        run?.takeUnless { waits }?.let {
             it.step(dt, homeX + player.posX, homeZ + player.posZ, player.heading)
             if (it.resting) { run = null; player.leadEnd() } else player.lead(it.aimX - homeX, it.aimZ - homeZ)
         }

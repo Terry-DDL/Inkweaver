@@ -37,6 +37,62 @@ class LifePlayerTest {
     private val quietBond = Bond(BondSpace(give = 0f, follow = 0f), emptyMap())
 
     @Test
+    fun whileItWaitsItStaysWhereItIsWhateverItWasDoingAndGoesOnAfterwards() {
+        val random = Random(MadeUpBeings.seed())
+        repeat(60) {
+            val motion = MotionParams(carry = MotionCarry.entries.random(random))
+            val player = LifePlayer(LifePlan(motion = motion), 0.3f + random.nextFloat(), emptyList(), seed = random.nextLong(), legs = random.nextInt(13))
+            val head = 3f + random.nextFloat() * 4f
+            repeat(random.nextInt(900)) { player.advance(0.05f, 0f, head) }
+            player.waiting = true
+            // A second to come to rest.
+            repeat(20) { player.advance(0.05f, 0f, head) }
+            val x = player.posX
+            val z = player.posZ
+            val height = player.altitude
+            repeat(600) {
+                player.advance(0.05f, 0f, head)
+                assertTrue("$motion went off", hypot(player.posX - x, player.posZ - z) < 0.1f)
+                assertEquals("$motion left its height", height, player.altitude, 0.01f)
+            }
+            player.waiting = false
+            player.lead(x + 2f, z)
+            repeat(100) { player.advance(0.05f, 0f, head) }
+            assertTrue("$motion does not move again", hypot(player.posX - x, player.posZ - z) > 0.3f)
+        }
+    }
+
+    @Test
+    fun aBeingInTheAirStopsAndHoversWhileItWaits() {
+        val seed = MadeUpBeings.seed()
+        val random = Random(seed)
+        val flyers = dev.inkweaver.app.paint.EntranceTest().stages().filter { it.second.life.alive && it.second.life.flies }
+        assertTrue(flyers.isNotEmpty())
+        for ((name, stage) in flyers.shuffled(random).take(6)) {
+            val life = stage.life
+            val head = floatArrayOf(0f, 1.6f, 3f + random.nextFloat() * 4f, 0f, -1f)
+            var t = 0f
+            fun run(secs: Float) = repeat((secs * 30).toInt()) { t += 1f / 30f; life.advance(t, head) }
+            run(4f + random.nextFloat() * 20f)
+            val flight = life.flight ?: continue
+            fun place() = floatArrayOf(flight.x, flight.y, flight.z)
+            fun gone(a: FloatArray) = hypot(hypot(flight.x - a[0], flight.z - a[2]), flight.y - a[1])
+            life.waiting = true
+            // It slows and turns to the person.
+            run(6f)
+            val rest = place()
+            val beat = life.cyclePhase
+            run(2f)
+            assertTrue("$name (seed $seed) flew ${gone(rest)} m in 2 s", gone(rest) < 0.1f)
+            assertTrue("$name (seed $seed): its wings stopped", life.cyclePhase != beat)
+            life.waiting = false
+            var far = 0f
+            repeat(20) { run(0.5f); far = maxOf(far, gone(rest)) }
+            assertTrue("$name (seed $seed) did not go on: $far m", far > 0.3f)
+        }
+    }
+
+    @Test
     fun aWalkAroundItMovesTheHeadWithinReachAndLeavesTheBodyInPlace() {
         val seed = MadeUpBeings.seed()
         val rng = Random(seed)
