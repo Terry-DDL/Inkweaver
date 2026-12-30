@@ -421,7 +421,8 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         d.parts.filterIsInstance<Ball>().filter { !it.cut && hypot(hypot(it.center.x - f.x, it.center.y - f.y), it.center.z - f.z) < 1.6f * it.radii.x }
             .maxOfOrNull { (it.radii.x + it.radii.y + it.radii.z) / 3f }
     } ?: (reach * 0.3f)
-    val eye = if (face != null) floatArrayOf(face.x + cos(angle) * headR * 5f, face.y + headR * 0.25f, face.z + sin(angle) * headR * 5f)
+    val given = o["eye"]?.split(",")?.map { it.toFloat() }?.toFloatArray()
+    val eye = given ?: if (face != null) floatArrayOf(face.x + cos(angle) * headR * 5f, face.y + headR * 0.25f, face.z + sin(angle) * headR * 5f)
     else if (turn == null && at == null) floatArrayOf(0f, 1.6f, 7f)
     else floatArrayOf(midX + cos(angle) * away, if (away < 1.5f) midY + 0.25f else 1.6f, midZ + sin(angle) * away)
 
@@ -464,7 +465,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         val life = stage?.life
         val squash = life?.squashY?.coerceIn(0.6f, 1.45f) ?: 1f
         // --from level: the person looks straight ahead, as the headset does, not up at the being.
-        val target = if (from == "level") floatArrayOf(eye[0], eye[1], eye[2] - 7f)
+        val target = if (given != null || from == "level") floatArrayOf(eye[0], eye[1], eye[2] - 7f)
         else if (near != null) floatArrayOf(near.x, near.y, near.z)
         else if (life == null) floatArrayOf(eye[0], eye[1] + 2.1f, eye[2] - 7f)
         else if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
