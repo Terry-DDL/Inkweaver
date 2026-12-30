@@ -15,9 +15,17 @@ data class Choice(
 
 /** The first usable choice in each of travel, body movement and world effects. */
 fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
-    val life = design.life ?: return emptyList()
-    if (life.isWordlessDefault()) return emptyList()
+    val own = design.life?.takeUnless { it.isWordlessDefault() }?.let { ownChoices(design, it, canMove) }.orEmpty()
+    return own.ifEmpty { if (canMove) anyBeing else emptyList() }
+}
 
+/** What every living thing can do that says nothing of itself: a hand on it is never left without an answer. */
+private val anyBeing = listOf(
+    LifeStep(LifeAction.COME, far = 1.6f, speed = 0.8f, secs = 3f),
+    LifeStep(LifeAction.SPIN, secs = 1.2f),
+).map { Choice(it.action.cue()!!.word, step = it) }
+
+private fun ownChoices(design: FormDesign, life: LifePlan, canMove: Boolean): List<Choice> {
     val floats by lazy { life.effectiveMotion(design).carry == MotionCarry.FLOAT }
     fun supports(action: LifeAction): Boolean = when (action) {
         // The player sends a floating subject underwater when diving is its stronger ability.
