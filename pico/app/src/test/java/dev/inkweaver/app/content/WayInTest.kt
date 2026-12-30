@@ -493,4 +493,28 @@ class WayInTest {
         assertEquals(1f, CocoonMotion.calmed(30f, 0f, 0f), 0f)
         assertEquals(0f, CocoonMotion.calmed(30f, 5f, 0f), 0f)
     }
+
+    @Test
+    fun theCalmSheetIsLitSoftlyInTheMiddleAndShowsNoBandOrSeam() {
+        var before = CocoonMotion.calmLight(0f)
+        var away = 0f
+        while (away < 3.1f) {
+            away += 0.02f
+            val light = CocoonMotion.calmLight(away)
+            assertTrue("a band at $away", light <= before && before - light < 0.006f)
+            before = light
+        }
+        assertTrue(CocoonMotion.calmLight(0f) - CocoonMotion.calmLight(1.2f) in 0.1f..0.3f)
+        // The grain goes round without a seam and keeps its mean, however light the paper's picture is.
+        for (a in floatArrayOf(0.1f, 0.8f, 2f)) {
+            val start = CalmPaper.at(a, 0f); val end = CalmPaper.at(a, 2f * Math.PI.toFloat())
+            assertEquals(start.x, end.x, 1e-3f); assertEquals(start.y, end.y, 1e-3f)
+        }
+        for (level in intArrayOf(180, 236)) {
+            val paper = IntArray(100) { val v = level + it % 5 * 4; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+            val grain = CalmPaper.grain(paper).map { it and 0xFF }
+            assertEquals(240.0, grain.average(), 1.0)
+            assertTrue("no grain", grain.max() - grain.min() > 20)
+        }
+    }
 }
