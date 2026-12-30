@@ -147,13 +147,13 @@ internal class InkPainting(
         val places = mountain.x.indices.filter {
             val x = mountain.x[it]; val y = mountain.y[it]
             val up = (y - mountain.foot) / tall
-            up in 0.25f..0.8f && free(x, y) && free(x - 0.06f, y + 0.15f) && free(x + 0.06f, y + 0.15f) && abs(x) < 0.95f
+            up in 0.25f..0.8f && free(x, y) && free(x - 0.1f, y + 0.15f) && free(x + 0.1f, y + 0.15f) && abs(x) < 0.92f
         }
         if (places.isEmpty()) return false
         val at = places[dice.nextInt(places.size)]
         val lean = if (dice.nextBoolean()) 1f else -1f
         var planted = false
-        for (tree in 0..dice.nextInt(2)) {
+        for (tree in 0..1) {
             val c = if (tree == 0) at else places.firstOrNull { abs(mountain.x[it] - mountain.x[at]) in 0.05f..0.09f } ?: break
             val high = if (tree == 0) random(0.11f, 0.15f) else random(0.065f, 0.085f)
             val x0 = mountain.x[c]; val y0 = mountain.y[c] - 0.008f
@@ -163,10 +163,11 @@ internal class InkPainting(
             var turn = lean
             for (layer in 0 until if (tree == 0) 4 else 3) {
                 val (x, y) = trunk(1f - 0.19f * layer)
-                val wide = high * (0.28f + 0.17f * layer) * random(0.85f, 1.15f)
+                // Flat clouds of needles, far wider than the trunk and wider the lower they hang.
+                val wide = high * (0.5f + 0.24f * layer) * random(0.85f, 1.15f)
                 val shift = turn * wide * 0.18f
                 val way = turn
-                strokes += stroke(0.0052f, 0.85f) { u -> x + shift + way * wide * (u - 0.5f) to y + 0.13f * wide * sin(u * PI.toFloat()) }
+                strokes += stroke(0.0085f * (0.6f + 0.4f * high / 0.13f), 0.8f) { u -> x + shift + way * wide * (u - 0.5f) to y + 0.16f * wide * sin(u * PI.toFloat()) }
                 turn = -turn
             }
             if (!strokes.all { allFree(it) }) continue
@@ -189,7 +190,7 @@ internal class InkPainting(
                 val x = x0 + 0.017f * k
                 val top = (height(mountain, x) ?: mountain.y[c]) - random(0.025f, 0.04f)
                 val bottom = maxOf(mountain.foot - 0.02f, top - random(0.14f, 0.22f))
-                stroke(0.0021f, 0.62f) { u -> x + bend * u * u + 0.003f * sin(u * 9f + k) to InkAwake.mix(top, bottom, u) }
+                stroke(0.0024f, 0.72f) { u -> x + bend * u * u + 0.003f * sin(u * 9f + k) to InkAwake.mix(top, bottom, u) }
             }
             if (falls.all { allFree(it) && it.length > 0.07f && it.y.first() > it.y.last() }) {
                 for (s in falls) add(main, s)
