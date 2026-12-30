@@ -660,7 +660,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             }
             for (p in corners[i]) {
                 tone(p)
-                fan(p, half(p), 0f, TURN, fineness.drop, fineness.drop)
+                fan(p, JOIN * half(p), 0f, TURN, fineness.drop, fineness.drop)
             }
         }
     }
@@ -869,6 +869,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         private const val TAPER = 0.16f
         /** A line that turns by more than some fifty degrees turns sharply. */
         private const val SHARP = 0.6f
+        /** The dab there is a little smaller than the line, which is narrower in its turn. */
+        private const val JOIN = 0.82f
         private const val TEXTURE_METRES = 0.16f
         private const val DARK = 0.99f
         private const val TURN = (2.0 * PI).toFloat()
