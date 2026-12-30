@@ -62,6 +62,9 @@ internal data class SignLayout(
     val normal: SignV = SignV(0f, 0f, 1f),
 )
 
+/** Something near the eye that no sign should stand behind: its middle and how far it reaches sideways and up. */
+internal data class SignCover(val middle: SignV, val halfWide: Float, val halfHigh: Float)
+
 /** Where a sign hears the hand and the click: its picture and word at the size they have when grown. */
 internal class SignArea(val halfW: Float, val bottom: Float, val top: Float)
 
@@ -104,7 +107,9 @@ internal object ChoiceSignLayout {
     private const val ARC_HALF = 0.014f
     private const val ARC_STEPS = 48
 
-    fun places(words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float): SignLayout {
+    fun places(
+        words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float, cover: SignCover? = null,
+    ): SignLayout {
         val shown = words.take(3).filter { it.isNotEmpty() }
         if (shown.isEmpty() || halfWidth.isNaN()) return SignLayout(emptyList(), emptyList(), 0f, SignV(0f, 0f, 1f))
         val look = lookOf(top, eye)
@@ -157,6 +162,16 @@ internal object ChoiceSignLayout {
                 xs = if (n == 3) floatArrayOf(-span, 0f, span) else floatArrayOf(-span, span)
                 ys = FloatArray(n) { if (n == 3 && it == 1) yOuter + rise else yOuter }
             }
+            if (cover != null) {
+                // The signs rise together until none of those beside the cover reaches down into it.
+                val highest = eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f
+                val lift = (0 until n).maxOf { liftOver(cover, look, eye, h, xs[it], ys[it], halves[it], stack) }
+                if (lift > 0f) {
+                    ys = FloatArray(n) { minOf(ys[it] + lift, maxOf(highest, ys[it])) }
+                    yOuter = ys[0]
+                    if (n == 3) rise = (ys[1] - ys[0]).coerceAtLeast(0f)
+                }
+            }
             far = (0 until n).maxOf { signLen(at(look, eye, h, xs[it], ys[it]) - eye) }.coerceAtLeast(h)
         }
         val places = shown.mapIndexed { i, word ->
@@ -202,6 +217,19 @@ internal object ChoiceSignLayout {
         }
         val mid = places[places.size / 2]
         return SignLayout(places, arc, mid.glyphH * ARC_HALF, signNorm(eye - mid.center))
+    }
+
+    /** How far a sign at [x], [y] of the plane must rise to stand over [cover] as the eye sees both; 0 if it is clear. */
+    private fun liftOver(cover: SignCover, look: Look, eye: SignV, h: Float, x: Float, y: Float, half: Float, below: Float): Float {
+        val to = cover.middle - eye
+        val ahead = signDot(to, look.ahead)
+        // What is behind the visitor hides nothing.
+        if (ahead <= 0.05f) return 0f
+        // The cover as the signs' plane has it.
+        val k = h / ahead
+        if (kotlin.math.abs(x - signDot(to, look.right) * k) >= (half + cover.halfWide * k) * HOVER_SCALE) return 0f
+        val top = eye.y + (to.y + cover.halfHigh) * k
+        return (top + below * HOVER_SCALE - y).coerceAtLeast(0f)
     }
 
     /** Index of the sign under [at], or -1. Left to right, the order of the words. */

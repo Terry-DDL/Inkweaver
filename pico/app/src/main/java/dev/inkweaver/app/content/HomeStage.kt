@@ -1,5 +1,8 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.SignCover
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -648,7 +651,28 @@ fun HomeStage(
     }
     val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
         returnOnBack()
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // The whole panel stops the ray, its empty parts too, and it hangs before the signs: a press while the ray
+        // rests on a sign is the sign's, and none of the places below hears it.
+        val signFirst = Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                var forSign = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.type == PointerEventType.Press) {
+                        forSign = choosing[0]?.onSign == true
+                        Log.i(TAG, "press on the rock's panel, on a sign: $forSign")
+                    }
+                    if (!forSign) continue
+                    event.changes.forEach { it.consume() }
+                    if (event.type == PointerEventType.Release) {
+                        forSign = false
+                        choosing[0]?.tap(null, "the rock's panel")
+                        learned.did(Step.HAND)
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().then(signFirst), contentAlignment = Alignment.Center) {
             val on = { pad: Int, wide: Float, high: Float ->
                 val (right, up) = stonePads[pad]
                 Modifier.offset(x = dpOf(right), y = -dpOf(up)).size(dpOf(wide), dpOf(high))
@@ -1045,7 +1069,9 @@ fun HomeStage(
                 val inWorld = isEntered && !frame.waitingInk
                 val things = if (!inWorld) emptyList() else worldController.handThings()
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
-                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
+                val rock = floating[0]?.at(P3(0f, PADS_OVER_TOP_M, 0f))
+                    ?.let { SignCover(SignV(it.x, it.y, it.z), WORLD_PADS_WIDE_M / 2, WORLD_PADS_HIGH_M / 2) }
+                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy, cover = rock)
                 // The story's card never lies on the signs: it stays closed while they are out.
                 inscription.entity.enabled = !choice.onScreen
             }
@@ -1257,8 +1283,8 @@ fun HomeStage(
                         }
                         return@detectSpatialTapGesture
                     }
-                    choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
-                        choice.tap(tap.targetEntity)
+                    choosing[0]?.takeIf { it.owns(tap.targetEntity) || it.onSign }?.let { choice ->
+                        choice.tap(tap.targetEntity, tap.targetEntity?.getName() ?: "nothing")
                         learned.did(Step.HAND)
                         return@detectSpatialTapGesture
                     }

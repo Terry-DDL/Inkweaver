@@ -43,6 +43,42 @@ class ChoiceSignsTest {
         assertEquals(0.18f, ChoiceStrokes.width(stroke, 1f), 2e-4f)
     }
 
+    /** Measured as the eye sees it: across and up, from the eye, of the sign's lowest edge and the cover's highest. */
+    @Test
+    fun noSignStandsBehindWhatHangsBeforeIt() {
+        val random = Random(seed.value)
+        val eye = SignV(0f, 1.5f, 0f)
+        var lifted = 0
+        repeat(400) {
+            val top = SignV(random.nextFloat() - 0.5f, 0.2f + random.nextFloat() * 1.3f, -(1.5f + random.nextFloat() * 4f))
+            val cover = SignCover(
+                SignV(random.nextFloat() - 0.5f, 0.6f + random.nextFloat() * 0.6f, -(0.4f + random.nextFloat() * 0.5f)),
+                0.1f + random.nextFloat() * 0.2f, 0.1f + random.nextFloat() * 0.15f,
+            )
+            val words = listOf("Come closer", "Shine", "Shed petals").take(1 + random.nextInt(3))
+            val width = 0.1f + random.nextFloat() * 0.6f
+            val free = signs(words, top, width, eye)
+            val layout = ChoiceSignLayout.places(words, top, width, eye, ::perEm, cover)
+            if (layout.places != free.places) lifted++
+            for ((i, sign) in layout.places.withIndex()) {
+                // The plane stands across the look at the thing, so both are measured along that look.
+                val flat = signNorm(SignV(top.x - eye.x, 0f, top.z - eye.z))
+                val right = signCross(flat, SignV(0f, 1f, 0f))
+                val at = sign.center - eye
+                val to = cover.middle - eye
+                val across = abs(signDot(at, right) / signDot(at, flat) - signDot(to, right) / signDot(to, flat))
+                if (across >= (sign.halfW + cover.halfWide / signDot(to, flat) * signDot(at, flat)) / signDot(at, flat)) continue
+                val lowest = (at.y + sign.signArea().bottom) / signDot(at, flat)
+                val highest = (to.y + cover.halfHigh) / signDot(to, flat)
+                // A sign may stay only where it can rise no more.
+                val capped = at.y / signDot(at, flat) > tan(Math.toRadians(20.0)).toFloat()
+                // A little for a sign's own size, which grows with its distance.
+                assertTrue("sign $i of $it is behind the cover: $lowest under $highest", capped || lowest > highest - 0.02f)
+            }
+        }
+        assertTrue("no cover ever lifted a sign", lifted > 20)
+    }
+
     @Test
     fun signsForOneTwoAndThreeDoNotOverlapAndFaceTheEye() {
         val random = Random(seed.value)

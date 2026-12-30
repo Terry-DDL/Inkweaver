@@ -13,6 +13,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
+import dev.inkweaver.app.form.SignCover
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.SignFollow
@@ -464,9 +465,14 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     /** Signs are out or still fading: nothing else should stand where they are. */
     val onScreen: Boolean get() = out != null || signs.visible
 
+    private var under = -1
+
+    /** The ray rests on a sign that is out. Such a sign wins over whatever else a tap lands on. */
+    val onSign: Boolean get() = out != null && under >= 0
+
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
-    fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
+    fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean, cover: SignCover? = null) {
         placed?.let { p ->
             val thing = things.firstOrNull { it.key == p.thing.key } ?: return@let
             p.thing = thing
@@ -482,7 +488,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             val seen = anchor(shown, eye)
             // The same numbers the signs are placed by.
             val words = signOrder(shown.choices).map { it.word }
-            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm)
+            val layout = ChoiceSignLayout.places(words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm, cover)
             val follow = SignFollow(eye.sign(), seen.top.sign())
             out = Out(shown, layout, SignRoom(eye, seen, layout), follow).also { placed = it }
             signs.show(layout)
@@ -494,16 +500,18 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         // So that one can choose, it does not set out for somewhere else while its signs are new.
         if (now != null && turn.wait(nowMs, STILL_EVERY_MS)) now.thing.play(STILL)
         val on = if (ray == null || now == null) -1 else ray.built(now.follow).signUnder(now.layout)
+        under = on
         signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
         signs.advance(dt)
         if (!onScreen) placed = null
     }
 
-    /** A click on a pane: the sign there is taken. */
-    fun tap(entity: Entity?) {
+    /** A click that landed on [on]. On a pane, its sign is taken; else the sign the ray rests on. */
+    fun tap(entity: Entity?, on: String) {
         val o = out ?: return
-        val choice = signOrder(o.thing.choices).getOrNull(panes.entities.indexOf(entity)) ?: return
-        Log.i(TAG, "sign taken: ${choice.word}")
+        val pane = panes.entities.indexOf(entity)
+        val choice = signOrder(o.thing.choices).getOrNull(if (pane >= 0) pane else under) ?: return
+        Log.i(TAG, "sign taken: ${choice.word} (tap on ${if (pane >= 0) "its pane" else on})")
         turn.take(o.thing, choice)
         away()
     }
@@ -515,6 +523,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
 
     private fun away() {
         out = null
+        under = -1
         signs.hide()
         panes.setEnabled(false)
     }
