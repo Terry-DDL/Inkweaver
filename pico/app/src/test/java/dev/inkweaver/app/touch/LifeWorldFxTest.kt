@@ -70,8 +70,9 @@ class LifeWorldFxTest {
     fun theRoarReachesNearThingsFirstAndLeavesNothingDisplaced() {
         val wave = RoarWave()
         wave.start(0f, 0f, 1f, nowSec = 10f)
-        assertTrue(wave.push(2f, 10.25f) > 0f)
-        assertEquals(0f, wave.push(12f, 10.25f), 0f)
+        val there = 10f + 2f / RoarWave.SPEED + 0.1f
+        assertTrue(wave.push(2f, there) > 0f)
+        assertEquals(0f, wave.push(12f, there), 0f)
         var t = 10f
         var moved = 0f
         while (t < 13f) {
