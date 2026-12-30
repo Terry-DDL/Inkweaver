@@ -587,6 +587,12 @@ internal class SharedEnvironment(
         setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) water * ripK * w else 0f)
     }
 
+    /** The colour the ground's own paint is multiplied by while something shines on it; white is as painted. */
+    fun lightGround(colour: com.pico.spatial.core.math.Color4) {
+        groundColorMat?.setBaseColor(colour)
+        groundColorOpaqueMat?.setBaseColor(colour)
+    }
+
     /** Rotates the two sky cloud layers slowly at distinct speeds so depth reads clearly over time. */
     fun advanceClouds(timeSec: Float) {
         if (!cloudsAllowed) return

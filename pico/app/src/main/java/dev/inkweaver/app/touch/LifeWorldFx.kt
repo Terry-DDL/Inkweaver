@@ -7,6 +7,8 @@ import dev.inkweaver.app.sound.SoundEvent
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
@@ -14,7 +16,7 @@ import kotlin.math.sqrt
  * Pure-Kotlin state and timing for the seven painted world effects triggered by `LifePlayer.worldFx` (IW-34).
  *
  * Enforces:
- * - At most [MAX_PETAL_BURSTS] petal bursts per mounted world.
+ * - Petals fall every time they are chosen.
  * - Painted, unhurried fade-in / fade-out curves (never sharp flashing pops).
  * - Instant, complete [reset] on Return, Reset, handover, or release.
  */
@@ -38,30 +40,23 @@ class LifeWorldFx {
     )
 
     private val active = HashMap<LifeAction, ActiveFx>(7)
-    var petalBurstsUsed: Int = 0
-        private set
-
     fun isActive(action: LifeAction): Boolean = action in active
     fun activeOf(action: LifeAction): ActiveFx? = active[action]
     fun anyActive(): Boolean = active.isNotEmpty()
 
     /**
      * Starts [action] centred at ([x], [y], [z]) with subject [radius] at clock [nowSec].
-     * Returns true if the effect started (false for non-FX actions or once the petal cap is reached).
+     * Returns true if the effect started (false for non-FX actions).
      */
     fun trigger(
         action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float,
         local: Boolean = false, falls: Boolean = false,
     ): Boolean {
         val dur = durationOf(action) ?: return false
-        if (action == LifeAction.PETALS) {
-            if (petalBurstsUsed >= MAX_PETAL_BURSTS) return false
-            petalBurstsUsed++
-        }
         val r = radius.coerceIn(if (local) 0.2f else 0.4f, 4.0f)
         val previous = active[action]
         val from = if (action == LifeAction.GLOW && previous != null) {
-            glowStrength(nowSec - previous.startSec, previous.glowFrom)
+            shineStrength(nowSec - previous.startSec, previous.glowFrom)
         } else 0f
         active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, strength = from, local = local, falls = falls, glowFrom = from)
         return true
@@ -84,25 +79,13 @@ class LifeWorldFx {
             }
             val p = (elapsed / fx.durationSec).coerceIn(0f, 1f)
             fx.progress = p
-            fx.strength = if (fx.action == LifeAction.GLOW) glowStrength(elapsed, fx.glowFrom) else strengthAt(fx.action, p)
+            fx.strength = if (fx.action == LifeAction.GLOW) shineStrength(elapsed, fx.glowFrom) else strengthAt(fx.action, p)
         }
-    }
-
-    /** True while the petal emitter should actively spawn new petals (first slice of the burst only). */
-    fun shouldEmitPetals(): Boolean {
-        val p = active[LifeAction.PETALS] ?: return false
-        return p.progress < PETAL_EMIT_FRACTION
     }
 
     /** Clears every active effect at once (called on Return / Reset / handover / release). */
     fun reset() {
         active.clear()
-    }
-
-    /** Full reset including the per-world petal burst counter (used only on mount or tests). */
-    fun resetAll() {
-        active.clear()
-        petalBurstsUsed = 0
     }
 
     /** Extracted bright/warm vertices for the painted lantern/window glow shell (pure Kotlin). */
@@ -118,14 +101,18 @@ class LifeWorldFx {
     )
 
     companion object {
-        const val MAX_PETAL_BURSTS = 2
-        const val PETAL_EMIT_FRACTION = 0.34f
+        const val PETAL_SECONDS = 9.5f
         internal const val GLOW_SECONDS = 2.6f
+        internal const val SHINE_SECONDS = 3.6f
+        /** The one peak of the swell, after its gathering. */
+        internal const val SHINE_PEAK_SEC = 0.95f
+        /** How much a surface at the being's feet gains in its brightest colour channel. */
+        internal const val SHINE_GAIN = 1.5f
 
         /** Duration in seconds for each of the seven world effects, or null for non-FX actions. */
         fun durationOf(action: LifeAction): Float? = when (action) {
-            LifeAction.GLOW -> GLOW_SECONDS
-            LifeAction.PETALS -> 2.8f
+            LifeAction.GLOW -> SHINE_SECONDS
+            LifeAction.PETALS -> PETAL_SECONDS
             LifeAction.MIST -> 4.2f
             LifeAction.SPARKS -> 1.8f
             LifeAction.BUBBLES -> 2.2f
@@ -146,7 +133,7 @@ class LifeWorldFx {
         fun strengthAt(action: LifeAction, progress: Float): Float {
             val p = progress.coerceIn(0f, 1f)
             return when (action) {
-                LifeAction.GLOW -> glowStrength(p * GLOW_SECONDS)
+                LifeAction.GLOW -> shineStrength(p * SHINE_SECONDS)
                 LifeAction.INK_RIPPLE, LifeAction.WATER_RING -> {
                     val rise = smoothstep(0f, 0.10f, p)
                     val fall = 1f - smoothstep(0.28f, 1f, p)
@@ -171,7 +158,31 @@ class LifeWorldFx {
             }
         }
 
-        /** Ease in from any light still visible, then wash out once. */
+        /** A gathering of half a second, one swell, a long sinking. Light still visible from before carries on. */
+        internal fun shineStrength(seconds: Float, from: Float = 0f): Float {
+            val rise = 0.22f * smoothstep(0f, 0.5f, seconds) + 0.78f * smoothstep(0.45f, SHINE_PEAK_SEC, seconds)
+            val fall = 1f - smoothstep(SHINE_PEAK_SEC + 0.1f, SHINE_SECONDS, seconds)
+            return (from + (1f - from) * rise) * fall
+        }
+
+        /** The being's own colour as light: its brightest channel full, a little warm white so that dark paint shines too. */
+        internal fun shineColour(linear: FloatArray): FloatArray {
+            val top = maxOf(linear[0], linear[1], linear[2], 1e-3f)
+            val warm = floatArrayOf(1f, 0.82f, 0.55f)
+            return FloatArray(3) { 0.72f * linear[it] / top + 0.28f * warm[it] }
+        }
+
+        /** Share of the light that still arrives [distance] metres from the being, half of it at [reach]. */
+        internal fun shineFalloff(distance: Float, reach: Float): Float = 1f / (1f + (distance / reach) * (distance / reach))
+
+        /** Metres the light carries: a larger being lights farther. */
+        internal fun shineReach(radius: Float): Float = 7f + 3f * radius.coerceIn(0.2f, 4f)
+
+        /** What a surface's own colour is multiplied by, so that light never darkens and never paints over. */
+        internal fun shineTint(colour: FloatArray, amount: Float): FloatArray =
+            FloatArray(3) { 1f + SHINE_GAIN * amount.coerceIn(0f, 1f) * colour[it] }
+
+        /** The short breath of a lamp or a window that a rule lights (ActPlayer), not the being's shine. */
         internal fun glowStrength(seconds: Float, from: Float = 0f): Float {
             val rise = smoothstep(0f, 0.30f, seconds)
             val fall = 1f - smoothstep(0.80f, GLOW_SECONDS, seconds)
@@ -275,6 +286,114 @@ class LifeWorldFx {
             val warm = r > 0.32f && g > 0.14f && r > b * 1.45f
             return lum >= 0.42f || warm
         }
+    }
+}
+
+/** The petals that have landed: they lie where the first shower of this visit let them fall, until [clear]. */
+internal class SettledPetals {
+    var x = 0f
+        private set
+    var z = 0f
+        private set
+    var share = 0f
+        private set
+
+    /** A shower whose middle is [atX], [atZ] has run to [progress]; more lie as the first ones arrive. */
+    fun fall(atX: Float, atZ: Float, progress: Float) {
+        if (share <= 0f) { x = atX; z = atZ }
+        share = maxOf(share, smoothstep(0.2f, 0.75f, progress))
+    }
+
+    fun clear() { share = 0f }
+}
+
+/** A cherry petal: rounded, a notch at its tip, curved like a shallow bowl. */
+internal object PetalShape {
+    /** Along and across the petal, in halves of its length, and how far it lifts; the first is its middle. */
+    private val OUTLINE = floatArrayOf(
+        0f, 0f, 0f,
+        -1f, 0f, 0.10f, -0.55f, 0.48f, 0.14f, 0.10f, 0.80f, 0.24f, 0.70f, 0.70f, 0.32f, 1f, 0.34f, 0.36f,
+        0.70f, 0f, 0.20f,
+        1f, -0.34f, 0.36f, 0.70f, -0.70f, 0.32f, 0.10f, -0.80f, 0.24f, -0.55f, -0.48f, 0.14f,
+    )
+    const val VERTICES = 11
+    const val TRIANGLES = 10
+
+    fun indices(count: Int): IntArray {
+        val idx = IntArray(count * TRIANGLES * 3)
+        for (n in 0 until count) for (t in 0 until TRIANGLES) {
+            val at = (n * TRIANGLES + t) * 3
+            idx[at] = n * VERTICES
+            idx[at + 1] = n * VERTICES + 1 + (t + 1) % TRIANGLES
+            idx[at + 2] = n * VERTICES + 1 + t
+        }
+        return idx
+    }
+
+    /** Writes petal [n] into [out]: [half] its half length, turned by [yaw] about the upright and [roll] about its own length. */
+    fun put(out: FloatArray, n: Int, x: Float, y: Float, z: Float, half: Float, yaw: Float, roll: Float) {
+        val cy = cos(yaw); val sy = sin(yaw)
+        val cr = cos(roll); val sr = sin(roll)
+        for (k in 0 until VERTICES) {
+            val along = OUTLINE[k * 3] * half
+            val across = OUTLINE[k * 3 + 1] * half
+            val lift = OUTLINE[k * 3 + 2] * half
+            val side = across * cr - lift * sr
+            val up = across * sr + lift * cr
+            val at = (n * VERTICES + k) * 3
+            out[at] = x + along * cy - side * sy
+            out[at + 1] = y + up
+            out[at + 2] = z + along * sy + side * cy
+        }
+    }
+}
+
+/** Petals all round a place, each falling and turning by itself; the same [seed] gives the same shower. */
+internal class PetalShower(val count: Int, seed: Int) {
+    private val random = kotlin.random.Random(seed)
+    /** For each: x, z, share of the height at the start, fall speed, half length, yaw, yaw speed, roll speed. */
+    private val own = FloatArray(count * OWN)
+    val positions = FloatArray(count * PetalShape.VERTICES * 3)
+
+    init {
+        for (n in 0 until count) {
+            // Even in distance, so that they are dense close by and thin far off.
+            val distance = NEAR + (FAR - NEAR) * random.nextFloat()
+            val round = random.nextFloat() * 2f * PI.toFloat()
+            val at = n * OWN
+            own[at] = cos(round) * distance
+            own[at + 1] = sin(round) * distance
+            own[at + 2] = random.nextFloat()
+            own[at + 3] = 0.3f + 0.3f * random.nextFloat()
+            own[at + 4] = 0.036f + 0.019f * random.nextFloat()
+            own[at + 5] = random.nextFloat() * 2f * PI.toFloat()
+            own[at + 6] = (random.nextFloat() - 0.5f) * 2f
+            own[at + 7] = 1.2f + 2.6f * random.nextFloat()
+        }
+    }
+
+    /** Where every petal is [seconds] after the start, around [x], [z]; [left] 1 to 0 lets them vanish. */
+    fun at(seconds: Float, x: Float, z: Float, left: Float = 1f) {
+        for (n in 0 until count) {
+            val at = n * OWN
+            val phase = own[at + 2]
+            val down = (phase * HEIGHT + seconds * own[at + 3]) % HEIGHT
+            val y = HEIGHT - down
+            val there = smoothstep(0f, 0.9f, seconds - phase * 0.6f) *
+                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * left
+            val sway = 0.18f * sin(seconds * 1.6f + phase * 40f)
+            PetalShape.put(
+                positions, n, x + own[at] + sway, y, z + own[at + 1] + sway * 0.6f, own[at + 4] * there,
+                own[at + 5] + seconds * own[at + 6], seconds * own[at + 7] + own[at + 5],
+            )
+        }
+    }
+
+    companion object {
+        private const val OWN = 8
+        const val NEAR = 0.7f
+        const val FAR = 14f
+        const val HEIGHT = 3.6f
     }
 }
 

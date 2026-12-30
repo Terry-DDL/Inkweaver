@@ -2,6 +2,8 @@ package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.paint.RoarWave
 import dev.inkweaver.app.paint.ActBox
 import dev.inkweaver.app.sound.SoundEvent
 import kotlin.math.cos
@@ -18,6 +20,75 @@ import org.junit.Test
 
 class LifeWorldFxTest {
     @get:Rule val seed = TestSeed
+
+    @Test
+    fun allSevenEffectsStartAnimateAndFinish() {
+        val fx = LifeWorldFx()
+        val all = listOf(
+            LifeAction.GLOW, LifeAction.PETALS, LifeAction.MIST, LifeAction.SPARKS,
+            LifeAction.BUBBLES, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
+        )
+        for (a in all) {
+            assertTrue("Expected $a to start", fx.trigger(a, 0f, 0f, 0f, 1.0f, nowSec = 1.0f))
+            assertTrue(fx.isActive(a))
+            val dur = LifeWorldFx.durationOf(a)!!
+            fx.advance(1.0f + dur * 0.35f)
+            assertTrue("Expected positive strength mid-way for $a", fx.activeOf(a)!!.strength > 0.1f)
+            fx.advance(1.0f + dur + 0.05f)
+            assertFalse("Expected $a to finish", fx.isActive(a))
+        }
+        assertFalse(fx.anyActive())
+        assertFalse(fx.trigger(LifeAction.WAIT, 0f, 0f, 0f, 1f, nowSec = 2f))
+    }
+
+    @Test
+    fun petalsFallEveryTimeTheyAreChosen() {
+        val fx = LifeWorldFx()
+        repeat(6) { n ->
+            val now = n * 20f
+            assertTrue(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, nowSec = now))
+            fx.advance(now + LifeWorldFx.PETAL_SECONDS * 0.8f)
+            assertTrue("still falling after eight seconds", fx.isActive(LifeAction.PETALS))
+            fx.advance(now + LifeWorldFx.PETAL_SECONDS + 0.1f)
+            assertFalse(fx.anyActive())
+        }
+    }
+
+    @Test
+    fun aRoarShakesByFamilyAndSizeAndASmallMeowDoesNot() {
+        assertEquals(0f, RoarWave.strengthOf(VoiceFamily.MEOW, 0.4f, 1f), 0f)
+        assertEquals(0f, RoarWave.strengthOf(VoiceFamily.CHIRP, 2f, 1f), 0f)
+        for (family in listOf(VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.NEIGH, VoiceFamily.MOO)) {
+            assertTrue(RoarWave.strengthOf(family, 0.5f, 1f) > 0f)
+        }
+        assertTrue(RoarWave.strengthOf(VoiceFamily.MEOW, 2.5f, 1f) > 0f)
+        assertTrue(RoarWave.strengthOf(VoiceFamily.ROAR, 3f, 1f) > RoarWave.strengthOf(VoiceFamily.ROAR, 0.5f, 1f))
+        assertTrue(RoarWave.strengthOf(VoiceFamily.ROAR, 1f, 0.4f) < RoarWave.strengthOf(VoiceFamily.ROAR, 1f, 1f))
+    }
+
+    @Test
+    fun theRoarReachesNearThingsFirstAndLeavesNothingDisplaced() {
+        val wave = RoarWave()
+        wave.start(0f, 0f, 1f, nowSec = 10f)
+        val there = 10f + 2f / RoarWave.SPEED + 0.1f
+        assertTrue(wave.push(2f, there) > 0f)
+        assertEquals(0f, wave.push(12f, there), 0f)
+        var t = 10f
+        var moved = 0f
+        while (t < 13f) {
+            for (d in listOf(0f, 5f, 12f)) {
+                val off = hypot(wave.tremble(d, t, 0f), wave.tremble(d, t, 1.9f))
+                assertTrue("moved $off m", off <= 0.03f)
+                moved = maxOf(moved, off)
+                if (t > 10f + RoarWave.SECONDS) assertEquals(0f, off, 0f)
+            }
+            t += 1f / 90f
+        }
+        assertTrue(moved > 0.005f)
+        wave.start(0f, 0f, 1f, nowSec = 20f)
+        wave.clear()
+        assertEquals(0f, wave.tremble(0f, 20.2f, 0f), 0f)
+    }
 
     @Test
     fun shineWithAnAnchorPastTheOppositeFaceStaysInFrontOfTheEye() {
@@ -132,58 +203,53 @@ class LifeWorldFxTest {
     }
 
     @Test
-    fun allSevenEffectsStartAnimateAndFinish() {
-        val fx = LifeWorldFx()
-        val all = listOf(
-            LifeAction.GLOW, LifeAction.PETALS, LifeAction.MIST, LifeAction.SPARKS,
-            LifeAction.BUBBLES, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
-        )
-        for (a in all) {
-            assertTrue("Expected $a to start", fx.trigger(a, 0f, 0f, 0f, 1.0f, nowSec = 1.0f))
-            assertTrue(fx.isActive(a))
-            val dur = LifeWorldFx.durationOf(a)!!
-            fx.advance(1.0f + dur * 0.35f)
-            assertTrue("Expected positive strength mid-way for $a", fx.activeOf(a)!!.strength > 0.1f)
-            fx.advance(1.0f + dur + 0.05f)
-            assertFalse("Expected $a to finish", fx.isActive(a))
-        }
-        assertFalse(fx.anyActive())
-        assertFalse(fx.trigger(LifeAction.WAIT, 0f, 0f, 0f, 1f, nowSec = 2f))
-    }
-
-    @Test
-    fun petalBurstCappedAtTwoPerWorld() {
-        val fx = LifeWorldFx()
-        assertTrue(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, nowSec = 0f))
-        assertTrue(fx.shouldEmitPetals())
-        fx.advance(2.9f)
-        assertFalse(fx.shouldEmitPetals())
-
-        assertTrue(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, nowSec = 3f))
-        assertEquals(2, fx.petalBurstsUsed)
-        fx.advance(6.0f)
-
-        assertFalse("Third petal burst must be blocked", fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, nowSec = 7f))
-        assertEquals(2, fx.petalBurstsUsed)
-    }
-
-    @Test
     fun choosingGlowDuringTheFadeKeepsTheLightAndRisesAgain() {
         val fx = LifeWorldFx()
         fun trigger(now: Float) = fx.trigger(LifeAction.GLOW, 0f, 0f, 0f, 1f, now)
         fun strength() = fx.activeOf(LifeAction.GLOW)!!.strength
         trigger(0f)
-        fx.advance(1.5f)
+        fx.advance(2.2f)
         val before = strength()
         assertTrue(before in 0.1f..0.9f)
-        trigger(1.5f)
+        trigger(2.2f)
         assertEquals(before, strength(), 1e-6f)
-        fx.advance(1.65f)
+        fx.advance(2.8f)
         assertTrue(strength() > before)
-        fx.advance(1.8f)
-        assertEquals(1f, strength(), 1e-5f)
-        fx.advance(4.11f)
+        fx.advance(2.2f + LifeWorldFx.SHINE_PEAK_SEC)
+        assertTrue(strength() > 0.99f)
+        fx.advance(2.2f + LifeWorldFx.SHINE_SECONDS + 0.01f)
         assertNull(fx.activeOf(LifeAction.GLOW))
+    }
+
+    @Test
+    fun shineGathersSwellsOnceAndSinks() {
+        var last = 0f
+        var turns = 0
+        var rising = true
+        var t = 0f
+        while (t <= LifeWorldFx.SHINE_SECONDS) {
+            val s = LifeWorldFx.shineStrength(t)
+            if (rising && s < last - 1e-5f) { rising = false; turns++ }
+            if (!rising && s > last + 1e-5f) { rising = true; turns++ }
+            last = s
+            t += 1f / 90f
+        }
+        assertEquals("one peak", 1, turns)
+        assertTrue("still gathering at half a second", LifeWorldFx.shineStrength(0.45f) < 0.3f)
+        assertTrue("full at its peak", LifeWorldFx.shineStrength(LifeWorldFx.SHINE_PEAK_SEC) > 0.99f)
+        assertTrue("still sinking a second and a half later", LifeWorldFx.shineStrength(2.4f) > 0.15f)
+        assertEquals(0f, LifeWorldFx.shineStrength(LifeWorldFx.SHINE_SECONDS), 1e-5f)
+    }
+
+    @Test
+    fun shineLightsInTheBeingsColourAndReachesFartherFromALargerOne() {
+        val blue = LifeWorldFx.shineColour(floatArrayOf(0.02f, 0.05f, 0.4f))
+        assertTrue(blue[2] > blue[0] && blue[2] > blue[1])
+        val lit = LifeWorldFx.shineTint(blue, 1f)
+        assertTrue("light never darkens", lit.all { it > 1f })
+        assertTrue(LifeWorldFx.shineTint(blue, 0f).all { it == 1f })
+        assertTrue(LifeWorldFx.shineReach(3f) > LifeWorldFx.shineReach(0.3f))
+        assertTrue(LifeWorldFx.shineFalloff(20f, 8f) < LifeWorldFx.shineFalloff(2f, 8f))
     }
 
     @Test
@@ -194,12 +260,9 @@ class LifeWorldFxTest {
         fx.trigger(LifeAction.MIST, 0f, 0f, 0f, 1f, nowSec = 0f)
         fx.advance(0.4f)
         assertTrue(fx.anyActive())
-        assertTrue(fx.shouldEmitPetals())
 
         fx.reset()
         assertFalse(fx.anyActive())
-        assertFalse(fx.shouldEmitPetals())
-        assertEquals(1, fx.petalBurstsUsed)
     }
 
     @Test
@@ -232,5 +295,77 @@ class LifeWorldFxTest {
         assertNull(LifeWorldFx.soundFor(LifeAction.MIST))
         assertNull(LifeWorldFx.soundFor(LifeAction.INK_RIPPLE))
         assertNotNull(LifeWorldFx.soundFor(LifeAction.SPARKS))
+    }
+
+    @Test fun `a great call of any caller starts the wave and a small meow does not`() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(50) {
+            val wave = RoarWave()
+            val x = random.nextFloat() * 8f - 4f
+            val z = random.nextFloat() * 8f - 4f
+            val size = 0.2f + random.nextFloat() * 1.6f
+            assertTrue(!wave.call(VoiceFamily.MEOW, size, 1f, x, z, null, null, 5f))
+            assertTrue(!wave.active(5.1f))
+            // A companion has no head to ask for: its mouth is within its own size of its middle.
+            assertTrue(wave.call(VoiceFamily.GROWL, size, 1f, x, z, null, floatArrayOf(x + 3f, 1.6f, z + 3f), 5f))
+            assertTrue(wave.active(5.1f))
+            assertTrue(kotlin.math.hypot(wave.x - x, wave.z - z) <= size)
+        }
+    }
+
+    @Test fun `the wave starts at the head, wherever it points, and reaches far things later`() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(50) {
+            val head = floatArrayOf(random.nextFloat() * 6f - 3f, 1f, random.nextFloat() * 6f - 3f, 0.3f)
+            val wave = RoarWave()
+            // The person stands somewhere else than where the head points.
+            assertTrue(wave.call(VoiceFamily.ROAR, 2f, 1f, 0f, 0f, head, floatArrayOf(9f, 1.6f, -9f), 2f))
+            assertEquals(head[0], wave.x, 0f)
+            assertEquals(head[2], wave.z, 0f)
+            val near = 1f + random.nextFloat() * 4f
+            val far = near + 4f + random.nextFloat() * 6f
+            fun firstAt(distance: Float) = (0..300).map { 2f + it * 0.01f }.first { wave.push(distance, it) > 0.02f }
+            assertTrue(firstAt(far) > firstAt(near) + 0.25f)
+        }
+    }
+
+    @Test fun `settled petals stay where they lay until the visit ends`() {
+        val settled = SettledPetals()
+        settled.fall(1f, 2f, 0.9f)
+        val share = settled.share
+        assertTrue(share > 0.9f)
+        settled.fall(7f, -4f, 0.1f)
+        assertEquals(1f, settled.x, 0f)
+        assertEquals(2f, settled.z, 0f)
+        assertEquals(share, settled.share, 0f)
+        settled.clear()
+        assertEquals(0f, settled.share, 0f)
+        settled.fall(7f, -4f, 0.9f)
+        assertEquals(7f, settled.x, 0f)
+    }
+
+    @Test fun `hundreds of petals are before the person at any moment of the shower`() {
+        repeat(5) {
+            val shower = PetalShower(2600, kotlin.random.Random.nextInt())
+            val x = kotlin.random.Random.nextFloat() * 10f - 5f
+            var seconds = 2.5f
+            while (seconds < 7.5f) {
+                shower.at(seconds, x, 3f)
+                var seen = 0
+                for (n in 0 until shower.count) {
+                    val at = n * PetalShape.VERTICES * 3
+                    val dx = shower.positions[at] - x
+                    val up = shower.positions[at + 1] - 1.6f
+                    val ahead = -(shower.positions[at + 2] - 3f)
+                    val long = kotlin.math.abs(shower.positions[at + 3] - shower.positions[at]) +
+                        kotlin.math.abs(shower.positions[at + 4] - shower.positions[at + 1]) +
+                        kotlin.math.abs(shower.positions[at + 5] - shower.positions[at + 2])
+                    // Ninety degrees to each side and up and down, looking level.
+                    if (long > 0.01f && ahead > 0.3f && kotlin.math.abs(dx) < ahead && kotlin.math.abs(up) < ahead) seen++
+                }
+                assertTrue("$seen at $seconds", seen >= 300)
+                seconds += 0.5f
+            }
+        }
     }
 }

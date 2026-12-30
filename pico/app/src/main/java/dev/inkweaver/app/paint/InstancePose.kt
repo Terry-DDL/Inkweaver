@@ -21,14 +21,15 @@ data class InstancePose(
     /** The mesh looks along +z, not +x. */
     val noseZ: Boolean = false,
 ) {
-    fun toTransform(): Transform = Transform(
+    /** [upright] 1 as planted; less where something presses it down. */
+    fun toTransform(upright: Float = 1f): Transform = Transform(
         Vector3(x, y, z),
         EulerAngles(
             if (noseZ) -pitchRad * 180f / PI.toFloat() else 0f,
             yawRad * 180f / PI.toFloat(),
             if (noseZ) 0f else pitchRad * 180f / PI.toFloat(),
         ),
-        Vector3(scale, scale, scale),
+        Vector3(scale, scale * upright, scale),
     )
 
     companion object {

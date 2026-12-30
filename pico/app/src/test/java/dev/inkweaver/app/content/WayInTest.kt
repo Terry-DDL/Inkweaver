@@ -467,4 +467,30 @@ class WayInTest {
         assertEquals(0f, inkShare(flower = true, bloom = 0f), 0f)
         for (flower in listOf(true, false)) assertEquals(1f, inkShare(flower, 1f), 1e-6f)
     }
+
+    @Test
+    fun theRibbonsRestAndMeltIntoOneStillSheet() {
+        assertEquals(0f, CocoonMotion.calmed(CocoonMotion.REST_FROM, 0f, -1f), 0f)
+        var s = 9.6f
+        while (s < 60f) {
+            assertEquals("ribbons left at $s", 1f, CocoonMotion.calmed(s, 0f, -1f), 1e-5f)
+            assertEquals("something moves at $s", CocoonMotion.rested(9.6f), CocoonMotion.rested(s), 1e-5f)
+            // Through the opening it stays as it is, and fades with all the paper.
+            assertEquals(1f, CocoonMotion.calmed(s + 1f, 1f, -1f), 1e-5f)
+            s += 0.37f
+        }
+        var before = 0f
+        s = 0f
+        while (s < 12f) {
+            val now = CocoonMotion.rested(s)
+            assertTrue("a step at $s", now - before in 0f..1f / 80f)
+            before = now
+            s += 1f / 90f
+        }
+        // An answer before the ink wakes leaves the way as it was; on the way back the winding has its ribbons again.
+        for (late in floatArrayOf(7f, 9f, 12f)) assertEquals(0f, CocoonMotion.calmed(late, late - 3f, -1f), 0f)
+        assertEquals(0f, CocoonMotion.calmed(30f, 0f, 0.7f), 0f)
+        assertEquals(1f, CocoonMotion.calmed(30f, 0f, 0f), 0f)
+        assertEquals(0f, CocoonMotion.calmed(30f, 5f, 0f), 0f)
+    }
 }
