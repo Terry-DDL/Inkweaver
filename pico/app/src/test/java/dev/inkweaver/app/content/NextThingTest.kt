@@ -104,6 +104,16 @@ class NextThingTest {
     }
 
     @Test
+    fun theWordsAtTheDeskAreReadWithTheHandOverThePaper() {
+        for (home in listOf(true, false)) for (dragged in listOf(true, false)) {
+            assertTrue("a hand over the sheet draws nothing yet", !drawsNow(inWorld = false, ofBrush = false, dragged, penDown = false, home))
+            assertTrue("a pen on it does", drawsNow(inWorld = false, ofBrush = false, dragged, penDown = true, home))
+            assertEquals(dragged, drawsNow(inWorld = true, ofBrush = true, dragged, penDown = false, home))
+            assertEquals(!home, drawsNow(inWorld = true, ofBrush = false, dragged, penDown = false, home))
+        }
+    }
+
+    @Test
     fun wordsCutOffEarlyAreNotLearned() {
         val learned = learned()
         val saying = Saying(learned)
