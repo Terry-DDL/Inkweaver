@@ -308,6 +308,25 @@ class FreeInkState {
         revision++
     }
 
+    /**
+     * Commits a stroke whose half-widths are already metres on the sheet.
+     * A negative speed marks that half-width; a stroke from the hand never has one.
+     */
+    internal fun commitMeasured(points: List<PaperPoint>, halves: List<Float>) {
+        if (points.isEmpty()) return
+        finishAnyActiveInteraction(cancelled = true)
+        val clamped = points.map { clampToPaper(it) }
+        val widths = List(clamped.size) { -(halves.getOrElse(it) { halves.lastOrNull() ?: 0.004f }.coerceAtLeast(0.0004f)) }
+        strokes = strokes + InkStroke(
+            id = nextStrokeId++,
+            points = clamped,
+            speeds = widths,
+            pressures = List(clamped.size) { 0.67f },
+        )
+        statusNote = "Drawn"
+        revision++
+    }
+
     private fun finishAnyActiveInteraction(cancelled: Boolean) {
         if (activeStroke != null) {
             endStroke(cancelled = cancelled)

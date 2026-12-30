@@ -7,8 +7,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalContext
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.sound.WorldSound
+import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -69,6 +71,7 @@ internal fun rememberDebugWholeWay(
     onReturn: () -> Unit,
     onDesk: (String) -> Unit,
 ): () -> FloatArray? {
+    val context = LocalContext.current
     val latestEntered by rememberUpdatedState(isEntered)
     val latestSharedReady by rememberUpdatedState(sharedReady)
     val latestOnEnter by rememberUpdatedState(onEnter)
@@ -269,6 +272,19 @@ internal fun rememberDebugWholeWay(
                         Log.i(WW_TAG, "ww_enter_skipped idx=$idx entered=$latestEntered shared=$latestSharedReady")
                     }
                 }
+                cmd.startsWith("ink:") -> {
+                    val name = cmd.substringAfter("ink:").substringAfterLast('/').ifBlank { "ink.txt" }
+                    val file = File(context.getExternalFilesDir(null), name)
+                    inkState.reset()
+                    if (file.isFile) loadMeasuredInk(inkState, file)
+                    if (!latestEntered && latestSharedReady) {
+                        latestOnEnter()
+                        Log.i(WW_TAG, "ww_enter ink=$name strokes=${inkState.strokes.size}")
+                    } else {
+                        Log.i(WW_TAG, "ww_enter_skipped ink=$name entered=$latestEntered shared=$latestSharedReady file=${file.isFile}")
+                    }
+                }
+                cmd == "clock" -> Log.i(WW_TAG, "ww_clock t=${"%.2f".format(java.util.Locale.US, moverTimeSec())}")
                 cmd == "touch" || cmd == "touch_own" -> {
                     val t0 = SystemClock.elapsedRealtime()
                     val beforePlayers = worldSound.activePlayerCount
@@ -409,4 +425,36 @@ internal fun rememberDebugWholeWay(
         }
     }
     return { DebugWholeWay.headOverride }
+}
+
+/**
+ * One stroke per block of `x y r` lines, in metres on the sheet, r the drawn half-width.
+ * A blank line ends a stroke. A single point keeps the half he drew.
+ */
+private fun loadMeasuredInk(ink: FreeInkState, file: File) {
+    val blocks = ArrayList<ArrayList<FloatArray>>()
+    var current = ArrayList<FloatArray>()
+    file.bufferedReader().useLines { lines ->
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) {
+                if (current.isNotEmpty()) {
+                    blocks.add(current)
+                    current = ArrayList()
+                }
+                continue
+            }
+            val parts = line.split(Regex("\\s+"))
+            if (parts.size < 2) continue
+            val x = parts[0].toFloatOrNull() ?: continue
+            val y = parts[1].toFloatOrNull() ?: continue
+            val half = parts.getOrNull(2)?.toFloatOrNull() ?: 0.004f
+            current.add(floatArrayOf(x, y, half))
+        }
+    }
+    if (current.isNotEmpty()) blocks.add(current)
+    for (block in blocks) {
+        if (block.isEmpty()) continue
+        ink.commitMeasured(block.map { PaperPoint(it[0], it[1]) }, block.map { it[2] })
+    }
 }

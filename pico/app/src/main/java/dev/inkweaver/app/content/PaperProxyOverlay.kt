@@ -329,10 +329,15 @@ internal class PaperProxyOverlay {
                 FloatArray(at.size) { (at[it].x + bounds.left - ContractToWorldTransform.PAPER_PANEL_WIDTH_DP * 0.5f) * m },
                 FloatArray(at.size) { (ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP * 0.5f - at[it].y - bounds.top) * m },
                 FloatArray(at.size) {
-                    val pressure = stroke.pressures.getOrNull(it)?.coerceIn(0.15f, 1f) ?: 0.67f
-                    val radius = if (dot) (7.2f + 7.5f * pressure).coerceIn(6.5f, 16f)
-                    else SumiInkEngine.brushRadius(scale, stroke.speeds.getOrNull(it)?.coerceIn(0f, 1f) ?: 0.4f, pressure)
-                    radius * stroke.fine * m
+                    val given = stroke.speeds.getOrNull(it)
+                    // A measured half is metres on the sheet. The same map that places the points makes it world metres.
+                    if (given != null && given < 0f) -given * metrics.pxPerMeter * m
+                    else {
+                        val pressure = stroke.pressures.getOrNull(it)?.coerceIn(0.15f, 1f) ?: 0.67f
+                        val radius = if (dot) (7.2f + 7.5f * pressure).coerceIn(6.5f, 16f)
+                        else SumiInkEngine.brushRadius(scale, given?.coerceIn(0f, 1f) ?: 0.4f, pressure)
+                        radius * stroke.fine * m
+                    }
                 },
             )
         }
