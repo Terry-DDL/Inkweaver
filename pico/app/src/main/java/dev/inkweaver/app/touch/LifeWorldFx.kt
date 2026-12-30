@@ -14,7 +14,7 @@ import kotlin.math.sqrt
  * Pure-Kotlin state and timing for the seven painted world effects triggered by `LifePlayer.worldFx` (IW-34).
  *
  * Enforces:
- * - At most [MAX_PETAL_BURSTS] petal bursts per mounted world.
+ * - Petals fall every time they are chosen.
  * - Painted, unhurried fade-in / fade-out curves (never sharp flashing pops).
  * - Instant, complete [reset] on Return, Reset, handover, or release.
  */
@@ -38,30 +38,23 @@ class LifeWorldFx {
     )
 
     private val active = HashMap<LifeAction, ActiveFx>(7)
-    var petalBurstsUsed: Int = 0
-        private set
-
     fun isActive(action: LifeAction): Boolean = action in active
     fun activeOf(action: LifeAction): ActiveFx? = active[action]
     fun anyActive(): Boolean = active.isNotEmpty()
 
     /**
      * Starts [action] centred at ([x], [y], [z]) with subject [radius] at clock [nowSec].
-     * Returns true if the effect started (false for non-FX actions or once the petal cap is reached).
+     * Returns true if the effect started (false for non-FX actions).
      */
     fun trigger(
         action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float,
         local: Boolean = false, falls: Boolean = false,
     ): Boolean {
         val dur = durationOf(action) ?: return false
-        if (action == LifeAction.PETALS) {
-            if (petalBurstsUsed >= MAX_PETAL_BURSTS) return false
-            petalBurstsUsed++
-        }
         val r = radius.coerceIn(if (local) 0.2f else 0.4f, 4.0f)
         val previous = active[action]
         val from = if (action == LifeAction.GLOW && previous != null) {
-            glowStrength(nowSec - previous.startSec, previous.glowFrom)
+            shineStrength(nowSec - previous.startSec, previous.glowFrom)
         } else 0f
         active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, strength = from, local = local, falls = falls, glowFrom = from)
         return true
@@ -84,25 +77,13 @@ class LifeWorldFx {
             }
             val p = (elapsed / fx.durationSec).coerceIn(0f, 1f)
             fx.progress = p
-            fx.strength = if (fx.action == LifeAction.GLOW) glowStrength(elapsed, fx.glowFrom) else strengthAt(fx.action, p)
+            fx.strength = if (fx.action == LifeAction.GLOW) shineStrength(elapsed, fx.glowFrom) else strengthAt(fx.action, p)
         }
-    }
-
-    /** True while the petal emitter should actively spawn new petals (first slice of the burst only). */
-    fun shouldEmitPetals(): Boolean {
-        val p = active[LifeAction.PETALS] ?: return false
-        return p.progress < PETAL_EMIT_FRACTION
     }
 
     /** Clears every active effect at once (called on Return / Reset / handover / release). */
     fun reset() {
         active.clear()
-    }
-
-    /** Full reset including the per-world petal burst counter (used only on mount or tests). */
-    fun resetAll() {
-        active.clear()
-        petalBurstsUsed = 0
     }
 
     /** Extracted bright/warm vertices for the painted lantern/window glow shell (pure Kotlin). */
@@ -118,14 +99,18 @@ class LifeWorldFx {
     )
 
     companion object {
-        const val MAX_PETAL_BURSTS = 2
-        const val PETAL_EMIT_FRACTION = 0.34f
+        const val PETAL_SECONDS = 9.5f
         internal const val GLOW_SECONDS = 2.6f
+        internal const val SHINE_SECONDS = 3.6f
+        /** The one peak of the swell, after its gathering. */
+        internal const val SHINE_PEAK_SEC = 0.95f
+        /** How much a surface at the being's feet gains in its brightest colour channel. */
+        internal const val SHINE_GAIN = 1.5f
 
         /** Duration in seconds for each of the seven world effects, or null for non-FX actions. */
         fun durationOf(action: LifeAction): Float? = when (action) {
-            LifeAction.GLOW -> GLOW_SECONDS
-            LifeAction.PETALS -> 2.8f
+            LifeAction.GLOW -> SHINE_SECONDS
+            LifeAction.PETALS -> PETAL_SECONDS
             LifeAction.MIST -> 4.2f
             LifeAction.SPARKS -> 1.8f
             LifeAction.BUBBLES -> 2.2f
@@ -146,7 +131,7 @@ class LifeWorldFx {
         fun strengthAt(action: LifeAction, progress: Float): Float {
             val p = progress.coerceIn(0f, 1f)
             return when (action) {
-                LifeAction.GLOW -> glowStrength(p * GLOW_SECONDS)
+                LifeAction.GLOW -> shineStrength(p * SHINE_SECONDS)
                 LifeAction.INK_RIPPLE, LifeAction.WATER_RING -> {
                     val rise = smoothstep(0f, 0.10f, p)
                     val fall = 1f - smoothstep(0.28f, 1f, p)
@@ -171,7 +156,31 @@ class LifeWorldFx {
             }
         }
 
-        /** Ease in from any light still visible, then wash out once. */
+        /** A gathering of half a second, one swell, a long sinking. Light still visible from before carries on. */
+        internal fun shineStrength(seconds: Float, from: Float = 0f): Float {
+            val rise = 0.22f * smoothstep(0f, 0.5f, seconds) + 0.78f * smoothstep(0.45f, SHINE_PEAK_SEC, seconds)
+            val fall = 1f - smoothstep(SHINE_PEAK_SEC + 0.1f, SHINE_SECONDS, seconds)
+            return (from + (1f - from) * rise) * fall
+        }
+
+        /** The being's own colour as light: its brightest channel full, a little warm white so that dark paint shines too. */
+        internal fun shineColour(linear: FloatArray): FloatArray {
+            val top = maxOf(linear[0], linear[1], linear[2], 1e-3f)
+            val warm = floatArrayOf(1f, 0.82f, 0.55f)
+            return FloatArray(3) { 0.72f * linear[it] / top + 0.28f * warm[it] }
+        }
+
+        /** Share of the light that still arrives [distance] metres from the being, half of it at [reach]. */
+        internal fun shineFalloff(distance: Float, reach: Float): Float = 1f / (1f + (distance / reach) * (distance / reach))
+
+        /** Metres the light carries: a larger being lights farther. */
+        internal fun shineReach(radius: Float): Float = 7f + 3f * radius.coerceIn(0.2f, 4f)
+
+        /** What a surface's own colour is multiplied by, so that light never darkens and never paints over. */
+        internal fun shineTint(colour: FloatArray, amount: Float): FloatArray =
+            FloatArray(3) { 1f + SHINE_GAIN * amount.coerceIn(0f, 1f) * colour[it] }
+
+        /** The short breath of a lamp or a window that a rule lights (ActPlayer), not the being's shine. */
         internal fun glowStrength(seconds: Float, from: Float = 0f): Float {
             val rise = smoothstep(0f, 0.30f, seconds)
             val fall = 1f - smoothstep(0.80f, GLOW_SECONDS, seconds)

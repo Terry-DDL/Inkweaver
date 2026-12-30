@@ -3,6 +3,8 @@ package dev.inkweaver.app.paint
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.form.VoiceFamily
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -89,6 +91,59 @@ internal class AirField {
         private const val MAX_IMPULSES = 6
         const val FALLOFF_RADIUS_M = 5.5f
         const val IMPULSE_GAIN = 0.095f
+    }
+}
+
+/** The wave of a great call: it runs out along the ground and pushes each thing when it gets there. */
+internal class RoarWave {
+    var x = 0f
+        private set
+    var z = 0f
+        private set
+    var strength = 0f
+        private set
+    private var startSec = 0f
+
+    fun start(x: Float, z: Float, strength: Float, nowSec: Float) {
+        this.x = x; this.z = z; this.strength = strength.coerceIn(0f, 1f); startSec = nowSec
+    }
+
+    fun active(nowSec: Float) = strength > 0f && nowSec - startSec in 0f..SECONDS
+
+    /** Seconds since the wave reached a place [distance] metres off; negative before that. */
+    fun since(distance: Float, nowSec: Float): Float = nowSec - startSec - distance / SPEED
+
+    /** How hard the wave pushes there now, 0 to 1. */
+    fun push(distance: Float, nowSec: Float): Float {
+        if (!active(nowSec)) return 0f
+        val a = since(distance, nowSec)
+        if (a <= 0f) return 0f
+        val near = 1f / (1f + (distance / REACH) * (distance / REACH))
+        val whole = 1f - smoothstep(SECONDS - 0.3f, SECONDS, nowSec - startSec)
+        return strength * near * whole * smoothstep(0f, 0.08f, a) * (1f - smoothstep(0.15f, LINGER, a))
+    }
+
+    /** The shake of a thing that cannot move, along one level axis, in metres; 0 before and after. */
+    fun tremble(distance: Float, nowSec: Float, phase: Float): Float =
+        TREMBLE * push(distance, nowSec) * sin(nowSec * 47f + phase)
+
+    fun clear() { strength = 0f }
+
+    companion object {
+        const val SPEED = 16f
+        const val SECONDS = 1.6f
+        const val LINGER = 0.8f
+        const val REACH = 14f
+        /** Along each of two axes, so that nothing leaves its place by more than 3 cm. */
+        const val TREMBLE = 0.021f
+
+        /** A call shakes the world when its family roars or the being is larger than 2 m; a small meow does not. */
+        fun strengthOf(family: VoiceFamily, size: Float, gain: Float): Float {
+            val loud = family == VoiceFamily.ROAR || family == VoiceFamily.GROWL ||
+                family == VoiceFamily.NEIGH || family == VoiceFamily.MOO
+            if (!loud && size <= 2f) return 0f
+            return gain.coerceIn(0f, 1f) * (0.55f + 0.45f * (size / 3f).coerceIn(0f, 1f))
+        }
     }
 }
 

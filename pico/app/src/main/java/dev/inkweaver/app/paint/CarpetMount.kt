@@ -93,6 +93,14 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         queue += UploadTask("carpet_lay") { ready = true; lay() }
     }
 
+    /** The grass of each ring lies down to [height] of its own, 1 upright: a roar passes over it. */
+    fun press(height: (ring: Int) -> Float) {
+        for ((r, ring) in sectors.withIndex()) {
+            val scale = Vector3(1f, height(r), 1f)
+            for (sector in ring) PaintedBatchRenderer.setTransform(sector.entity, scale = scale)
+        }
+    }
+
     /** [head] is the person in the world's metres, and where they look when it has five numbers. */
     fun follow(head: FloatArray?) {
         if (head == null || !ready) return

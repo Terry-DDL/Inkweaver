@@ -120,10 +120,10 @@ class FanWebTest {
     fun worldEffectsStoreSubjectRadiusForScaling() {
         val fx = LifeWorldFx()
         for (a in listOf(LifeAction.PETALS, LifeAction.WATER_RING, LifeAction.INK_RIPPLE)) {
-            fx.resetAll()
+            fx.reset()
             assertTrue(fx.trigger(a, 0f, 0f, 0f, radius = 0.6f, nowSec = 0f))
             val smallR = fx.activeOf(a)!!.radius
-            fx.resetAll()
+            fx.reset()
             assertTrue(fx.trigger(a, 0f, 0f, 0f, radius = 2.4f, nowSec = 0f))
             val largeR = fx.activeOf(a)!!.radius
             assertTrue("$a radius must scale with creature size ($smallR vs $largeR)", largeR >= smallR * 3.5f)
