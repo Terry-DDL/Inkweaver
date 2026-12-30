@@ -335,6 +335,25 @@ class WayInTest {
         assertEquals(CocoonMotion.AHEAD, z, 1e-5f)
     }
 
+    /** Where the material leaves out back faces, a triangle turned away from the visitor leaves a hole in the paper. */
+    @Test
+    fun everyTriangleOfTheCalmShellFacesTheVisitor() {
+        val shell = CalmPaper.shape()
+        var seen = 0
+        for (i in 0 until shell.triangles) {
+            val (a, b, c) = shell.indices.subList(3 * i, 3 * i + 3).map { shell.positions[it] }
+            val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
+            val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
+            val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+            // At the two poles one triangle of each pair has no area and shows nothing.
+            if (nx * nx + ny * ny + nz * nz < 1e-10f) continue
+            seen++
+            // The shell is built about the visitor, at the mesh's own zero.
+            assertTrue("triangle $i faces away", nx * (a.x + b.x + c.x) + ny * (a.y + b.y + c.y) + nz * (a.z + b.z + c.z) < 0f)
+        }
+        assertEquals("the whole ball", 2 * CalmPaper.COLUMNS * (CalmPaper.ROWS - 1), seen)
+    }
+
     @Test
     fun sheetAndRibbonMeltFromFarAwayTowardTheMiddle() {
         val random = Random(TestSeed.value)
@@ -492,5 +511,33 @@ class WayInTest {
         assertEquals(0f, CocoonMotion.calmed(30f, 0f, 0.7f), 0f)
         assertEquals(1f, CocoonMotion.calmed(30f, 0f, 0f), 0f)
         assertEquals(0f, CocoonMotion.calmed(30f, 5f, 0f), 0f)
+    }
+
+    @Test
+    fun theCalmSheetIsLitSoftlyInTheMiddleAndShowsNoBandOrSeam() {
+        var before = CocoonMotion.calmLight(0f)
+        var away = 0f
+        while (away < 3.1f) {
+            away += 0.02f
+            val light = CocoonMotion.calmLight(away)
+            assertTrue("a band at $away", light <= before && before - light < 0.007f)
+            before = light
+        }
+        assertTrue(CocoonMotion.calmLight(0f) - CocoonMotion.calmLight(1.2f) in 0.1f..0.3f)
+        // The grain goes round without a seam and keeps its mean, however light the paper's picture is.
+        for (a in floatArrayOf(0.1f, 0.8f, 2f)) {
+            val start = CalmPaper.at(a, 0f); val end = CalmPaper.at(a, 2f * Math.PI.toFloat())
+            assertEquals(start.x, end.x, 1e-3f); assertEquals(start.y, end.y, 1e-3f)
+        }
+        for (level in intArrayOf(180, 236)) {
+            val paper = IntArray(100) { val v = level + it % 5 * 4; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+            val grain = CalmPaper.grain(paper).map { it and 0xFF }
+            assertEquals(240.0, grain.average(), 1.0)
+            assertTrue("no grain", grain.max() - grain.min() > 15)
+        }
+        // A broad blotch, which would be seen again in every picture's width, is faint.
+        val blotch = IntArray(64 * 64) { val v = if (it % 64 < 32) 220 else 240; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+        val faint = CalmPaper.grain(blotch).map { it and 0xFF }
+        assertTrue("a blotch stays", faint[16] - faint[48] in -8..0)
     }
 }

@@ -94,11 +94,24 @@ internal object InkAwake {
     fun woken(time: AwakeTime): Boolean = held(time) > 0.004f
 
     /** What is seen of the line: by the seal it is whole until it is home and then gone, so that only one draws it. */
-    fun lineShown(time: AwakeTime): Float = held(time) * when {
-        time.returnSec >= 0f -> if (time.returnSec < HOME) 1f else 0f
-        time.returning -> time.returnFade
-        else -> 1f
+    fun lineShown(time: AwakeTime): Float = when {
+        // Crushed while it was only partly there, between the two renderers or under the opening world: it comes up
+        // whole on its way, and never by a step.
+        time.returnSec >= 0f -> if (!woken(time) || time.returnSec >= HOME) 0f
+            else mix(held(time), 1f, smooth(0f, WHOLE_BY, time.returnSec))
+        time.returning -> held(time) * time.returnFade
+        else -> held(time)
     }
+
+    /**
+     * What is left of the floating lines beside this one after the seal is crushed: as much as at that moment until
+     * this one is whole, so that the drawing is never fainter than it was.
+     */
+    fun floatingBack(time: AwakeTime): Float =
+        if (time.returnSec < 0f || !woken(time)) 0f else (1f - share(time)) * (1f - smooth(WHOLE_BY, FLOATING_GONE, time.returnSec))
+
+    private const val WHOLE_BY = 0.2f
+    private const val FLOATING_GONE = 0.35f
 
     /** The threads go first when the world opens, and are gone by the time the line is home. */
     fun threadShown(time: AwakeTime): Float = share(time) * (1f - smooth(0.7f, 2.2f, time.revealSec)) * when {
@@ -227,8 +240,10 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
      * stays empty and the floating lines go on showing the whole drawing.
      */
     val fits: Boolean
-    /** The threads were written grown, and have to be written once more when the clock is before them again. */
-    private var grown = true
+    /** Which threads the buffer holds as born. */
+    private val grown = BooleanArray(3)
+    /** Which threads the last [write] changed: only their part of the buffer has to be taken over. */
+    val changed = BooleanArray(3)
 
     init {
         val given = drawing.filter { it.x.isNotEmpty() }
@@ -313,10 +328,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val size = InkAwake.size(s, home)
         val (cx, cy) = InkAwake.middle(midX, midY, s, home)
         writeLine(time, s, size, cx, cy, home)
-        // Before the first thread is born there is nothing of them to change.
-        val born = s >= InkAwake.BORN[0]
-        if (born || grown) writeThreads(time, s, size, cx, cy, 1f - home)
-        grown = born
+        writeThreads(time, s, size, cx, cy, 1f - home)
     }
 
     /** Half the width of the ink at place [p] of stroke [i], full of ink or not. */
@@ -324,7 +336,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         (InkAwake.mix(0.9f, 1f, home) + InkAwake.filled(alongStart[i] + along[i][p], whole, s) * body[i][p] * (1f - home))
 
     /** At the end the whole line runs out sideways after the three. */
-    private fun spread(time: AwakeTime): Float = InkAwake.smooth(0.2f, 2.4f, time.revealSec) * 2.2f
+    private fun spread(time: AwakeTime): Float =
+        InkAwake.smooth(0.2f, 2.4f, time.revealSec) * 2.2f * (1f - InkAwake.home(time))
 
     private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, home: Float) {
         var v = 0
@@ -382,6 +395,15 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val spread = spread(time)
         val color = FloatArray(3)
         for ((t, source) in sources.withIndex()) {
+            // Nothing is written for a thread that is not born; one written before is emptied once.
+            val born = s >= InkAwake.BORN[t]
+            changed[t] = born || grown[t]
+            if (!born && grown[t]) {
+                val first = t * COLUMNS * ROWS
+                for (v in first until first + COLUMNS * ROWS) threads.colors[v * 4 + 3] = 0f
+            }
+            grown[t] = born
+            if (!born) continue
             val stroke = strokes[source.stroke]
             val root = radius(source.stroke, source.point, s) * size
             val x0 = cx + (stroke.x[source.point] - midX) * size
@@ -593,6 +615,8 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
             val buffer = if (part == 0) made.threads else made.line
             val strength = if (part == 0) ofThreads else ofLine
             for (v in 0 until buffer.vertices) {
+                // A thread's points lie together; what did not change stays as it is in the buffer.
+                if (part == 0 && !made.changed[v / (buffer.vertices / made.changed.size)]) { at += FLOATS; continue }
                 points[at++] = buffer.positions[v * 3]; points[at++] = buffer.positions[v * 3 + 1]; points[at++] = buffer.positions[v * 3 + 2]
                 points[at++] = buffer.uvs[v * 2]; points[at++] = buffer.uvs[v * 2 + 1]
                 points[at++] = buffer.colors[v * 4]; points[at++] = buffer.colors[v * 4 + 1]; points[at++] = buffer.colors[v * 4 + 2]

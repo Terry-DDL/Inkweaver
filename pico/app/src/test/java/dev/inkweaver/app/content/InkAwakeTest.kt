@@ -322,4 +322,79 @@ class InkAwakeTest {
             assertEquals(1f, InkAwake.size(s, 1f), 1e-5f)
         }
     }
+
+    /** What a person sees of the drawing: the woken line over the floating ones, two layers of the same ink. */
+    private fun seenOnTheWayHome(waySec: Float, reveal: Float, back: Float): Float {
+        val time = AwakeTime(waySec, revealSec = reveal, returnSec = back, returning = true)
+        val held = InkAwake.woken(time)
+        val floating = maxOf(if (held) InkAwake.floatingBack(time) else 0f, InkAwake.linesBack(back, held))
+        return 1f - (1f - InkAwake.lineShown(time)) * (1f - floating)
+    }
+
+    /** Crushed at [waySec], the world [reveal] seconds open: never fainter than then, soon whole, no step. */
+    private fun comesHomeWhole(waySec: Float, reveal: Float) {
+        val said = "crushed at $waySec, open for $reveal"
+        val first = seenOnTheWayHome(waySec, reveal, 0f)
+        var before = first
+        var back = 0f
+        while (back < 2.5f) {
+            val now = seenOnTheWayHome(waySec, reveal, back)
+            assertTrue("fainter at $back: $now of $first, $said", now >= minOf(first, 0.999f) - 1e-4f)
+            assertTrue("a snap at $back: $before to $now, $said", now - before < 0.12f)
+            if (back >= 0.2f) assertTrue("only $now at $back, $said", now > 0.999f)
+            before = now
+            back += 1f / 90f
+        }
+    }
+
+    @Test
+    fun returnBetweenTheTwoRenderersBringsTheWholeDrawingHome() {
+        comesHomeWhole(6.65f, 0f)
+        val dice = Random(seed)
+        repeat(20) { comesHomeWhole(InkAwake.FROM + 0.1f + dice.nextFloat() * 0.6f, 0f) }
+    }
+
+    @Test
+    fun returnDuringTheOpeningBringsTheWholeDrawingHomeFromWhatIsSeen() {
+        val dice = Random(seed)
+        repeat(20) {
+            val reveal = 0.1f + dice.nextFloat() * 1.6f
+            val waySec = InkAwake.FROM + reveal + 0.7f + dice.nextFloat() * 20f
+            // Under the opening world it is faint at the seal, and there is nothing to snap from.
+            comesHomeWhole(waySec, reveal)
+        }
+    }
+
+    @Test
+    fun theLineThatRanOutSidewaysIsDrawnInOnTheWayHome() = eachDrawing { shape, said ->
+        fun places(reveal: Float, back: Float): FloatArray {
+            shape.write(AwakeTime(30f, revealSec = reveal, returnSec = back, returning = true))
+            return shape.line.positions.copyOf()
+        }
+        val home = places(0f, InkAwake.HOME)
+        val dice = Random(seed)
+        val reveal = 0.8f + dice.nextFloat() * 1.2f
+        val arrived = places(reveal, InkAwake.HOME)
+        for (i in home.indices) assertEquals("still stretched at home, $said", home[i], arrived[i], 1e-4f)
+        var before = places(reveal, 0f)
+        var back = 0f
+        while (back < InkAwake.HOME) {
+            back += 1f / 90f
+            val now = places(reveal, back)
+            for (i in now.indices) assertTrue("a snap at $back, $said", abs(now[i] - before[i]) < 0.08f)
+            before = now
+        }
+    }
+
+    @Test
+    fun nothingIsWrittenForAThreadThatIsNotBorn() = eachDrawing { shape, said ->
+        val each = shape.threads.vertices / 3
+        for ((i, s) in floatArrayOf(InkAwake.FROM, InkAwake.BORN[0] + 1f, InkAwake.BORN[1] + 1f).withIndex()) {
+            shape.write(AwakeTime(s))
+            for (t in i until 3) {
+                assertTrue("thread $t is marked changed at $s, $said", !shape.changed[t])
+                for (v in t * each * 3 until (t + 1) * each * 3) assertEquals("thread $t written at $s, $said", 0f, shape.threads.positions[v], 0f)
+            }
+        }
+    }
 }

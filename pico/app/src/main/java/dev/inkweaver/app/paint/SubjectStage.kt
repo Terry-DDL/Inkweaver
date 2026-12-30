@@ -55,7 +55,7 @@ internal class SubjectStage(
     worldObstacles: List<Obstacle>,
     seed: Long,
     /** A call, with where it comes from in this world. */
-    private val onCall: (LifeVoice, Float, Float, FloatArray) -> Unit,
+    private val onCall: (LifeVoice, Float, Float, FloatArray, FloatArray?, FloatArray?) -> Unit,
     private val onFxSound: (LifeAction) -> Unit,
 ) {
     /** Turns and moves; [inner] puts the meshes' own numbers back about it. */
@@ -94,6 +94,18 @@ internal class SubjectStage(
     init {
         life.firstSeen = true
         place()
+    }
+
+    private val headBall = dev.inkweaver.app.form.Face.headBall(prepared.design)
+    private val faceAngle = dev.inkweaver.app.form.BodyFront.faceAngle(prepared.design) ?: dev.inkweaver.app.form.BodyFront.angle(prepared.design)
+
+    /** Where its head is now, in this world: x, y, z, radius. Null for who has no eyes. */
+    private fun headPlace(): FloatArray? {
+        val head = headBall ?: return null
+        val c = cos(life.yaw); val s = sin(life.yaw)
+        val k = life.scale * life.scaleMul
+        val hx = head[0] - prepared.midX; val hz = head[2] - prepared.midZ
+        return floatArrayOf(x + (hx * c + hz * s) * k, life.offsetY + head[1] * k, z + (hz * c - hx * s) * k, head[3] * k)
     }
 
     fun enqueue(queue: ArrayDeque<UploadTask>) = acts.enqueue(queue)
@@ -149,7 +161,10 @@ internal class SubjectStage(
         lastHeadZ = own?.get(2) ?: 0f
         life.stands = standing
         val call = life.advance(timeSec, own) { onMotion(it, life) }
-        if (call) onCall(life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y * life.scale, z))
+        if (call) onCall(
+            life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y * life.scale, z),
+            headPlace(), faceAngle?.let { RoarWave.turned(it, life.yaw) },
+        )
         life.worldFx?.let {
             if (lifeFx.triggerAt(it, x, life.offsetY, z, reach, timeSec)) onFxSound(it)
         }

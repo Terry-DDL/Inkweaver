@@ -3,6 +3,7 @@ package dev.inkweaver.app.touch
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.paint.ActBox
+import dev.inkweaver.app.paint.RoarWave
 import dev.inkweaver.app.sound.SoundEvent
 import kotlin.math.PI
 import kotlin.math.abs
@@ -394,6 +395,93 @@ internal class PetalShower(val count: Int, seed: Int) {
         const val NEAR = 0.7f
         const val FAR = 14f
         const val HEIGHT = 3.6f
+    }
+}
+
+/**
+ * What a roar tears up and carries: thin ragged shreds that leave the mouth, fan out before it and sink, stretched along
+ * their way. Each has a soft rim of its own, so that together they never make a box or a ring. The same [seed] gives the
+ * same gust. [blade] makes them narrow, as torn grass is.
+ */
+internal class GustShreds(val count: Int, seed: Int, private val blade: Boolean) {
+    private val random = kotlin.random.Random(seed)
+    private val own = FloatArray(count * OWN) { random.nextFloat() }
+    val positions = FloatArray(count * VERTICES * 3)
+
+    /** Writes where every shred is at [nowSec] as seen from the eye. */
+    fun at(wave: RoarWave, nowSec: Float, eyeX: Float, eyeY: Float, eyeZ: Float) {
+        positions.fill(0f)
+        if (!wave.active(nowSec)) return
+        val front = wave.carried(nowSec)
+        val age = wave.front(nowSec) / RoarWave.SPEED
+        val left = 1f - smoothstep(RoarWave.SECONDS * 0.55f, RoarWave.SECONDS, age)
+        for (n in 0 until count) {
+            val o = n * OWN
+            val u = own[o] * 2f - 1f
+            // Most of them go nearly straight ahead, a few far to the sides.
+            val turn = u * sqrt(abs(u)) * HALF
+            val c = cos(turn); val s = sin(turn)
+            val wayX = wave.dirX * c + wave.dirZ * s
+            val wayZ = wave.dirZ * c - wave.dirX * s
+            val late = own[o + 1]
+            val distance = (front + wave.mouth * 0.4f) * wave.torn(turn) * (1f - 0.65f * late * late)
+            val near = 1f / (1f + (distance / NEAR) * (distance / NEAR))
+            val long = minOf((0.35f + distance * 0.11f) * (0.6f + 0.8f * own[o + 2]), distance * 0.7f + 0.05f)
+            val size = wave.strength * left * (0.35f + 0.65f * near)
+            // Torn grass keeps the size of grass; dust comes apart and grows on its way.
+            val half = (if (blade) minOf(long, 0.04f + 0.07f * own[o + 2]) else long * 0.6f) * (0.5f + 0.5f * size)
+            val wide = if (blade) half * 0.13f else long * (0.3f + 0.2f * own[o + 3]) * size
+            if (half < 1e-3f || size < 0.02f) continue
+            val low = if (blade) 0.1f + 1.1f * own[o + 4] * near else 0.08f + 0.75f * own[o + 4] * own[o + 4]
+            val x = wave.x + wayX * distance
+            val z = wave.z + wayZ * distance
+            val sink = smoothstep(0f, 1.5f + wave.mouth * 2.5f, distance)
+            val y = wave.y + (low - wave.y) * sink + 0.12f * sin(age * 9f + own[o + 5] * 6f)
+            // Along its way, tipped a little; across it as the eye sees it, so that it is never edge on.
+            val tip = if (blade) (own[o + 6] - 0.5f) * 2.4f * (0.4f + age) else (own[o + 6] - 0.5f) * 0.3f
+            val al = sqrt(1f + tip * tip)
+            val ax = wayX / al; val ay = tip / al; val az = wayZ / al
+            val vx = eyeX - x; val vy = eyeY - y; val vz = eyeZ - z
+            var wx = ay * vz - az * vy
+            var wy = az * vx - ax * vz
+            var wz = ax * vy - ay * vx
+            val wl = sqrt(wx * wx + wy * wy + wz * wz)
+            if (wl > 1e-5f) { wx /= wl; wy /= wl; wz /= wl } else { wx = 0f; wy = 1f; wz = 0f }
+            for (k in 0 until VERTICES) {
+                var along = 0f
+                var across = 0f
+                if (k > 0) {
+                    val round = (k - 1) * 2f * PI.toFloat() / (VERTICES - 1)
+                    val ragged = 0.45f + 0.8f * own[o + 7 + k - 1]
+                    along = cos(round) * half * ragged
+                    across = sin(round) * wide * ragged
+                }
+                val at = (n * VERTICES + k) * 3
+                positions[at] = x + ax * along + wx * across
+                positions[at + 1] = y + ay * along + wy * across
+                positions[at + 2] = z + az * along + wz * across
+            }
+        }
+    }
+
+    companion object {
+        const val VERTICES = 9
+        const val TRIANGLES = 8
+        private const val OWN = 15
+        /** Radians from straight ahead to the farthest shred. */
+        const val HALF = 1.5f
+        private const val NEAR = 7f
+
+        fun indices(count: Int): IntArray {
+            val idx = IntArray(count * TRIANGLES * 3)
+            for (n in 0 until count) for (t in 0 until TRIANGLES) {
+                val at = (n * TRIANGLES + t) * 3
+                idx[at] = n * VERTICES
+                idx[at + 1] = n * VERTICES + 1 + t
+                idx[at + 2] = n * VERTICES + 1 + (t + 1) % TRIANGLES
+            }
+            return idx
+        }
     }
 }
 
