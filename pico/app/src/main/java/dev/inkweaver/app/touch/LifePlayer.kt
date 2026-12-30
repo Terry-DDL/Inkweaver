@@ -874,7 +874,8 @@ class LifePlayer(
             }
             if (restingHand) shuffle = 0f
             steer(dt, headX, headZ)
-            if (restingHand && dist >= standOff(headX, headZ)) {
+            if (restingHand) {
+                // Keep braking even inside stand-off, without using the paused relationship's last velocity.
                 clearingVisitor = false; pressed = false; passSide = 0f
                 moveDrift(dt, headX, headZ, 0f, 0f, Float.POSITIVE_INFINITY, passing = false)
             } else drift(dt, headX, headZ)
