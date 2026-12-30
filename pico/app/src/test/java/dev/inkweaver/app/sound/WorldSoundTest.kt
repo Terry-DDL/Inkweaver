@@ -335,6 +335,23 @@ class WorldSoundTest {
     }
 
     @Test
+    fun aLongerReportedDurationHoldsTheVoicePastTheTable() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+        fake.voiceDurationMs = 2_000L
+        sound.playMotionSound(SoundCue(SoundEvent.VOICE_GRUNT, 0.5f, 1f), Vec3(0f, 0f, 0f), voice = true)
+        sound.tick(1.4f)
+        assertTrue(sound.openMotionCount > 0)
+        sound.tick(0.9f)
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+    }
+
+    @Test
     fun aSlowGrowlStaysWhenEveryPlayerIsTaken() {
         val fake = FakeSoundBackend()
         val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
@@ -1142,8 +1159,14 @@ class WorldSoundTest {
             }
         var positionMs = 0L
         override val playbackPositionMs: Long get() = positionMs
+        /** Set from the backend before play when a test needs a finite file length. */
+        var reportedDurationMs: Long = -1
         /** As long as the file it stands for. */
-        override val durationMs: Long get() = if ("gold_thread" in label) 120_200L else 64_000L
+        override val durationMs: Long get() = when {
+            reportedDurationMs >= 0 -> reportedDurationMs
+            "gold_thread" in label -> 120_200L
+            else -> 64_000L
+        }
 
         fun advance(ms: Long) {
             if (!isPlaying || !label.startsWith("mus_")) return
@@ -1198,6 +1221,8 @@ class WorldSoundTest {
     ) : SoundBackend {
         var rejectedLabel: String? = null
         var rejectedPrepares = 0
+        /** Copied onto each controller as it is prepared. Below zero keeps the stand-in length. */
+        var voiceDurationMs: Long = -1
         val assets = ArrayList<FakeAsset>()
         val controllers = ArrayList<FakeController>()
         val entities = ArrayList<FakeEntity>()
@@ -1231,7 +1256,10 @@ class WorldSoundTest {
             val file = asset as FakeAsset
             if (file.released || file.closeCount > 0) return null
             entity.prepared += file
-            return FakeController(asset.label, entity).also { controllers += it }
+            return FakeController(asset.label, entity).also {
+                it.reportedDurationMs = voiceDurationMs
+                controllers += it
+            }
         }
 
         override fun logInfo(message: String) { infos += message }

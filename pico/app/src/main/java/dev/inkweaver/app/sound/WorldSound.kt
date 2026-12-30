@@ -546,6 +546,7 @@ class WorldSound internal constructor(
         val table = VoiceSounds.fileSeconds(cue.event)
         val reported = reportedMs / 1000f
         val file = when {
+            table > 0f && reported in 0.05f..8f -> maxOf(table, reported)
             table > 0f -> table
             reported in 0.05f..8f -> reported
             else -> 0f
