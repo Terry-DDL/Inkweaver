@@ -404,13 +404,15 @@ internal class InkRun(private val strokes: List<AwakeStroke>) {
         /** The far foot of the shoulders is cut off, so that behind the wave all lies exactly as drawn. */
         private const val CUT = 0.04f
         private const val FRONT_REACH = 0.3f
-        /** By this share the line swells at the point. */
+        /** By this share a dot, and the thread that leaves it, swells at the point. */
         const val SWELL = 0.5f
+        /** The running point is this much broader than the calm line: one and six tenths. */
+        const val POINT = 0.6f
         /**
-         * The calm dark grey of the line while the point runs, in linear colour: what ink of four fifths cover looks on
-         * the paper. A colour and not a cover, so that no dot shows where pieces of the line lie over one another.
+         * The calm grey of the line while the point runs, in linear colour: the sample's ink on its paper, about
+         * sRGB (64, 70, 75). A colour and not a cover, so that no dot shows where pieces of the line lie over one another.
          */
-        val CALM = floatArrayOf(0.061f, 0.053f, 0.046f)
+        val CALM = floatArrayOf(0.051f, 0.061f, 0.070f)
     }
 }
 
@@ -822,6 +824,13 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private fun drawn(i: Int, p: Int, s: Float, home: Float, size: Float): Float =
         radius(i, p, s, home) * size * (1f + InkRun.SWELL * waveHere[i][p])
 
+    /**
+     * Half the width of a line's ribbon. The brush half, grown with the sheet, and broader only at the running point.
+     * A dot keeps [drawn], so an eye stays the size he drew.
+     */
+    private fun lineHalf(i: Int, p: Int, size: Float): Float =
+        strokes[i].r[p] * size * (1f + InkRun.POINT * waveHere[i][p])
+
     /** The wave on stroke [i]; true where it is on it now or was at the last write. */
     private fun pass(i: Int, size: Float): Boolean {
         var here = false
@@ -869,7 +878,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 for (k in 0..2) color[k] = InkAwake.mix(INK[k], InkRun.CALM[k], calm)
             }
             fun u(p: Int): Float = mirrored((alongStart[i] + along[i][p]) / TEXTURE_METRES)
-            fun half(p: Int): Float = drawn(i, p, s, home, size) / CORE
+            fun half(p: Int): Float = if (n == 1) drawn(i, p, s, home, size) / CORE else lineHalf(i, p, size)
             /** A round end or a whole drop: [turn] radians of rim from [start] on. */
             fun fan(p: Int, r: Float, start: Float, turn: Float, corners: Int, rim: Int) {
                 val x = px(p); val y = py(p); val at = u(p)
@@ -980,7 +989,9 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 // Black and broad as the first mountain's ridge for a while after the brush was there, then it dries.
                 val age = time.waySec - InkAwake.mix(stroke.from, stroke.to, q)
                 val wet = if (pen <= 0f) 0f else 1f - InkAwake.smooth(WET_FOR, DRIED, age)
-                val body = stroke.half * (0.45f + 0.55f * InkAwake.smooth(0f, 0.2f, minOf(q, 1f - q)))
+                // Water and clouds dry to a point at each end. Every other stroke keeps a blunt dry end.
+                val body = if (stroke.hand) stroke.half * sin(PI.toFloat() * q)
+                    else stroke.half * (0.45f + 0.55f * InkAwake.smooth(0f, 0.2f, minOf(q, 1f - q)))
                 val broad = maxOf(LINE_HALF[0], stroke.half * 1.5f) * (0.6f + 0.4f * InkAwake.smooth(0f, 0.08f, minOf(q, 1f - q)))
                 val half = InkAwake.mix(body, broad, wet) / CORE
                 val alpha = if (pen <= 0f) 0f else InkAwake.mix(stroke.strength, DARK, wet) * shown
@@ -1134,7 +1145,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     ) {
         val t = source.thread
         val stroke = strokes[source.stroke]
-        val root = drawn(source.stroke, source.point, s, lineKey[3], size) / CORE
+        val root = if (stroke.x.size == 1) drawn(source.stroke, source.point, s, lineKey[3], size) / CORE
+            else lineHalf(source.stroke, source.point, size)
         // A dot's thread leaves from its rim; as the line runs out at the end it goes back to the middle.
         val x0 = cx + (stroke.x[source.point] + source.ox * (1f - InkAwake.smooth(0f, 0.2f, spread)) - midX) * size
         val y0 = cy + (stroke.y[source.point] + source.oy - midY) * size

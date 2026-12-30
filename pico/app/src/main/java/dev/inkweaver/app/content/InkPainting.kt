@@ -6,13 +6,15 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /** One stroke of the painting that goes on (IW-582): [POINTS] places in the sheet's metres, drawn [from] to [to]. */
-internal class PaintStroke(val x: FloatArray, val y: FloatArray, val half: Float, val strength: Float) {
+internal class PaintStroke(
+    val x: FloatArray, val y: FloatArray, val half: Float, val strength: Float, val hand: Boolean = false,
+) {
     var from = 0f
     var to = 0f
     val along = FloatArray(x.size).also { for (i in 1 until x.size) it[i] = it[i - 1] + hypot(x[i] - x[i - 1], y[i] - y[i - 1]) }
     val length: Float get() = along.last()
 
-    fun turned() = PaintStroke(x.reversedArray(), y.reversedArray(), half, strength)
+    fun turned() = PaintStroke(x.reversedArray(), y.reversedArray(), half, strength, hand)
 
     /**
      * How far the brush has come at [s], 0 to 1. An answer that came [answered] seconds ago lets the stroke that was
@@ -61,14 +63,10 @@ internal class InkPainting(
         val pined = mountains.firstOrNull { pines(it) }
         (mountains.firstOrNull { it !== pined && waterfall(it) }) ?: mountains.any { waterfall(it) }
         // Long calm lines in the empty middle ground, more of them to one side.
-        chain(main, scatter(7, 900, 0.5f, 0.68f, -0.62f, keep[2], -0.25f * side, 0.6f, 0.0030f, 0.55f, 0.045f) { u, turn ->
-            0.006f * sin(u * 5f + turn)
-        })
+        chain(main, scatter(7, 900, 0.5f, 0.68f, -0.62f, keep[2], -0.25f * side, 0.6f, 0.0030f, 0.55f, 0.045f, hand = true))
         chain(main, farRange())
         // Low clouds: long lying lines in the open paper beside and over the mountains.
-        chain(main, scatter(5, 900, 0.36f, 0.6f, -0.2f, TOP, 0.2f * side, 0.85f, 0.0026f, 0.42f, 0.05f) { u, turn ->
-            0.007f * sin(u * 1.4f * PI.toFloat() + turn)
-        })
+        chain(main, scatter(5, 900, 0.36f, 0.6f, -0.2f, TOP, 0.2f * side, 0.85f, 0.0026f, 0.42f, 0.05f, hand = true))
         // A drawing that takes nearly all the room leaves only its rim: short lines there, until the brush has enough.
         var tries = 0
         while (main.sumOf { it.length.toDouble() } < LEAST_MAIN && tries++ < 12 && main.size < MOST / 2) {
@@ -116,9 +114,11 @@ internal class InkPainting(
         return top
     }
 
-    private fun stroke(half: Float, strength: Float, at: (Float) -> Pair<Float, Float>): PaintStroke {
+    private fun stroke(half: Float, strength: Float, hand: Boolean = false, at: (Float) -> Pair<Float, Float>): PaintStroke {
         val places = Array(PaintStroke.POINTS) { at(it / (PaintStroke.POINTS - 1f)) }
-        return PaintStroke(FloatArray(places.size) { places[it].first }, FloatArray(places.size) { places[it].second }, half, strength)
+        return PaintStroke(
+            FloatArray(places.size) { places[it].first }, FloatArray(places.size) { places[it].second }, half, strength, hand,
+        )
     }
 
     private fun allFree(s: PaintStroke): Boolean = s.x.indices.all { free(s.x[it], s.y[it]) }
@@ -159,7 +159,7 @@ internal class InkPainting(
             val x0 = mountain.x[c]; val y0 = mountain.y[c] - 0.008f
             fun trunk(u: Float) = x0 + lean * high * (0.22f * u * u + 0.06f * sin(u * 5f)) to y0 + high * u
             val strokes = ArrayList<PaintStroke>()
-            strokes += stroke(0.0058f * (0.6f + 0.4f * high / 0.13f), 0.92f, ::trunk)
+            strokes += stroke(0.0058f * (0.6f + 0.4f * high / 0.13f), 0.92f, at = ::trunk)
             var turn = lean
             for (layer in 0 until if (tree == 0) 4 else 3) {
                 val (x, y) = trunk(1f - 0.19f * layer)
@@ -211,7 +211,7 @@ internal class InkPainting(
     /** Up to [count] level lines in open paper, [gap] clear of all that stands there. */
     private fun scatter(
         count: Int, tries: Int, short: Float, long: Float, low: Float, high: Float, lean: Float, spread: Float,
-        half: Float, strength: Float, gap: Float, shape: (Float, Float) -> Float,
+        half: Float, strength: Float, gap: Float, hand: Boolean = false, shape: (Float, Float) -> Float = { _, _ -> 0f },
     ): List<PaintStroke> {
         val found = ArrayList<PaintStroke>()
         val top = high.coerceIn(low + 0.05f, TOP)
@@ -221,7 +221,11 @@ internal class InkPainting(
             val x = (lean + random(-spread, spread)).coerceIn(-WIDE + wide * 0.5f, WIDE - wide * 0.5f)
             val y = random(low, top)
             val turn = random(0f, 6f)
-            val s = stroke(half, strength) { u -> x + wide * (u - 0.5f) to y + shape(u, turn) }
+            // A hand's stroke bows once, a little over a hundredth of its length, and only to one side.
+            val bow = if (hand) wide * (0.011f + 0.008f * (turn / 6f)) * (if (turn >= 3f) 1f else -1f) else 0f
+            val s = stroke(half, strength, hand) { u ->
+                x + wide * (u - 0.5f) to y + if (hand) bow * sin(u * PI.toFloat()) else shape(u, turn)
+            }
             val open = s.x.indices.all { i ->
                 free(s.x[i], s.y[i]) && !inBody(s.x[i], s.y[i]) && taken.none { abs(it[0] - s.x[i]) < gap && abs(it[1] - s.y[i]) < gap }
             }
