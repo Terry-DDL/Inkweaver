@@ -1,8 +1,10 @@
-# Inkweaver
+# Unfurl
 
-**Draw a few strokes on paper. Step inside, and your drawing grows into a world around you.**
+**Draw a few strokes on paper in Unfurl. Step inside, and your drawing grows into a world around you.**
 
-Inkweaver is a spatial painting app for PICO headsets, built in native Kotlin with the PICO Spatial SDK. You sketch on a sheet of rice paper in black ink. When you enter, the ink blooms into colour and the drawing stands up as a solid, three-dimensional scene in the style of blue-green Chinese landscape painting. The world you entered surrounds you: a ground that reaches to the horizon, a sky, soft shadows and things that move by themselves. You can look at it from the side and from behind. Return, and it folds back into the ink on the paper.
+Unfurl is a spatial painting app for PICO headsets, built in native Kotlin with the PICO Spatial SDK. You sketch on a sheet of rice paper in black ink. When you enter, the ink blooms into colour and the drawing stands up as a solid, three-dimensional scene in the style of blue-green Chinese landscape painting. The world you entered surrounds you: a ground that reaches to the horizon, a sky, soft shadows and things that move by themselves. You can look at it from the side and from behind. Return, and it folds back into the ink on the paper.
+
+Formerly Inkweaver; the package name and repository keep the old name.
 
 ## What the app does today
 
@@ -13,7 +15,7 @@ Inkweaver is a spatial painting app for PICO headsets, built in native Kotlin wi
 - A living being walks, swims or flies, has a life of its own when left alone, and answers a person who comes near or touches it.
 - Inside, the jade seal ends the world: the finished sheet gets its story, is rolled up and a blank one rises. The back key returns to the drawing without ending it.
 
-**Inkweaver has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown.
+**Unfurl has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown.
 
 Nothing is deployed: a debug build uses the local AI service (`tools/ai-bridge`, see [docs/ai-designer.md](docs/ai-designer.md)); a release build asks only the `https` address given at build time ([docs/release.md](docs/release.md)). What is in the app from others is listed in [docs/third-party.md](docs/third-party.md), and a first run on hardware can follow [docs/headset-test.md](docs/headset-test.md). There is no licence file yet.
 
