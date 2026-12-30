@@ -409,7 +409,7 @@ internal class LedShape {
 /** A thing the hand may rest on: the eight corners of its box, what it can do, and how one of those is done. */
 internal class HandThing(
     val key: Any, val corners: List<P3>, val choices: List<Choice>, val play: (Choice) -> Unit,
-    /** It goes about by itself: past [SignTurn.FAR_M] it is out of reach. What only stands keeps its signs from afar. */
+    /** It goes about by itself: past [SignTurn.REACH_M] it is out of reach. What only stands keeps its signs from afar. */
     val being: Boolean = false,
     /** Whether what was last chosen for it still runs. */
     val busy: () -> Boolean = { false },
@@ -614,14 +614,16 @@ internal class SignTurn {
     }
 
     private fun outOfReach(thing: HandThing, eye: P3): Boolean {
-        val top = Seen.of(thing.corners, eye).top
-        // Along the ground: a tall one is not farther off for being tall.
-        return hypot(top.x - eye.x, top.z - eye.z) > FAR_M
+        val seen = Seen.of(thing.corners, eye)
+        // Along the ground and to its near side: a large one is not farther off for being large.
+        return hypot(seen.top.x - eye.x, seen.top.z - eye.z) - seen.halfWidth > REACH_M
     }
 
     companion object {
-        /** A little farther than a being usually stands. Signs never hang farther than this. */
+        /** Signs never hang farther than this; those of a thing farther off hang before it. */
         const val FAR_M = 6f
+        /** A being this far off has gone away. Where it stands at first, and wherever a hand finds it nearby, it has signs. */
+        const val REACH_M = 15f
         const val WAIT_FOR_MS = 12_000L
     }
 }

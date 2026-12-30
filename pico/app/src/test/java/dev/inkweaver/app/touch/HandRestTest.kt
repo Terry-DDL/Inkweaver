@@ -291,8 +291,9 @@ class HandRestTest {
             val way = random.nextFloat() * 6f
             fun away(m: Float) = P3(kotlin.math.cos(way) * m, 0f, kotlin.math.sin(way) * m)
             fun thing(m: Float, being: Boolean) = HandThing("a", box(away(m), half, high), emptyList(), {}, being = being)
-            val near = 1.5f + random.nextFloat() * (SignTurn.FAR_M - 1.6f)
-            val far = SignTurn.FAR_M + 0.05f + random.nextFloat() * 20f
+            // Anywhere before its reach: a large fish swims farther off than its signs hang.
+            val near = 1.7f + random.nextFloat() * (SignTurn.REACH_M - 1.8f)
+            val far = SignTurn.REACH_M + half * 1.5f + 0.05f + random.nextFloat() * 20f
             val ray = towards(eye, P3(away(near).x, high / 2f, away(near).z))
             val turn = SignTurn()
             var shown: HandThing? = null
