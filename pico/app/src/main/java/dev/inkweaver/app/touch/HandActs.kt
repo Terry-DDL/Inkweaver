@@ -144,7 +144,7 @@ internal class HandPet {
 internal enum class Tap { TOUCH, CALL }
 
 /** What a press is for: a tap, a stroke of the being, or a line of the brush. */
-internal enum class PressFor { TAP, STROKE, DRAW }
+internal enum class PressFor { TAP, STROKE, DRAW, SIGN }
 
 /** One press, from down to up: whatever claims it first owns it, and nothing else may act on it. */
 internal class Press {
@@ -169,6 +169,9 @@ internal class Press {
         if (owner == null) owner = by
         return owner == by
     }
+
+    /** Whether this press is [by]'s, without claiming it. */
+    fun isFor(by: PressFor) = owner == by
 
     /** [hand] touched the being: only its own press, while that is down, is the same act and has to be the stroke's. */
     fun stroke(hand: HandSide): Boolean = !down || by != hand || claim(PressFor.STROKE)

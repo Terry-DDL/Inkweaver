@@ -3,6 +3,7 @@ package dev.inkweaver.app.form
 import java.util.Collections
 import kotlin.math.PI
 import kotlin.math.asin
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -104,8 +105,19 @@ internal object ChoiceSignClear {
     private const val SPARE = 0.01f
     /** The way taken is kept while it is not much longer than the shortest, so that the signs do not go to and fro. */
     private const val KEEP = 1.6f
+    /** So many steps across a sign and up it, where it is asked what is before it. */
+    private const val GRID = 8
 
-    private class Box(val left: Float, val right: Float, val low: Float, val high: Float, val far: Float)
+    private class Box(val left: Float, val right: Float, val low: Float, val high: Float)
+
+    /** A flat thing through [at], seen from the eye: how far off the ray [way] meets it; null where it does not. */
+    private class Flat(val at: SignV, val normal: SignV) {
+        fun far(eye: SignV, way: SignV): Float? {
+            val into = signDot(way, normal)
+            if (abs(into) < 1e-5f) return null
+            return (signDot(at - eye, normal) / into).takeIf { it > 0f }
+        }
+    }
 
     /** [stage] says where a point of [layout] stands when the signs are turned so; [ahead] is the way to their thing. */
     fun shift(
@@ -116,7 +128,6 @@ internal object ChoiceSignClear {
         val side = signNorm(signCross(forward, SignV(0f, 1f, 0f)))
         fun box(points: List<SignV>): Box {
             var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE; var low = Float.MAX_VALUE; var high = -Float.MAX_VALUE
-            var far = 0f
             for (p in points) {
                 val v = p - eye
                 val f = signDot(v, forward)
@@ -124,22 +135,43 @@ internal object ChoiceSignClear {
                 val az = atan2(s, f)
                 val el = atan2(v.y, hypot(f, s))
                 left = minOf(left, az); right = maxOf(right, az); low = minOf(low, el); high = maxOf(high, el)
-                far += signLen(v) / points.size
             }
-            return Box(left, right, low, high, far)
+            return Box(left, right, low, high)
         }
         val across = signNorm(signCross(signNorm(cover.middle - eye), SignV(0f, 1f, 0f))) * cover.halfWide
         val tall = SignV(0f, cover.halfHigh, 0f)
         // With the middles of the edges: seen from the eye the top one stands higher than its corners.
         val hide = box(listOf(-1f, 0f, 1f).flatMap { x -> listOf(-1f, 1f).map { y -> cover.middle + across * x + tall * y } })
+        val pane = Flat(cover.middle, signNorm(signCross(across, tall)))
         fun boxes(by: SignShift) = layout.places.map { sign ->
             val area = sign.signArea()
             box(listOf(-area.halfW, 0f, area.halfW).flatMap { x ->
                 listOf(area.bottom, area.top).map { y -> stage(sign.center + sign.right * x + sign.up * y, by) }
             })
         }
-        fun hidden(by: SignShift) = boxes(by).filter {
-            it.far > hide.far && it.left < hide.right && it.right > hide.left && it.low < hide.high && it.high > hide.low
+        /* Whether the line from the eye to [p] meets the cover before it gets there. */
+        fun before(p: SignV): Boolean {
+            val v = p - eye
+            val f = signDot(v, forward)
+            val s = signDot(v, side)
+            val az = atan2(s, f)
+            val el = atan2(v.y, hypot(f, s))
+            if (az <= hide.left - SPARE || az >= hide.right + SPARE || el <= hide.low - SPARE || el >= hide.high + SPARE) return false
+            val cross = pane.far(eye, signNorm(v)) ?: return false
+            return cross < signLen(v)
+        }
+        /* The signs that the cover is before, somewhere on them. */
+        fun hidden(by: SignShift) = boxes(by).filterIndexed { i, it ->
+            val sign = layout.places[i]
+            val area = sign.signArea()
+            // Only what is seen to overlap is gone over point by point.
+            it.left < hide.right && it.right > hide.left && it.low < hide.high && it.high > hide.low && (0..GRID).any { x ->
+                (0..GRID).any { y ->
+                    val built = sign.center + sign.right * (area.halfW * (2f * x / GRID - 1f)) +
+                        sign.up * (area.bottom + (area.top - area.bottom) * y / GRID)
+                    before(stage(built, by))
+                }
+            }
         }
         if (hidden(SignShift.NONE).isEmpty()) return SignShift.NONE
 

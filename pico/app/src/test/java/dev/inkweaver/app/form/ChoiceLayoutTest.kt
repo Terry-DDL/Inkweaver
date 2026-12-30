@@ -95,6 +95,49 @@ class ChoiceLayoutTest {
         }
     }
 
+    /** A wide pane close to the signs and off to a side: parts of it are far while what covers a sign is near. */
+    @Test
+    fun aWidePaneIsMeasuredAlongTheSameLineAsTheSign() {
+        val random = Random(seed.value)
+        var moved = 0
+        var behind = 0
+        repeat(3000) {
+            val made = walked(random)
+            val places = made.layout.places
+            val at = made.eye + (made.follow.toStage(places[random.nextInt(places.size)].center) - made.eye) * random.from(0.7f, 1.3f)
+            val aside = signNorm(signCross(signNorm(at - made.eye), up)) * random.from(-2.5f, 2.5f)
+            val off = aside.let { SignCover(at + it, signLen(it) * random.from(0.8f, 1.2f), random.from(0.1f, 0.4f)) }
+            // The pane without an edge: where every line to a sign meets it beyond the sign, it hides nothing.
+            val beyond = !hidden(made, SignCover(off.middle, 1000f, 1000f))
+            if (beyond) {
+                behind++
+                assertEquals("moved for a pane behind, case $it", SignShift.NONE, shift(made, off))
+            } else if (hidden(made, off)) {
+                val by = shift(made, off)
+                if (by == SignShift.NONE) assertTrue("sign left behind the pane, case $it", noWayOut(made, off))
+                else {
+                    made.follow.shift(by)
+                    moved++
+                    assertFalse("sign behind the pane after $by, case $it", hidden(made, off))
+                }
+            }
+        }
+        assertTrue("moved $moved, behind $behind", moved > 200 && behind > 200)
+    }
+
+    /** No turn up within the height, nor to either side within a quarter turn, frees every sign. */
+    private fun noWayOut(made: Made, cover: SignCover): Boolean {
+        val free = (1..90).any { i ->
+            val a = Math.toRadians(i.toDouble()).toFloat()
+            listOf(SignShift(a, 0f), SignShift(-a, 0f)).any { by ->
+                made.follow.shift(by)
+                !hidden(made, cover)
+            }
+        }
+        made.follow.shift(SignShift.NONE)
+        return !free
+    }
+
     @Test
     fun aHeldSignStaysThroughASmallTurnAndIsLetGoByAClearOne() {
         val random = Random(seed.value)

@@ -309,8 +309,9 @@ fun HomeStage(
     val groundY = remember { floatArrayOf(0f) }
     // The red seal was tapped while the desk's brush was out: it strikes once the brush lies again.
     val pressWaits = remember { booleanArrayOf(false) }
-    // Who owns the press that is down on the world.
+    // Who owns the press that is down on the world, and what it saw of the signs.
     val press = remember { Press() }
+    val signPress = remember { SignPress(press) }
     val stood = remember { arrayOf(Stood()) }
     // Where the red seal is carried, in the home's metres, and where the jade seal stands.
     val carried = remember { arrayOfNulls<Vector3>(1) }
@@ -658,12 +659,13 @@ fun HomeStage(
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
-                        choosing[0]?.press()
-                        Log.i(TAG, "press on the rock's panel, on a sign: ${choosing[0]?.pressed == true}")
+                        choosing[0]?.press(PressOn.PANEL, null)
+                        Log.i(TAG, "press on the rock's panel, on a sign: ${signPress.sign}")
                     }
-                    if (choosing[0]?.pressed != true) continue
-                    event.changes.forEach { it.consume() }
-                    if (event.type == PointerEventType.Release && choosing[0]?.release("the rock's panel") == true) learned.did(Step.HAND)
+                    if (signPress.sign) event.changes.forEach { it.consume() }
+                    if (event.type == PointerEventType.Release && event.changes.none { it.pressed } &&
+                        choosing[0]?.release(PressOn.PANEL) == true
+                    ) learned.did(Step.HAND)
                 }
             }
         }
@@ -1210,13 +1212,12 @@ fun HomeStage(
                         // One owner for each press, from the first finger down to the last one up.
                         if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
                             val hand = handTouching(event.changes.first { it.pressed }.interactionKindExtra)
-                            press.down(hand)
-                            // A sign under the ray is held from here; a touching hand has no ray to hold it with.
-                            if (hand == null) choosing[0]?.press()
+                            // A sign under the ray is held from here. Before the signs are there, none can be.
+                            choosing[0]?.press(PressOn.WORLD, hand) ?: press.down(hand)
                         }
                         if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) {
-                            press.up()
-                            if (choosing[0]?.release("the world") == true) learned.did(Step.HAND)
+                            if (choosing[0]?.release(PressOn.WORLD) == true) learned.did(Step.HAND)
+                            else if (choosing[0] == null) press.up()
                         }
                         // With the brush in the hand a drag draws, and neither strokes nor points.
                         if (brush.held) continue
@@ -1224,7 +1225,7 @@ fun HomeStage(
                         val drag = event.changes.firstOrNull { it.pressed && it.interactionKindExtra != InteractionKindExtra.Unknown }
                         val nowMs = SystemClock.elapsedRealtime()
                         if (event.type == PointerEventType.Press) strokedMs = nowMs
-                        if (event.type == PointerEventType.Move && drag != null && choosing[0]?.pressed != true && nowMs - strokedMs >= STROKE_EVERY_MS) {
+                        if (event.type == PointerEventType.Move && drag != null && !signPress.sign && nowMs - strokedMs >= STROKE_EVERY_MS) {
                             val p = drag.position3d()
                             subjectLocalOf(viewContent.value, worldController, stageOff(), Vector3(p.x, p.y, p.z))?.let {
                                 if (worldController.stroke(it, moverTimeSec)) { strokedMs = nowMs; press.claim(PressFor.STROKE) }
@@ -1284,9 +1285,9 @@ fun HomeStage(
                         }
                         return@detectSpatialTapGesture
                     }
-                    // A press on a sign is answered at its release; a pane never lets the tap through.
-                    choosing[0]?.takeIf { it.pressed || it.owns(tap.targetEntity) }?.let { choice ->
-                        if (!choice.pressed) { choice.tap(tap.targetEntity); learned.did(Step.HAND) }
+                    // A pane never lets the tap through. A press on a sign never gets here: it was answered at its release.
+                    choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
+                        if (choice.tap(tap.targetEntity)) learned.did(Step.HAND)
                         return@detectSpatialTapGesture
                     }
                     if (tap.targetEntity?.getName() == GroundLine.PAD) return@detectSpatialTapGesture
@@ -1330,7 +1331,7 @@ fun HomeStage(
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
-            choosing[0] = RestChoose(byHead, worldController.drawOrderGroup)
+            choosing[0] = RestChoose(byHead, worldController.drawOrderGroup, signPress)
             words[0] = GuideWords(byHead, paperDeskProp.drawOrder, worldController.drawOrderGroup)
             delay(STEP_MS)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())

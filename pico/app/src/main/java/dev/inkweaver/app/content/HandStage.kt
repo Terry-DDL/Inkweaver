@@ -28,6 +28,8 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.TouchColliders
 import dev.inkweaver.app.touch.HandRest
 import dev.inkweaver.app.touch.HandThing
+import dev.inkweaver.app.touch.Press
+import dev.inkweaver.app.touch.PressFor
 import dev.inkweaver.app.touch.Seen
 import dev.inkweaver.app.touch.SignRoom
 import dev.inkweaver.app.touch.TouchKind
@@ -437,6 +439,64 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 }
 
+/** Which stream of pointer events a press came by. */
+internal enum class PressOn { WORLD, PANEL }
+
+/** The signs as they are shown: the choices written on them, and where each hangs now. */
+internal class SignsShown(val choices: List<Choice>, val at: (Int) -> SignV)
+
+/**
+ * What the press that is down has to do with the signs (IW-560). [press] alone says whose the press is; this keeps what
+ * was seen as it went down. Every press begins here, so nothing of the one before is left.
+ */
+internal class SignPress(val press: Press) {
+    /** The signs out at the press; [choice] and [hold] where the ray rested on one of them. */
+    private class Seen(val of: SignsShown, val choice: Choice?, val hold: SignHold?)
+    private var seen: Seen? = null
+    private var on = PressOn.WORLD
+
+    /** The press is a sign's, until the next press begins: nothing else may answer it. */
+    val sign: Boolean get() = press.isFor(PressFor.SIGN)
+    /** A sign is held down. */
+    val holding: Boolean get() = press.down && seen?.choice != null
+
+    /**
+     * A press begins [on] one stream, [by] a touching hand or from afar, with [shown] out and the ray on its sign
+     * [under]. The newest press is the one: what a second stream held is dropped, not taken.
+     */
+    fun down(on: PressOn, by: HandSide?, shown: SignsShown?, under: Int, ray: HandRay?) {
+        press.down(by)
+        this.on = on
+        // A touching hand has no ray to hold a sign with: its tap tells the pane, see [tapped].
+        val choice = if (by == null && ray != null) shown?.choices?.getOrNull(under) else null
+        seen = shown?.let { Seen(it, choice, choice?.let { _ -> SignHold(ray!!.origin.sign(), ray.direction.sign(), it.at(under)) }) }
+        if (choice != null) press.claim(PressFor.SIGN)
+    }
+
+    /** The press [on] that stream ends. The sign's choice when it is taken: its signs still out, the ray not gone away. */
+    fun release(on: PressOn, shown: SignsShown?, ray: HandRay?): Choice? {
+        if (on != this.on) return null
+        press.up()
+        val s = seen ?: return null
+        // No sign was pressed: what was seen waits for the tap, which is told after the release.
+        val hold = s.hold ?: return null
+        seen = null
+        return s.choice.takeIf { s.of === shown && (ray == null || hold.stays(ray.origin.sign(), ray.direction.sign())) }
+    }
+
+    /** The tap of this press, on the pane of sign [pane]: that sign's choice, if its signs were out at the press. */
+    fun tapped(pane: Int, shown: SignsShown?): Choice? {
+        val s = seen?.takeIf { it.choice == null && it.of === shown } ?: return null
+        seen = null
+        return s.of.choices.getOrNull(pane)
+    }
+
+    /** The signs are gone: taken, put away, or the world with them. */
+    fun forget() { seen = null }
+
+    private fun P3.sign() = SignV(x, y, z)
+}
+
 /** A step that only waits, said again every [STILL_EVERY_MS], before it has run out, while the signs are out. */
 internal val STILL = Choice("Wait", step = LifeStep(LifeAction.WAIT, secs = 1.5f))
 internal const val STILL_EVERY_MS = 1_000L
@@ -453,7 +513,7 @@ internal fun HandRay.built(follow: SignFollow): HandRay {
  * They go along with the thing (IW-474). All places are the hands' own metres; [parent] is where those are drawn, and
  * [order] the world's, so that the signs are painted after all of it. [frame] once per frame.
  */
-internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable {
+internal class RestChoose(parent: Entity, order: DrawOrderGroup, private val pressed: SignPress) : AutoCloseable {
     private val signs = ChoiceSigns(parent, order)
     /** One unseen pane to each sign, so that the thing itself is still clicked as before. They hang with the signs. */
     private val panes = TouchColliders.mount(signs.holder, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
@@ -463,7 +523,10 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private var placed: Out? = null
 
     /** What is shown; [layout] and [room] stay as they were made, [follow] says where that is now. */
-    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom, val follow: SignFollow)
+    private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom, val follow: SignFollow) {
+        /** The choices written on the signs, as they were when the signs came. */
+        val shown = SignsShown(signOrder(thing.choices).take(layout.places.size)) { follow.toStage(layout.places[it].center) }
+    }
 
     val showing: Boolean get() = out != null
     /** Signs are out or still fading: nothing else should stand where they are. */
@@ -471,37 +534,12 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
 
     private var under = -1
     private var aim: HandRay? = null
-    private var held: Held? = null
-
-    /** The sign that was pressed, of the signs that were out then. */
-    private class Held(val of: Out, val index: Int, val hold: SignHold)
-
-    /** The press that is down, or was last, is a sign's: nothing else may answer it. */
-    var pressed = false
-        private set
 
     /** A press begins. The sign the ray rests on is held until the release. */
-    fun press() {
-        held = null
-        pressed = false
-        val o = out ?: return
-        val ray = aim ?: return
-        val sign = o.layout.places.getOrNull(under) ?: return
-        held = Held(o, under, SignHold(ray.origin.sign(), ray.direction.sign(), o.follow.toStage(sign.center)))
-        pressed = true
-    }
+    fun press(on: PressOn, by: HandSide?) = pressed.down(on, by, out?.shown, under, aim)
 
-    /** The press on [on] ends. True when its sign was taken: not when the ray has gone clearly away from it. */
-    fun release(on: String): Boolean {
-        val h = held ?: return false
-        held = null
-        val ray = aim
-        if (h.of !== out || (ray != null && !h.hold.stays(ray.origin.sign(), ray.direction.sign()))) {
-            Log.i(TAG, "sign let go (press on $on)")
-            return false
-        }
-        return take(h.index, "press on $on")
-    }
+    /** The press on [on] ends. True when its sign was taken. */
+    fun release(on: PressOn): Boolean = take(pressed.release(on, out?.shown, aim), "press on $on")
 
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
@@ -512,7 +550,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             p.thing = thing
             p.follow.step(anchor(thing, eye).top.sign(), eye.sign(), dt)
             // Softly out from behind the cover; a held sign stays where it is.
-            if (held == null) {
+            if (!pressed.holding) {
                 val want = clear(p, eye, cover)
                 val k = 1f - exp(-dt / CLEAR_SOFT_SEC)
                 val now = p.follow.shift
@@ -521,7 +559,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             signs.carry(p.follow)
         }
         // While a sign is held its signs stay, wherever the ray slides.
-        val among = held != null || ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
+        val among = pressed.holding || ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
         val shown = turn.step(nowMs, ray, eye, things, among, blocked)
         val had = out
         if (shown == null) {
@@ -550,14 +588,14 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     }
 
     /** A click on a pane whose press held no sign, as of a touching hand: the pane's sign is taken. */
-    fun tap(entity: Entity?) {
+    fun tap(entity: Entity?): Boolean {
         val pane = panes.entities.indexOf(entity)
-        if (pane >= 0) take(pane, "tap on its pane")
+        return pane >= 0 && take(pressed.tapped(pane, out?.shown), "tap on its pane")
     }
 
-    private fun take(index: Int, how: String): Boolean {
+    private fun take(choice: Choice?, how: String): Boolean {
         val o = out ?: return false
-        val choice = signOrder(o.thing.choices).getOrNull(index) ?: return false
+        if (choice == null) return false
         Log.i(TAG, "sign taken: ${choice.word} ($how)")
         turn.take(o.thing, choice)
         away()
@@ -575,7 +613,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private fun away() {
         out = null
         under = -1
-        held = null
+        pressed.forget()
         signs.hide()
         panes.setEnabled(false)
     }
