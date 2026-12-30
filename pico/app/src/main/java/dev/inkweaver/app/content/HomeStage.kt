@@ -58,7 +58,6 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.SortAsUIElementComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.container.SpatialViewContent
-import com.pico.spatial.core.ecs.ViewCoordinateSpace
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
@@ -216,7 +215,7 @@ fun HomeStage(
     val worldSound = remember { WorldSound(worldController.originOffset) }
     // The head pose turns a touched creature toward the person (IW-16A).
     val hmdTracking = remember { HMDTrackingProvider() }
-    // Kept so the tap gesture can turn a view-space hit into stage metres (IW-16A).
+    // Kept so the tap gesture can turn a view-space hit into scene metres (IW-16A).
     val viewContent = remember { mutableStateOf<SpatialViewContent?>(null) }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
@@ -239,10 +238,7 @@ fun HomeStage(
     // The stage draws beside where the head tracking measures (IW-210). What is placed by the head hangs under this,
     // and so is seen where it was placed.
     val byHead = remember { Entity().apply { setName("InkByHead") } }
-    val stageOff = {
-        val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
-        if (at == null) Home() else Home(at.x - home[0].x, at.z - home[0].z)
-    }
+    val stageOff = { StageOff.of(homeRoot.tracked(Vector3(0f, 0f, 0f)), home[0]) }
 
     val paperBrushes = rememberInkPaperBrushes()
     val deskFlow = remember {
@@ -287,16 +283,14 @@ fun HomeStage(
     val padHeld = remember { booleanArrayOf(false) }
     // The brush in the pot on the stone, and where it is while it is in the hand.
     val groundLine = remember { GroundLine(worldController) }
-    // Stage metres of the person's feet, for the line.
-    val feet = { headView(hmdTracking)?.let { stageOff().let { off -> P3(it.x + off.x, 0f, it.z + off.z) } } ?: P3(0f, 0f, 0f) }
+    // Where the person's feet are, for the line.
+    val feet = { headView(hmdTracking)?.let { P3(it.x, 0f, it.z) } ?: P3(0f, 0f, 0f) }
     val brush = remember {
         BrushHold { step, at ->
             val seconds = SystemClock.elapsedRealtime() / 1000f
-            val off = stageOff()
-            val on = at?.let { P3(it.x + off.x, it.y, it.z + off.z) }
             when (step) {
-                LineStep.BEGIN -> on?.let { groundLine.begin(it, feet(), seconds) }
-                LineStep.MOVE -> on?.let { groundLine.move(it, seconds) }
+                LineStep.BEGIN -> at?.let { groundLine.begin(it, feet(), seconds) }
+                LineStep.MOVE -> at?.let { groundLine.move(it, seconds) }
                 LineStep.END -> groundLine.end(feet())
             }
         }
@@ -756,14 +750,14 @@ fun HomeStage(
             }
             val head = headView(hmdTracking) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { HeadView(it.x, it.y, it.z, 0f, 0f, -1f) }
             val off = stageOff()
-            byHead.place(Home(-off.x, -off.z))
+            byHead.place(off.byHead())
             if (hypot(off.x, off.z) > 0.01f && !told) { told = true; Log.i(TAG, "by_head off x=${off.x} z=${off.z}") }
             // To the middle of the sheet, in these metres.
             fun flyDust() {
                 val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
                 val at = Vector3(c.x, c.y, c.z)
-                val sheet = deskRise.convertPositionTo(at, null) ?: at
-                scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
+                val sheet = deskRise.tracked(at) ?: P3(at.x, at.y, at.z)
+                scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x, sheet.y, sheet.z))
             }
             // The burst seal begins the way back. Its place is that of the last frame, in which it was held.
             if (burstNow) {
@@ -779,7 +773,7 @@ fun HomeStage(
             val asked = world?.let { Triple(it, (head.x * 2f).roundToInt(), (head.z * 2f).roundToInt()) }
             if (asked != groundFor) {
                 groundFor = asked
-                under = if (asked == null) null else worldController.footing(head.x + off.x, head.z + off.z)
+                under = if (asked == null) null else worldController.footing(head.x, head.z)
                 under?.let {
                     kept.ground = it.y
                     val grown = if (it.underWater) StoneLand.SEABED else if (it.sand) StoneLand.SAND else StoneLand.MEADOW
@@ -913,12 +907,9 @@ fun HomeStage(
             headStill.step(headView(hmdTracking), dt)
             if (!proxyActive) wayHome.level(headView(hmdTracking), dt)?.let { home[0] = it; homeRoot.place(it) }
             val off = stageOff()
-            byHead.place(Home(-off.x, -off.z))
-            fun measured(at: Vector3): P3 {
-                // What hangs under byHead is seen at its own numbers: the offset of the stage is not taken off a second time.
-                val drawn = deskRise.convertPositionTo(at, null) ?: at
-                return P3(drawn.x, drawn.y, drawn.z)
-            }
+            byHead.place(off.byHead())
+            // A place of the desk, as the head and the hands find it.
+            fun measured(at: Vector3): P3 = deskRise.tracked(at) ?: P3(at.x, at.y, at.z)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
                 ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { P3(it.x, it.y, it.z) }
@@ -926,7 +917,7 @@ fun HomeStage(
             val resting = Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + DeskSeals.HALF_M, c.z + DeskLayout.SEAL_Z)
             val busy = isEntered || proxyActive || inkState.activeStroke != null
             // The eyes' height over the floor of the place, which a still camera has moved.
-            val overFloor = headView(hmdTracking)?.let { home[0].toLocal(Vec3(it.x + off.x, it.y, it.z + off.z)).y }
+            val overFloor = headView(hmdTracking)?.let { off.inHome(home[0], P3(it.x, it.y, it.z)).y }
             if (deskHeight.step(overFloor, dt, busy)) standDesk()
             val active = inkState.activeStroke?.points?.lastOrNull()
             val pen = if (!atDesk) null else active?.let {
@@ -1124,7 +1115,7 @@ fun HomeStage(
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&
                     kotlin.math.abs(it.z - c.z) <= SEAL_OFF_SHEET_M
             } == true
-            carried[0] = hands.sealAt?.let { deskRise.convertPositionFrom(Vector3(it.x, it.y, it.z), null) }
+            carried[0] = hands.sealAt?.let { deskRise.localOf(it) }
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
                 if (!press.stroke(hands.pettedBy ?: return@let)) return@let
@@ -1208,7 +1199,7 @@ fun HomeStage(
                         if (event.type == PointerEventType.Press) strokedMs = nowMs
                         if (event.type == PointerEventType.Move && drag != null && nowMs - strokedMs >= STROKE_EVERY_MS) {
                             val p = drag.position3d()
-                            subjectLocalOf(viewContent.value, worldController, Vector3(p.x, p.y, p.z))?.let {
+                            subjectLocalOf(viewContent.value, worldController, stageOff(), Vector3(p.x, p.y, p.z))?.let {
                                 if (worldController.stroke(it, moverTimeSec)) { strokedMs = nowMs; press.claim(PressFor.STROKE) }
                             }
                         }
@@ -1216,7 +1207,7 @@ fun HomeStage(
                             PointerEventType.Enter, PointerEventType.Move -> {
                                 val hit = event.changes.firstOrNull { it.interactionKindExtra != InteractionKindExtra.Unknown }?.position3d()
                                 worldController.pointAt(hit?.let {
-                                    subjectLocalOf(viewContent.value, worldController, Vector3(it.x, it.y, it.z))
+                                    subjectLocalOf(viewContent.value, worldController, stageOff(), Vector3(it.x, it.y, it.z))
                                 })
                             }
                             PointerEventType.Exit -> worldController.pointAt(null)
@@ -1227,15 +1218,12 @@ fun HomeStage(
             .pointerInput(Unit) {
                 // With the brush a drag on the ground draws. The pointer's place is followed from where it took hold.
                 var through = P3(0f, 0f, 0f)
-                fun eyes(): P3? = headView(hmdTracking)?.let { val off = stageOff(); P3(it.x + off.x, it.y, it.z + off.z) }
-                fun stagePoint(local: Vector3): P3? = viewContent.value
-                    ?.let { it.convertPosition(local, ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
-                    ?.let { P3(it.x, it.y, it.z) }
+                fun eyes(): P3? = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
+                fun pointed(view: Vector3): P3? = viewContent.value?.scenePoint(view)?.let(stageOff()::tracked)
                 var taken = Vector3(0f, 0f, 0f)
                 fun drawn(): P3? {
-                    val off = stageOff()
-                    through = stagePoint(taken) ?: return null
-                    return groundLine.onGround(eyes() ?: return null, through)?.let { P3(it.x - off.x, it.y, it.z - off.z) }
+                    through = pointed(taken) ?: return null
+                    return groundLine.onGround(eyes() ?: return null, through)
                 }
                 detectSpatialDragGesture(
                     context,
@@ -1261,11 +1249,9 @@ fun HomeStage(
                     // A hand that holds the brush draws; it touches nothing. A tap draws a gentle line to where it was.
                     if (brush.held) {
                         if (brush.dragged) return@detectSpatialTapGesture
-                        val off = stageOff()
-                        val through = viewContent.value
-                            ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
-                        val eyes = headView(hmdTracking)?.let { P3(it.x + off.x, it.y, it.z + off.z) }
-                        if (through != null && eyes != null) groundLine.onGround(eyes, P3(through.x, through.y, through.z))?.let {
+                        val through = viewContent.value?.scenePoint(Vector3(tap.position.x, tap.position.y, tap.position.z))?.let(stageOff()::tracked)
+                        val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
+                        if (through != null && eyes != null) groundLine.onGround(eyes, through)?.let {
                             groundLine.sweep(it, feet(), SystemClock.elapsedRealtime() / 1000f)
                             guide.brushUsed = true
                         }
@@ -1279,12 +1265,12 @@ fun HomeStage(
                     if (tap.targetEntity?.getName() == GroundLine.PAD) return@detectSpatialTapGesture
                     val hit = Vector3(tap.position.x, tap.position.y, tap.position.z)
                     val nowMs = SystemClock.elapsedRealtime()
-                    val at = viewContent.value?.let { it.convertPosition(hit, ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
+                    val at = viewContent.value?.scenePoint(hit)?.let(stageOff()::tracked)
                     if (at != null) {
                         // A second tap soon after the first calls, and is not a touch too.
-                        if (!hands.tapped(P3(at.x, at.y, at.z), nowMs)) return@detectSpatialTapGesture
+                        if (!hands.tapped(at, nowMs)) return@detectSpatialTapGesture
                     }
-                    val w = subjectLocalOf(viewContent.value, worldController, hit)
+                    val w = subjectLocalOf(viewContent.value, worldController, stageOff(), hit)
                     worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
                 }
             },
@@ -1313,7 +1299,7 @@ fun HomeStage(
             deskRise.addChild(deskPadsEntity)
             delay(STEP_MS)
             deskFlow.start()
-            // The second seal follows the head in stage metres, so it hangs in the stage itself.
+            // The second seal follows the head in tracked metres, so it hangs under byHead.
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
@@ -1351,7 +1337,7 @@ fun HomeStage(
             if (within.props.closed) return@SpatialView
             for (thing in listOf(within.props.root, within.stone.entity, within.story, worldPadsEntity, groundLine.pad)) byHead.addChild(thing)
             worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
-            // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
+            // The scroll is placed before the head in tracked metres too: under the home it would be moved twice.
             byHead.addChild(inscription.entity)
             mounted = true
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
@@ -1564,9 +1550,9 @@ private fun Entity.place(at: Home) {
  * Turns a tap's view-space hit (`ViewCoordinateSpace.Local`: pixels, origin top-left-back, y down) into the standing
  * subject's own metres, in two steps the SDK pages show: view -> the SpatialView's spatial space, then -> the subject.
  */
-private fun subjectLocalOf(content: SpatialViewContent?, controller: WorldSceneController, hit: Vector3): Vector3? {
-    val stage = content?.convertPosition(hit, ViewCoordinateSpace.Local, content.localSpatialCoordinateSpace) ?: return null
-    return controller.stageToSubjectLocal(stage)
+private fun subjectLocalOf(content: SpatialViewContent?, controller: WorldSceneController, off: StageOff, hit: Vector3): Vector3? {
+    val at = off.tracked(content?.scenePoint(hit) ?: return null)
+    return controller.stageToSubjectLocal(Vector3(at.x, at.y, at.z))
 }
 
 /** The person's head in the standing subject's own metres, or null when the HMD pose or world is not available yet. */
@@ -1586,7 +1572,7 @@ private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldS
     return floatArrayOf(local.x, local.y, local.z, ahead.x - local.x, ahead.z - local.z, ahead.y - local.y)
 }
 
-/** The person's head in stage metres, or null without head data. */
+/** The person's head in tracked metres, or null without head data. */
 private fun headView(provider: HMDTrackingProvider): HeadView? {
     val pose = provider.latestData?.hmdPose ?: return null
     val p = pose.position

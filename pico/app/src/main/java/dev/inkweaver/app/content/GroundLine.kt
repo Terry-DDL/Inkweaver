@@ -44,7 +44,7 @@ private const val RIM_STEP_M = 0.25f
 
 /**
  * The line the brush draws on the ground (IW-259): [InkWay] makes it in the standing world's own metres, [InkWayMesh]
- * shows it under that world and the being is told to take it. All places come in stage metres.
+ * shows it under that world and the being is told to take it. All places come in tracked metres (StagePlaces.kt).
  */
 internal class GroundLine(private val controller: WorldSceneController) : AutoCloseable {
     /** An unseen slab that a pointer can take hold of; only there while the brush is held. */
@@ -74,7 +74,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
         PaintedBatchRenderer.setTransform(pad, pos = Vector3(x, y - PAD_THICK_M, z))
     }
 
-    /** Where the pointer seen from [eyes] along [through] meets the ground, in stage metres. */
+    /** Where the pointer seen from [eyes] along [through] meets the ground, in tracked metres. */
     fun onGround(eyes: P3, through: P3): P3? {
         val at = controller.lineGround() ?: return null
         val from = local(at, eyes) ?: return null
