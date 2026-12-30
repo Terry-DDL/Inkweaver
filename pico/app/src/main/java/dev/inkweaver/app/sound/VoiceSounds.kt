@@ -237,10 +237,6 @@ object VoiceSounds {
         )
         val layers = ArrayList<VoiceLayer>()
         for ((delay, speed, volume) in feeling.calls) layers += VoiceLayer(shaped(body, speed, volume), delay)
-        // Anger adds a growl to an animal's call only, never to the sound of a thing.
-        if (feeling == Feeling.ANGRY && body.event != SoundEvent.VOICE_GROWL && body.event.name.startsWith("VOICE_")) {
-            layers.add(1, VoiceLayer(shaped(body.copy(event = SoundEvent.VOICE_GROWL), 0.85f, 0.6f), 0f))
-        }
         val touch = when (material) {
             SubjectMaterial.WOOD, SubjectMaterial.SHELL -> SoundEvent.FX_WOOD
             SubjectMaterial.METAL -> SoundEvent.FX_METAL
