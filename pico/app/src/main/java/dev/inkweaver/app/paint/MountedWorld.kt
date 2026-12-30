@@ -723,6 +723,7 @@ internal class MountedWorld(
                 ),
                 subjectChoices, ::choose, being = true,
                 busy = { life?.acting == true || chosenRule?.let(acts::subjectPlaying) == true },
+                hold = { life?.waiting = it },
             )
         }
         others.mapNotNullTo(things) { it.handThing() }

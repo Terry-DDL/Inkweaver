@@ -230,6 +230,54 @@ class LifePlayerTest {
     }
 
     @Test
+    fun aTapAnswersWhileWaitingAndReturnClearsTheHold() {
+        val rng = Random(seedSaid.value)
+        repeat(20) {
+            val swell = LifeStep(LifeAction.SWELL, strength = 0.75f + rng.nextFloat() * 0.25f, secs = 0.8f)
+            val p = LifePlayer(LifePlan(touch = listOf(listOf(swell))), 0.3f + rng.nextFloat() * 0.3f, emptyList(),
+                seed = rng.nextLong(), legs = rng.nextInt(13))
+            p.waiting = true
+            repeat(30) { p.advance(dt, 0f, 7f) }
+            p.triggerTouch(0f, 7f)
+            repeat(24) { p.advance(dt, 0f, 7f) }
+            assertTrue("tap's swelling answer should be visible", p.scaleMul > 1.10f)
+            repeat(120) { p.advance(dt, 0f, 7f) }
+            assertTrue("the hold should resume after the tap", p.waits)
+            p.reset()
+            assertTrue("Return should clear the hold", !p.waiting)
+        }
+    }
+
+    @Test
+    fun aSwimmerWaitsWithItsFinsMovingAndTakesTheDrawnLine() {
+        val rng = Random(seedSaid.value xor 612L)
+        repeat(20) {
+            val motion = MotionParams(carry = MotionCarry.FLOAT, wave = 0.25f + rng.nextFloat() * 0.7f)
+            val p = LifePlayer(LifePlan(motion = motion, bond = quietBond), 0.25f + rng.nextFloat() * 0.4f,
+                emptyList(), seed = rng.nextLong())
+            p.lead(5f, 0f)
+            repeat(40) { p.advance(dt, 0f, 8f) }
+            val moving = p.speedNow
+            p.leadEnd()
+            p.waiting = true
+            p.advance(dt, 0f, 8f)
+            assertTrue("the swimmer should brake without stopping in one frame", p.speedNow in 0.01f..<moving)
+            repeat(90) { p.advance(dt, 0f, 8f) }
+            val at = p.posX
+            val phase = p.cyclePhase
+            repeat(20) { p.advance(dt, 0f, 8f) }
+            assertEquals(at, p.posX, 0.001f)
+            assertTrue("the fins should keep moving", abs(p.cyclePhase - phase) > 0.01f)
+            p.lead(at + 4f, 0f)
+            repeat(60) { p.advance(dt, 0f, 8f) }
+            assertTrue("the line should have priority over the hand", p.posX > at + 0.2f)
+            p.leadEnd()
+            repeat(90) { p.advance(dt, 0f, 8f) }
+            assertTrue("the swimmer should settle again after the line", p.speedNow < 0.01f)
+        }
+    }
+
+    @Test
     fun speedSmoothlyRaisesSpringAndTempoAndLowersDuty() {
         val base = MotionParams(carry = MotionCarry.GROUND, spring = 0.10f, tempo = 1.0f)
         val slow = LifePlayer(LifePlan(touch = listOf(listOf(LifeStep(LifeAction.LEAVE, far = 4f, speed = 0.5f, secs = 3f))), motion = base), 0.4f, emptyList())
