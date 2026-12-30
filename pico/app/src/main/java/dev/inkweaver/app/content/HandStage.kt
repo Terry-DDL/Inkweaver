@@ -490,8 +490,8 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             val seen = anchor(shown, eye)
             // The same numbers the signs are placed by.
             val words = signOrder(shown.choices).map { it.word }
-            // How far the far corners of its box stand above its middle top, seen from here.
-            val over = shown.corners.maxOf { rise(it, eye) } - rise(seen.top, eye)
+            // Looked down on, the far corners of its box stand above its middle top. From below they are only the box's.
+            val over = if (seen.top.y < eye.y) shown.corners.maxOf { rise(it, eye) } - rise(seen.top, eye) else 0f
             val layout = ChoiceSignLayout.places(
                 words, seen.top.sign(), seen.halfWidth, eye.sign(), ChoiceWordFont::widthPerEm,
                 over, keepOut.map { it.first.sign() to it.second },

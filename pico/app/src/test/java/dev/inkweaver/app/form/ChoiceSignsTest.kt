@@ -522,7 +522,7 @@ class ChoiceSignsTest {
             val wide = Math.toDegrees(kotlin.math.atan2(halfWidth, far).toDouble())
             for (place in level.places) {
                 val word = place.center - place.up * (place.glyphH * 0.5f + place.wordGap + place.wordH)
-                val beside = listOf(-place.halfW, place.halfW).map { place.center + place.right * it }
+                val beside = listOf(-0.5f, 0.5f).map { place.center + place.right * (it * place.glyphH) }
                 val across = beside.map { Math.toDegrees(kotlin.math.asin(signDot(signNorm(it - eye), signNorm(signCross(signNorm(SignV(top.x - eye.x, 0f, top.z - eye.z)), SignV(0f, 1f, 0f)))).toDouble())) }
                 val clear = across.min() > wide - 0.5 || across.max() < -wide + 0.5 || elevation(word, eye) > Math.toDegrees(over.toDouble()) - 0.5
                 assertTrue("tip $tip far $far: ${place.word} lies on the thing", clear)

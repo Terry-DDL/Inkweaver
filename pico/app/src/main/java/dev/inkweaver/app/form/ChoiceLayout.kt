@@ -121,7 +121,6 @@ internal object ChoiceSignLayout {
     private const val ARC_HALF = 0.014f
     private const val ARC_STEPS = 48
     private const val MOST_OVER = 0.35f
-    private const val MOST_LIFT_DEGREES = 25f
 
     /**
      * Laid out in the eye's own view of the thing: as if its top were level with the eye, then tipped up or down to
@@ -193,10 +192,10 @@ internal object ChoiceSignLayout {
             } else {
                 val usual = minOf((if (n == 3) SPREAD else SPREAD_TWO) * g, maxX)
                 val full = usual * RISE_OF_SPREAD * if (n == 3) 1f else 0.6f
-                // Picture and word both stand clear of the thing.
-                val apart = beside
+                // The picture of a sign has to clear the thing; its word does too, as far as the window lets it.
+                val apart = width + g * (0.5f + MARGIN)
                 if (apart <= maxX) {
-                    span = maxOf(usual, apart)
+                    span = maxOf(usual, minOf(beside, maxX))
                     yOuter = minOf(top.y, highest - if (n == 3) full else 0f)
                     rise = full
                 } else {
@@ -208,10 +207,9 @@ internal object ChoiceSignLayout {
                 xs = if (n == 3) floatArrayOf(-span, 0f, span) else floatArrayOf(-span, span)
                 ys = FloatArray(n) { if (n == 3 && it == 1) yOuter + rise else yOuter }
             }
-            var lift = 0f
-            fun covered(i: Int): Boolean {
+            fun covered(i: Int, y: Float): Boolean {
                 val below = (stack - g * 0.5f) * 0.5f
-                val from = tipped(at(look, eye, h, xs[i], ys[i] + lift - below) - eye)
+                val from = tipped(at(look, eye, h, xs[i], y - below) - eye)
                 val own = atan(hypot(halves[i], (stack + g * 0.5f) * 0.5f) / signLen(from).coerceAtLeast(1e-3f))
                 return keepOut.any { (middle, radius) ->
                     val at = middle - eye
@@ -220,10 +218,22 @@ internal object ChoiceSignLayout {
                         own + asin((radius / away).coerceIn(0f, 1f))
                 }
             }
-            val most = h * tanDeg(MOST_LIFT_DEGREES)
-            while (lift < most && (0 until n).any(::covered)) lift += g * 0.25f
-            for (i in 0 until n) ys[i] += lift
-            yOuter += lift
+            // Only what stands on it rises, and never past the highest a sign may stand. The outer two rise together.
+            fun clear(at: List<Int>) {
+                var lift = 0f
+                while (at.any { covered(it, ys[it] + lift) && ys[it] + lift < highest }) lift += g * 0.25f
+                for (i in at) ys[i] = minOf(ys[i] + lift, maxOf(ys[i], highest))
+            }
+            if (n == 3) {
+                clear(listOf(0, 2))
+                clear(listOf(1))
+                yOuter = ys[0]
+                ys[1] = maxOf(ys[1], yOuter)
+                rise = ys[1] - yOuter
+            } else {
+                clear((0 until n).toList())
+                if (n == 2) yOuter = ys[0]
+            }
             far = (0 until n).maxOf { signLen(at(look, eye, h, xs[it], ys[it]) - eye) }.coerceAtLeast(h)
         }
         val places = shown.mapIndexed { i, word ->
