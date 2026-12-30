@@ -13,6 +13,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.BrushAt
+import dev.inkweaver.app.touch.SheetPlane
+import dev.inkweaver.app.touch.unit
 import dev.inkweaver.app.touch.HandRay
 import dev.inkweaver.app.touch.HandSide
 import dev.inkweaver.app.touch.dot
@@ -579,14 +581,8 @@ fun HomeStage(
         }
     }
     returnOnBack()
-    // Measured by the drawn places, told in those of the head.
-    val being = {
-        worldController.subjectStageSpan()?.also { span ->
-            val off = stageOff()
-            span[0] -= off.x; span[1] -= off.z
-            if (span.size >= 7) { span[3] -= off.x; span[5] -= off.z }
-        }
-    }
+    // In the hands' metres, which are those the stage reports: see [measured].
+    val being = { worldController.subjectStageSpan() }
     val inscription = rememberInscription(
         entered = isEntered,
         name = frame.title,
@@ -942,18 +938,15 @@ fun HomeStage(
             val isle = stone?.at(P3(0f, ISLE_MIDDLE_M, 0f))
             // The sheet, as the eyes and the pointer's ray find it.
             val sheet = measured(onSheet(PaperSpot(0.5f, 0.5f), canvasBounds))
-            val corner = measured(onSheet(PaperSpot(1f, 0f), canvasBounds))
-            val paperZ = sheet.z
-            fun onPlane(ray: HandRay): P3? {
-                if (ray.direction.z > -0.05f) return null
-                return ray.origin + ray.direction * ((paperZ - ray.origin.z) / ray.direction.z)
-            }
+            val paper = SheetPlane(
+                sheet,
+                measured(onSheet(PaperSpot(1f, 0.5f), canvasBounds)),
+                measured(onSheet(PaperSpot(0.5f, 0f), canvasBounds)),
+            )
             val aim = hands.aim()
-            val overPaper = atDesk && (active != null || aim?.let(::onPlane)?.let {
+            val overPaper = atDesk && (active != null || aim?.let {
                 // Once it holds the brush it keeps it a little past the edge.
-                val spare = if (hands.out == Brush.DESK && !hands.brushHome) PAPER_SPARE_M else 0f
-                kotlin.math.abs(it.x - sheet.x) <= kotlin.math.abs(corner.x - sheet.x) + spare &&
-                    kotlin.math.abs(it.y - sheet.y) <= kotlin.math.abs(corner.y - sheet.y) + spare
+                paper.under(it, if (hands.out == Brush.DESK && !hands.brushHome) PAPER_SPARE_M else 0f)
             } == true)
             // What the ray passes near, and how far off that is.
             fun passes(ray: HandRay, at: P3, radius: Float): Float? {
@@ -964,7 +957,8 @@ fun HomeStage(
                 ?: being?.let { passes(ray, P3(it.x, it.top * 0.5f, it.z), maxOf(it.radius, it.top * 0.5f) + BEING_NEAR_M) }
             val deskBrush = paperDeskProp.brushRest?.let { rest ->
                 val held = measured(Vector3(rest.center.x, rest.center.y, rest.center.z))
-                BrushAt(held, rest.axis, rest.wide)
+                val on = measured(Vector3(rest.center.x + rest.axis.x, rest.center.y + rest.axis.y, rest.center.z + rest.axis.z))
+                BrushAt(held, (on - held).unit() ?: rest.axis, rest.wide)
             }
             hands.frame(
                 nowMs,
@@ -976,7 +970,7 @@ fun HomeStage(
                     pen = pen,
                     // On the way in, from the seal until the world stands in colour.
                     away = !isReturning && if (isEntered) frame.bloomProgress < 1f else deskFlow.step == DeskStep.STAMPED,
-                    far = { ray -> if (!isEntered) onPlane(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
+                    far = { ray -> if (!isEntered) paper.meets(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
                     open = !isEntered || aim?.let(::near) != null,
                     takes = if (isEntered) padHeld[0] else firstPress.pressing || pressWaits[0],
                     brush = when {
@@ -1058,9 +1052,7 @@ fun HomeStage(
             guide.seconds += dt
             choosing[0]?.let { choice ->
                 val inWorld = isEntered && !frame.waitingInk
-                val things = if (!inWorld) emptyList() else worldController.handThings().map { t ->
-                    t.at(t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) })
-                }
+                val things = if (!inWorld) emptyList() else worldController.handThings()
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
                 choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
                 // The story's card never lies on the signs: it stays closed while they are out.
@@ -1086,7 +1078,7 @@ fun HomeStage(
             val place: P3? = when (line) {
                 // The bowl's and the seal's words stand left of the sheet, never over it; only their thread goes to the thing.
                 Step.UNDO, Step.SEAL -> {
-                    tip = if (line == Step.SEAL) measured(resting) + P3(-0.035f, 0.035f, 0f)
+                    tip = if (line == Step.SEAL) measured(Vector3(resting.x - 0.035f, resting.y + 0.035f, resting.z))
                         else besideDesk(DeskLayout.BOWL_X, DeskLayout.LEDGE_TOP + 0.035f, DeskLayout.SEAL_Z)
                     besideDesk(-ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f - 0.21f, -ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.12f, DeskLayout.SEAL_Z)
                 }
@@ -1136,12 +1128,12 @@ fun HomeStage(
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
                 if (!press.stroke(hands.pettedBy ?: return@let)) return@let
-                val at = worldController.stageToSubjectLocal(Vector3(p.x + off.x, p.y, p.z + off.z)) ?: return@let
+                val at = worldController.stageToSubjectLocal(Vector3(p.x, p.y, p.z)) ?: return@let
                 val hit = worldController.reportTouchOfKind("CREATURE", moverTimeSec, at.x, at.y, at.z)
                     ?: worldController.reportTouchOfKind("SUBJECT", moverTimeSec, at.x, at.y, at.z)
                 Log.i(TAG, "hand stroke ${hit ?: "refused"}")
             }
-            hands.pointed?.let { p -> worldController.pointAt(worldController.stageToSubjectLocal(Vector3(p.x + off.x, p.y, p.z + off.z))) }
+            hands.pointed?.let { p -> worldController.pointAt(worldController.stageToSubjectLocal(Vector3(p.x, p.y, p.z))) }
             if (hands.calling) worldController.beckon()
         }
     }
@@ -1289,9 +1281,8 @@ fun HomeStage(
                     val nowMs = SystemClock.elapsedRealtime()
                     val at = viewContent.value?.let { it.convertPosition(hit, ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
                     if (at != null) {
-                        val off = stageOff()
                         // A second tap soon after the first calls, and is not a touch too.
-                        if (!hands.tapped(P3(at.x - off.x, at.y, at.z - off.z), nowMs)) return@detectSpatialTapGesture
+                        if (!hands.tapped(P3(at.x, at.y, at.z), nowMs)) return@detectSpatialTapGesture
                     }
                     val w = subjectLocalOf(viewContent.value, worldController, hit)
                     worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
