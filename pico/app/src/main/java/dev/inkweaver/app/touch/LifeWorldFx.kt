@@ -39,6 +39,8 @@ class LifeWorldFx {
         /** Bubbles become drops that fall; mist becomes dust that stays low. */
         val falls: Boolean = false,
         internal val glowFrom: Float = 0f,
+        /** A shower that the person chose: it fills the world. */
+        val great: Boolean = false,
     )
 
     private val active = HashMap<LifeAction, ActiveFx>(7)
@@ -52,15 +54,17 @@ class LifeWorldFx {
      */
     fun trigger(
         action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float,
-        local: Boolean = false, falls: Boolean = false,
+        local: Boolean = false, falls: Boolean = false, great: Boolean = false,
     ): Boolean {
         val dur = durationOf(action) ?: return false
         val r = radius.coerceIn(if (local) 0.2f else 0.4f, 4.0f)
         val previous = active[action]
+        // A light shower adds nothing to a great one that is still falling.
+        if (previous != null && previous.great && !great && nowSec - previous.startSec < dur) return false
         val from = if (action == LifeAction.GLOW && previous != null) {
             shineStrength(nowSec - previous.startSec, previous.glowFrom)
         } else 0f
-        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, strength = from, local = local, falls = falls, glowFrom = from)
+        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, strength = from, local = local, falls = falls, glowFrom = from, great = great)
         return true
     }
 
@@ -130,6 +134,12 @@ class LifeWorldFx {
             LifeAction.MIST, LifeAction.INK_RIPPLE -> null
             else -> null
         }
+
+        /**
+         * The rows of the ink ripple's stroke from inside to outside, each a radius and how much it covers: a thin
+         * stroke that is soft at both edges, so that on pale ground it never reads as a dark patch.
+         */
+        internal val INK_STROKE = arrayOf(floatArrayOf(0.90f, 0f), floatArrayOf(0.955f, 0.6f), floatArrayOf(1f, 0f))
 
         /** Painted envelope: soft brush fade-in, warm hold or breath, long unhurried wash-out. */
         fun strengthAt(action: LifeAction, progress: Float): Float {
@@ -322,16 +332,18 @@ internal enum class Litter(
     val size: Float,
     val dust: FloatArray,
     val blades: FloatArray?,
+    /** The outline of each of the three kinds of piece, for all that falls, flies or lies. */
+    val shapes: Array<FloatArray> = Array(3) { PetalShape.PETAL },
 ) {
     MEADOW(arrayOf(floatArrayOf(0.95f, 0.78f, 0.82f), floatArrayOf(0.90f, 0.48f, 0.60f), floatArrayOf(0.76f, 0.28f, 0.42f)), 1f, floatArrayOf(0.66f, 0.55f, 0.34f), floatArrayOf(0.13f, 0.30f, 0.06f)),
-    SAND(arrayOf(floatArrayOf(0.78f, 0.62f, 0.36f), floatArrayOf(0.60f, 0.44f, 0.23f), floatArrayOf(0.40f, 0.28f, 0.15f)), 0.4f, floatArrayOf(0.72f, 0.58f, 0.34f), floatArrayOf(0.42f, 0.31f, 0.11f)),
-    SNOW(arrayOf(floatArrayOf(0.96f, 0.98f, 1f), floatArrayOf(0.82f, 0.88f, 0.95f), floatArrayOf(0.68f, 0.77f, 0.90f)), 0.5f, floatArrayOf(0.88f, 0.92f, 0.97f), null),
+    SAND(arrayOf(floatArrayOf(0.78f, 0.62f, 0.36f), floatArrayOf(0.60f, 0.44f, 0.23f), floatArrayOf(0.40f, 0.28f, 0.15f)), 0.4f, floatArrayOf(0.72f, 0.58f, 0.34f), floatArrayOf(0.42f, 0.31f, 0.11f), Array(3) { PetalShape.GRAIN }),
+    SNOW(arrayOf(floatArrayOf(0.96f, 0.98f, 1f), floatArrayOf(0.82f, 0.88f, 0.95f), floatArrayOf(0.68f, 0.77f, 0.90f)), 0.5f, floatArrayOf(0.88f, 0.92f, 0.97f), null, Array(3) { PetalShape.FLAKE }),
     /** Under the sea: bubbles, grains of sand and bits of weed. */
-    SEA(arrayOf(floatArrayOf(0.80f, 0.93f, 0.92f), floatArrayOf(0.68f, 0.55f, 0.33f), floatArrayOf(0.44f, 0.34f, 0.19f)), 0.45f, floatArrayOf(0.56f, 0.50f, 0.34f), floatArrayOf(0.09f, 0.19f, 0.07f)),
+    SEA(arrayOf(floatArrayOf(0.80f, 0.93f, 0.92f), floatArrayOf(0.68f, 0.55f, 0.33f), floatArrayOf(0.44f, 0.34f, 0.19f)), 0.45f, floatArrayOf(0.56f, 0.50f, 0.34f), floatArrayOf(0.09f, 0.19f, 0.07f), arrayOf(PetalShape.ROUND, PetalShape.GRAIN, PetalShape.WEED)),
     /** On the water: drops and spray. */
-    WATER(arrayOf(floatArrayOf(0.90f, 0.97f, 0.97f), floatArrayOf(0.66f, 0.85f, 0.88f), floatArrayOf(0.40f, 0.66f, 0.72f)), 0.4f, floatArrayOf(0.82f, 0.91f, 0.92f), null),
+    WATER(arrayOf(floatArrayOf(0.90f, 0.97f, 0.97f), floatArrayOf(0.66f, 0.85f, 0.88f), floatArrayOf(0.40f, 0.66f, 0.72f)), 0.4f, floatArrayOf(0.82f, 0.91f, 0.92f), null, Array(3) { PetalShape.DROP }),
     /** In the air: wisps of cloud. */
-    CLOUD(arrayOf(floatArrayOf(0.95f, 0.95f, 0.96f), floatArrayOf(0.86f, 0.88f, 0.92f), floatArrayOf(0.76f, 0.80f, 0.88f)), 0.5f, floatArrayOf(0.90f, 0.91f, 0.93f), null);
+    CLOUD(arrayOf(floatArrayOf(0.95f, 0.95f, 0.96f), floatArrayOf(0.86f, 0.88f, 0.92f), floatArrayOf(0.76f, 0.80f, 0.88f)), 0.5f, floatArrayOf(0.90f, 0.91f, 0.93f), null, Array(3) { PetalShape.WISP });
 
     companion object {
         fun of(ground: Ground, underWater: Boolean): Litter = when {
@@ -363,10 +375,13 @@ internal class SettledPetals {
     fun clear() { share = 0f }
 }
 
-/** A cherry petal: rounded, a notch at its tip, curved like a shallow bowl. */
+/**
+ * The outline of one small piece that falls: a middle and ten points round it, so that every shape shares one mesh
+ * layout. [PETAL] is a cherry petal: rounded, a notch at its tip, curved like a shallow bowl.
+ */
 internal object PetalShape {
     /** Along and across the petal, in halves of its length, and how far it lifts; the first is its middle. */
-    private val OUTLINE = floatArrayOf(
+    val PETAL = floatArrayOf(
         0f, 0f, 0f,
         -1f, 0f, 0.10f, -0.55f, 0.48f, 0.14f, 0.10f, 0.80f, 0.24f, 0.70f, 0.70f, 0.32f, 1f, 0.34f, 0.36f,
         0.70f, 0f, 0.20f,
@@ -374,6 +389,30 @@ internal object PetalShape {
     )
     const val VERTICES = 11
     const val TRIANGLES = 10
+
+    /** A bubble. */
+    val ROUND = around(0.7f, 0.7f) { 1f }
+    /** A grain of sand: small and with corners. */
+    val GRAIN = around(0.75f, 0.6f) { if (it % 3 == 0) 1f else if (it % 3 == 1) 0.6f else 0.8f }
+    /** A flake of snow: ragged all round. */
+    val FLAKE = around(0.85f, 0.85f) { if (it % 2 == 0) 1f else 0.5f }
+    /** A drop: round below, drawn to a point above. */
+    val DROP = around(0.8f, 0.5f) { if (it == 5) 1.5f else 1f }
+    /** A bit of weed: long and narrow. */
+    val WEED = around(1.3f, 0.22f) { if (it % 2 == 0) 1f else 0.7f }
+    /** A wisp of cloud: long and soft. */
+    val WISP = around(1.2f, 0.45f) { if (it % 2 == 0) 1f else 0.85f }
+
+    /** Ten flat points in the order of the petal's, from its near end; [reach] is how far point k goes. */
+    private fun around(long: Float, wide: Float, reach: (Int) -> Float): FloatArray {
+        val out = FloatArray(VERTICES * 3)
+        for (k in 0 until TRIANGLES) {
+            val a = PI.toFloat() - k * 2f * PI.toFloat() / TRIANGLES
+            out[(k + 1) * 3] = cos(a) * long * reach(k)
+            out[(k + 1) * 3 + 1] = sin(a) * wide * reach(k)
+        }
+        return out
+    }
 
     fun indices(count: Int): IntArray {
         val idx = IntArray(count * TRIANGLES * 3)
@@ -387,13 +426,15 @@ internal object PetalShape {
     }
 
     /** Writes petal [n] into [out]: [half] its half length, turned by [yaw] about the upright and [roll] about its own length. */
-    fun put(out: FloatArray, n: Int, x: Float, y: Float, z: Float, half: Float, yaw: Float, roll: Float) {
+    fun put(out: FloatArray, n: Int, x: Float, y: Float, z: Float, half: Float, yaw: Float, roll: Float,
+        outline: FloatArray = PETAL,
+    ) {
         val cy = cos(yaw); val sy = sin(yaw)
         val cr = cos(roll); val sr = sin(roll)
         for (k in 0 until VERTICES) {
-            val along = OUTLINE[k * 3] * half
-            val across = OUTLINE[k * 3 + 1] * half
-            val lift = OUTLINE[k * 3 + 2] * half
+            val along = outline[k * 3] * half
+            val across = outline[k * 3 + 1] * half
+            val lift = outline[k * 3 + 2] * half
             val side = across * cr - lift * sr
             val up = across * sr + lift * cr
             val at = (n * VERTICES + k) * 3
@@ -405,7 +446,7 @@ internal object PetalShape {
 }
 
 /** Petals all round a place, each falling and turning by itself; the same [seed] gives the same shower. */
-internal class PetalShower(val count: Int, seed: Int) {
+internal class PetalShower(val count: Int, private val seed: Int, private val litter: Litter = Litter.MEADOW) {
     private val random = kotlin.random.Random(seed)
     /** For each: x, z, share of the height at the start, fall speed, half length, yaw, yaw speed, roll speed. */
     private val own = FloatArray(count * OWN)
@@ -430,20 +471,20 @@ internal class PetalShower(val count: Int, seed: Int) {
 
     /**
      * Where every petal is [seconds] after the start, around [x], [z]; [left] 1 to 0 lets them vanish. Only the first
-     * [shown] are seen, spread over the same room.
+     * [shown] are seen, spread over the same room, and only those are written.
      */
     fun at(seconds: Float, x: Float, z: Float, left: Float = 1f, shown: Int = count) {
-        for (n in 0 until count) {
+        for (n in 0 until shown) {
             val at = n * OWN
             val phase = own[at + 2]
             val down = (phase * HEIGHT + seconds * own[at + 3]) % HEIGHT
             val y = HEIGHT - down
             val there = smoothstep(0f, 0.9f, seconds - phase * 0.6f) *
-                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * if (n < shown) left else 0f
+                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * left
             val sway = 0.18f * sin(seconds * 1.6f + phase * 40f)
             PetalShape.put(
-                positions, n, x + own[at] + sway, y, z + own[at + 1] + sway * 0.6f, own[at + 4] * there,
-                own[at + 5] + seconds * own[at + 6], seconds * own[at + 7] + own[at + 5],
+                positions, n, x + own[at] + sway, y, z + own[at + 1] + sway * 0.6f, own[at + 4] * there * litter.size,
+                own[at + 5] + seconds * own[at + 6], seconds * own[at + 7] + own[at + 5], litter.shapes[(n + seed).mod(3)],
             )
         }
     }

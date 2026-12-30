@@ -137,7 +137,7 @@ internal class SubjectStage(
         val rule = choice.rule
         chosenRule = rule
         val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
-        lifeFx.chose(step?.action == LifeAction.PETALS || step == null && rule != null)
+        lifeFx.hear(life)
         life.choose(step)
         if (rule != null) acts.chooseSubject(rule)
     }

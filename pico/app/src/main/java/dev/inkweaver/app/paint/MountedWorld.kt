@@ -309,15 +309,14 @@ internal class MountedWorld(
     /** Starts one painted world effect at the subject's current position (used by [life] and debug extras). */
     fun triggerLifeFx(action: LifeAction, timeSec: Float): Boolean {
         // Asked for from outside; what the being does of its own accord goes through [showLifeFx].
-        if (action == LifeAction.PETALS) lifeFx.chose(true)
-        return showLifeFx(action, timeSec)
+        return showLifeFx(action, timeSec, asked = true)
     }
 
-    private fun showLifeFx(action: LifeAction, timeSec: Float): Boolean {
+    private fun showLifeFx(action: LifeAction, timeSec: Float, asked: Boolean = false): Boolean {
         val x = if (creatureMoves) life?.offsetX ?: 0f else 0f
         val y = if (creatureMoves) life?.offsetY ?: 0f else 0f
         val z = if (creatureMoves) life?.offsetZ ?: 0f else 0f
-        val started = lifeFx.trigger(action, x, y, z, timeSec)
+        val started = lifeFx.trigger(action, x, y, z, timeSec, asked)
         if (started) LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) }
         return started
     }
@@ -750,7 +749,7 @@ internal class MountedWorld(
         val rule = choice.rule
         chosenRule = rule
         val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
-        lifeFx.chose(step?.action == LifeAction.PETALS || step == null && rule != null)
+        life?.let(lifeFx::hear)
         life?.choose(step)
         if (rule != null) acts.chooseSubject(rule)
     }

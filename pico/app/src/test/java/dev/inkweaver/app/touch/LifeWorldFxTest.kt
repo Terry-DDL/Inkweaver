@@ -3,6 +3,8 @@ package dev.inkweaver.app.touch
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.VoiceFamily
 import dev.inkweaver.app.paint.RoarWave
 import dev.inkweaver.app.paint.ActBox
@@ -468,5 +470,83 @@ class LifeWorldFxTest {
         assertEquals(1f, LifeWorldFx.veil(5f, hardAir = false), 1e-6f)
         assertTrue(LifeWorldFx.veil(9f, false) < 0.65f)
         assertTrue(LifeWorldFx.veil(5f, true) <= 0.5f)
+    }
+
+    @Test
+    fun onlyTheShowerThatWasChosenCarriesTheWish() {
+        val random = Random(seed.value)
+        val shed = listOf(LifeStep(LifeAction.PETALS))
+        // Of its own accord, and not first in the list, so that it happens inside a frame as in play.
+        val own = listOf(LifeStep(LifeAction.NOD), LifeStep(LifeAction.PETALS))
+        repeat(30) {
+            val player = LifePlayer(LifePlan(), 0.15f + random.nextFloat(), emptyList(), seed = random.nextLong())
+            var heard = 0
+            var fell = 0
+            fun run(frames: Int) = repeat(frames) {
+                player.advance(0.02f, 0f, 3f)
+                if (player.worldFx == LifeAction.PETALS) fell++
+                if (player.showerChosen) heard++
+            }
+            // Another choice, then a shower of its own: nothing is left over from the choice.
+            player.choose(listOf(LifeStep(LifeAction.NOD)), 0f, 3f)
+            run(200)
+            player.play(own, 0f, 3f)
+            run(200)
+            assertTrue(fell > 0)
+            assertEquals(0, heard)
+            // Chosen: the wish is there once, with the event itself.
+            player.choose(shed, 0f, 3f)
+            run(200)
+            assertEquals(1, heard)
+            // Cleared before it happened: discarded.
+            player.choose(shed, 0f, 3f)
+            player.reset()
+            player.play(own, 0f, 3f)
+            run(200)
+            assertEquals(1, heard)
+        }
+    }
+
+    @Test
+    fun aLightShowerDoesNotEndTheGreatOne() {
+        val fx = LifeWorldFx()
+        assertTrue(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, 0f, great = true))
+        assertFalse(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, 2f))
+        assertTrue(fx.activeOf(LifeAction.PETALS)!!.great)
+        assertTrue(fx.trigger(LifeAction.PETALS, 0f, 0f, 0f, 1f, LifeWorldFx.PETAL_SECONDS + 1f))
+        assertFalse(fx.activeOf(LifeAction.PETALS)!!.great)
+    }
+
+    @Test
+    fun whatFallsHasTheShapeOfTheGroundAndOnlyWhatIsShownIsWritten() {
+        // Blossom shape on the meadow alone.
+        for (litter in Litter.entries) {
+            val blossom = litter.shapes.any { it.contentEquals(PetalShape.PETAL) }
+            assertEquals(litter.name, litter == Litter.MEADOW, blossom)
+        }
+        val random = Random(seed.value)
+        val meadow = PetalShower(60, 1)
+        val shown = 10 + random.nextInt(20)
+        val written = shown * PetalShape.VERTICES * 3
+        for (litter in Litter.entries) {
+            val shower = PetalShower(60, 1, litter)
+            shower.positions.fill(123f)
+            val at = 2f + random.nextFloat() * 3f
+            shower.at(at, 0f, 0f, shown = shown)
+            assertTrue(shower.positions.drop(written).all { it == 123f })
+            meadow.at(at, 0f, 0f, shown = shown)
+            val same = (0 until written).all { shower.positions[it] == meadow.positions[it] }
+            assertEquals(litter.name, litter == Litter.MEADOW, same)
+        }
+    }
+
+    @Test
+    fun theInkRippleIsAThinStrokeWithSoftEdges() {
+        val rows = LifeWorldFx.INK_STROKE
+        assertEquals(0f, rows.first()[1], 0f)
+        assertEquals(0f, rows.last()[1], 0f)
+        // What it darkens, as a share of its radius: far below the broad band that lay like a patch.
+        val ink = (1 until rows.size).sumOf { ((rows[it][0] - rows[it - 1][0]) * (rows[it][1] + rows[it - 1][1]) / 2f).toDouble() }
+        assertTrue(ink < 0.05)
     }
 }
