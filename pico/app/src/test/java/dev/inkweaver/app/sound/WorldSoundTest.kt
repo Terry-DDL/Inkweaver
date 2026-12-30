@@ -245,7 +245,7 @@ class WorldSoundTest {
      */
     @Test
     fun oneBeingSoundsOnceForOpeningNearDoubleTapAndStroke() {
-        val text = javaClass.classLoader.getResourceAsStream("form/owner-crab.json")!!.bufferedReader().readText()
+        val text = javaClass.classLoader!!.getResourceAsStream("form/owner-crab.json")!!.bufferedReader().readText()
         val design = (DesignParser.parse(text) as DesignResult.Success).design
         val life = CreatureLife(design, radius = 0.5f, obstacles = emptyList(), seed = 17L, legCount = 6).also { it.firstSeen = true }
         val temper = design.effectiveLife().effectiveTemper()
