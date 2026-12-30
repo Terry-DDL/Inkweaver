@@ -209,7 +209,8 @@ internal class MountedWorld(
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius, subjectGlowRgb, subjectTranslucent,
         Litter.of(prepared.ground, underWater),
-        brightAir = prepared.layout?.land?.summit == true || prepared.ground == Ground.CLOUD || isSnow,
+        hardAir = prepared.layout?.land?.summit == true || prepared.ground == Ground.CLOUD || isSnow || isNight ||
+            underWater || prepared.ground == Ground.WATER,
     )
     /** The further subjects of the drawing (IW-43). */
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
@@ -1511,8 +1512,8 @@ internal class MountedWorld(
     }
 
     companion object {
-        private const val BEING_SHINE = 0.75f
-        private const val CARPET_SHINE = 0.7f
+        private const val BEING_SHINE = 0.55f
+        private const val CARPET_SHINE = 0.6f
         private const val GROUND_SHINE = 0.5f
         /** A roar's push this many times over lays the grass flat. */
         private const val FLATTEN = 1.6f

@@ -465,7 +465,7 @@ class LifeWorldFxTest {
 
     @Test
     fun aGlowThatWouldCoverThePictureThins() {
-        assertEquals(1f, LifeWorldFx.veil(5f, brightAir = false), 1e-6f)
+        assertEquals(1f, LifeWorldFx.veil(5f, hardAir = false), 1e-6f)
         assertTrue(LifeWorldFx.veil(9f, false) < 0.65f)
         assertTrue(LifeWorldFx.veil(5f, true) <= 0.5f)
     }

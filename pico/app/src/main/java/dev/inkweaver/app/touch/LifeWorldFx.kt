@@ -185,7 +185,7 @@ class LifeWorldFx {
             FloatArray(3) { 1f + SHINE_GAIN * amount.coerceIn(0f, 1f) * colour[it] }
 
         /** How much the land gains; less than [SHINE_GAIN], so that the being stays the brightest and nothing clips. */
-        private const val LAND_GAIN = 1.3f
+        private const val LAND_GAIN = 1.0f
 
         /**
          * What ground and scenery are multiplied by: lighter and warm whatever the being's colour, red before green
@@ -200,10 +200,10 @@ class LifeWorldFx {
 
         /**
          * How much of its opacity a glow card of radius [wide] metres keeps: one that would cover the picture thins
-         * out, and so does every one where the air behind is already bright (clouds, snow).
+         * out, and so does every one where a pale card stands out hard against the world (clouds, snow, night, water).
          */
-        internal fun veil(wide: Float, brightAir: Boolean): Float =
-            (VEIL_ROOM / wide.coerceAtLeast(VEIL_ROOM)) * if (brightAir) 0.5f else 1f
+        internal fun veil(wide: Float, hardAir: Boolean): Float =
+            (VEIL_ROOM / wide.coerceAtLeast(VEIL_ROOM)) * if (hardAir) 0.5f else 1f
 
         /** Metres of glow that lie round a small being without hiding the world behind it. */
         private const val VEIL_ROOM = 5.2f
