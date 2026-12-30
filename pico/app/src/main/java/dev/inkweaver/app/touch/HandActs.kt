@@ -614,9 +614,14 @@ internal class SignTurn {
     }
 
     private fun outOfReach(thing: HandThing, eye: P3): Boolean {
-        // Along the ground and to its nearest end: a large one is not farther off for being large, whichever way it faces.
-        val top = Seen.of(thing.corners, eye).top
-        return minOf(hypot(top.x - eye.x, top.z - eye.z), thing.corners.minOf { hypot(it.x - eye.x, it.z - eye.z) }) > REACH_M
+        // Along the ground and to its nearest side: a large one is not farther off for being large, whichever way it faces.
+        val foot = listOf(0, 1, 5, 4).map { thing.corners[it] }
+        return foot.indices.minOf { i ->
+            val a = foot[i]; val b = foot[(i + 1) % 4]
+            val x = b.x - a.x; val z = b.z - a.z
+            val k = (((eye.x - a.x) * x + (eye.z - a.z) * z) / (x * x + z * z).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
+            hypot(a.x + x * k - eye.x, a.z + z * k - eye.z)
+        } > REACH_M
     }
 
     companion object {

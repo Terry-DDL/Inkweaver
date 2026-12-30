@@ -316,7 +316,7 @@ class HandRestTest {
     }
 
     @Test
-    fun aLongBeingIsAsNearAsItsNearestEnd() {
+    fun aLongBeingIsAsNearAsItsNearestSide() {
         val eye = P3(0f, 1.6f, 0f)
         for (yaw in listOf(0f, 0.7f, (Math.PI / 2).toFloat())) {
             val body = corners(-3f, 0f, -0.5f, 3f, 2f, 0.5f, 0f, 0f, -SignTurn.REACH_M - 0.3f, yaw)
