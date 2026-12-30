@@ -31,6 +31,7 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
@@ -53,8 +54,8 @@ internal data class AwakeTime(
 )
 
 /**
- * The drawing while the answer is awaited (IW-529, IW-570): the person's own line fills with ink along the way it was
- * drawn and slow waves run along it in the plane of its sheet, and up to three threads run out of it and lead to hills.
+ * The drawing while the answer is awaited (IW-529, IW-590): one point runs along the person's own lines and only the
+ * piece it passes sways and swells ([InkRun]), and up to three threads run out of it and lead to hills.
  * Times are seconds after the seal. Pure Kotlin; [InkAwakeSheet] shows it.
  */
 internal object InkAwake {
@@ -66,19 +67,17 @@ internal object InkAwake {
     const val NEARER = 1.4f
     /** Where the middle of the drawing comes to lie, under the middle of the sheet. */
     const val AIM_Y = -0.02f
-    private const val FILL_FROM = 7f
-    private const val FILL_SECONDS = 5f
-    /** Thread and hill of the far right, of the left and of the near ground below. */
-    val BORN = floatArrayOf(8f, 10.5f, 13f)
+    /** The line takes on its full ink, and the point begins, softly from [FROM_RUN] on. */
+    const val FROM_RUN = 7f
+    /**
+     * The first thread leaves at this time, the others when the point reaches their roots, and at the latest at these
+     * times of their hills (far right, left, near ground), so that the mountains stand before the painting goes on.
+     */
+    const val FIRST_BIRTH = 8f
+    val LAST_BIRTH = floatArrayOf(12.5f, 12.5f, 13f)
     private const val RUN_SECONDS = 2.2f
     /** A mountain runs out this far beside the middle of the sheet, inside ninety degrees of the view. */
     const val FAR_END = 1.22f
-    /** How far a wave carries the line to each side, along each of the two ways of the sheet. */
-    const val WAVE = 0f
-    /** By this share the line swells and thins as a wave passes. */
-    const val SWELL = 0.33f
-    private const val WAVE_FROM = 7f
-    private const val WAVE_WHOLE = 9f
     /** By this time after the seal is crushed the drawing is home, and the sheet's own lines take it. */
     const val HOME = 0.7f
 
@@ -162,33 +161,21 @@ internal object InkAwake {
     private const val STILL_FROM = 7.4f
     private const val STILL_TO = 9.5f
 
-    /** How much of the waves and the swelling there is. */
-    fun alive(s: Float): Float = smooth(WAVE_FROM, WAVE_WHOLE, s)
+    /** How full of ink the line's own brush is. */
+    fun full(s: Float): Float = smooth(FROM_RUN, FROM_RUN + 2f, s)
 
-    /**
-     * Two trains of slow waves in the plane of the sheet: one runs up the sheet and moves ink sideways, one runs across
-     * and moves it up and down, so that a line of any direction carries waves along itself. A place alone decides, so
-     * what touches stays together. Lengths about 20 cm, about three seconds each, never in step.
-     */
-    fun waveX(x: Float, y: Float, s: Float): Float =
-        WAVE * alive(s) * sin(TURN * (y / 0.21f - s / 3.4f) + 0.7f * sin(6f * x - 4f * y + 0.23f * s))
-
-    fun waveY(x: Float, y: Float, s: Float): Float =
-        WAVE * alive(s) * sin(TURN * (x / 0.19f - s / 2.9f) + 0.7f * sin(3f * x + 6f * y - 0.31f * s) + 2.1f)
-
-    /** The factor of the line's width where a wave passes. */
-    fun swell(x: Float, y: Float, s: Float): Float =
-        1f + SWELL * alive(s) * sin(TURN * ((0.8f * x + 0.6f * y) / 0.2f - s / 3.1f) + 1.3f)
-
-    private const val TURN = (2.0 * PI).toFloat()
-
-    /** How full of ink the line is at [along] metres of the [whole] way it was drawn. */
-    fun filled(along: Float, whole: Float, s: Float): Float =
-        smooth(0f, 0.1f, (s - FILL_FROM) / FILL_SECONDS * (whole + 0.1f) - along)
+    /** How much there is of the point: it starts softly and ends softly as the world opens or the drawing goes home. */
+    fun running(time: AwakeTime): Float = smooth(FROM_RUN, FIRST_BIRTH, time.waySec) *
+        (1f - smooth(0f, 1.2f, time.revealSec)) * (1f - home(time)) * when {
+        time.returnSec >= 0f -> 1f - smooth(0f, 0.4f, time.returnSec)
+        time.returning -> time.returnFade
+        else -> 1f
+    }
 
     /** How far thread [i] has run, 0 to 1. */
-    fun run(i: Int, s: Float): Float {
-        val p = ((s - BORN[i]) / RUN_SECONDS).coerceIn(0f, 1f)
+    /** How far a thread born at [birth] has run, 0 to 1. */
+    fun run(birth: Float, s: Float): Float {
+        val p = ((s - birth) / RUN_SECONDS).coerceIn(0f, 1f)
         return 1f - (1f - p) * (1f - p)
     }
 
@@ -249,6 +236,181 @@ internal object InkAwake {
     }
 }
 
+/**
+ * One point that runs along the strokes, each from the end nearer to where it left the one before, and round again
+ * (IW-590). Around it the line sways sideways as one long soft wave, swells and grows darker; everywhere else it lies
+ * where it was drawn. Lengths are the sheet's metres, all of them from the drawing's own size.
+ */
+internal class InkRun(private val strokes: List<AwakeStroke>) {
+    private val long = FloatArray(strokes.size) { AwakeShape.lengthOf(strokes[it]) }
+    /** Where on the round each stroke begins, and whether the point runs it against the way it was drawn. */
+    private val start = FloatArray(strokes.size)
+    private val against = BooleanArray(strokes.size)
+    /** The drawing's size, the wave's unit, the point's way in a second and the length of a round. */
+    val size: Float
+    val unit: Float
+    var speed: Float
+        private set
+    /** Nothing sways in a drawing with hardly any line: there is no room for a soft wave. */
+    private val room: Float
+    val round: Float
+    /** Of each place: how far along, how much it may sway (nothing at ends and joins) and which way. */
+    private val along: Array<FloatArray>
+    private val free: Array<FloatArray>
+    private val sideX: Array<FloatArray>
+    private val sideY: Array<FloatArray>
+
+    init {
+        var x0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (s in strokes) for (p in s.x.indices) {
+            x0 = minOf(x0, s.x[p]); x1 = maxOf(x1, s.x[p]); y0 = minOf(y0, s.y[p]); y1 = maxOf(y1, s.y[p])
+        }
+        size = maxOf(x1 - x0, y1 - y0, SMALLEST)
+        val all = long.sum()
+        // A wave never takes more than a small part of all there is to run on.
+        unit = (all / 2.5f).coerceIn(SHORTEST_UNIT, size)
+        val way = all + GAP * size * strokes.size
+        room = InkAwake.smooth(SHORT_OF_LINE, 3f * SHORT_OF_LINE, all)
+        speed = (way / ROUND_SECONDS).coerceIn(0.5f * size, size)
+        round = maxOf(way, 1.4f * unit, SHORTEST_SECONDS * speed)
+        var at = 0f
+        var endX = 0f; var endY = 0f
+        val left = strokes.indices.toMutableList()
+        var first = true
+        while (left.isNotEmpty()) {
+            var best = 0
+            var back = false
+            var near = Float.MAX_VALUE
+            if (!first) for ((n, i) in left.withIndex()) {
+                val s = strokes[i]
+                val to = hypot(s.x.first() - endX, s.y.first() - endY)
+                val from = hypot(s.x.last() - endX, s.y.last() - endY)
+                if (to < near) { near = to; best = n; back = false }
+                if (from < near) { near = from; best = n; back = true }
+            }
+            first = false
+            val i = left.removeAt(best)
+            start[i] = at
+            against[i] = back
+            at += long[i] + GAP * size
+            endX = if (back) strokes[i].x.first() else strokes[i].x.last()
+            endY = if (back) strokes[i].y.first() else strokes[i].y.last()
+        }
+        along = Array(strokes.size) { i ->
+            val s = strokes[i]
+            val a = FloatArray(s.x.size)
+            for (p in 1 until a.size) a[p] = a[p - 1] + hypot(s.x[p] - s.x[p - 1], s.y[p] - s.y[p - 1])
+            a
+        }
+        val joins = joins()
+        free = Array(strokes.size) { i ->
+            val a = along[i]
+            val n = a.size
+            // How far it is, along the line, to the nearest end or join.
+            val d = FloatArray(n) { p -> if (p == 0 || p == n - 1 || joins[i][p]) 0f else Float.MAX_VALUE }
+            for (p in 1 until n) d[p] = minOf(d[p], d[p - 1] + a[p] - a[p - 1])
+            for (p in n - 2 downTo 0) d[p] = minOf(d[p], d[p + 1] + a[p + 1] - a[p])
+            FloatArray(n) { p -> InkAwake.smooth(0f, ENDS * unit, d[p]) }
+        }
+        sideX = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        sideY = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        for ((i, s) in strokes.withIndex()) {
+            val n = s.x.size
+            var lastX = 0f; var lastY = 0f
+            var before = 0; var after = 0
+            for (p in 0 until n) {
+                while (along[i][p] - along[i][before] > SIDE * size) before++
+                while (after < n - 1 && along[i][after] - along[i][p] < SIDE * size) after++
+                var x = s.y[before] - s.y[after]; var y = s.x[after] - s.x[before]
+                val l = hypot(x, y)
+                if (l > 1e-6f) { x /= l; y /= l } else { x = lastX; y = lastY }
+                // Never from one side to the other: that would tear the wave.
+                if (x * lastX + y * lastY < 0f) { x = -x; y = -y }
+                sideX[i][p] = x; sideY[i][p] = y
+                lastX = x; lastY = y
+            }
+        }
+    }
+
+    /** A long way to a root is run faster, never more than the drawing's size in a second. */
+    fun hasten(way: Float, seconds: Float) { speed = maxOf(speed, way / seconds).coerceAtMost(size) }
+
+    /** The places where a line meets another one, or itself further on: there it holds still, so no join opens. */
+    private fun joins(): Array<BooleanArray> {
+        var widest = 0.001f
+        for (s in strokes) for (r in s.r) widest = maxOf(widest, r)
+        val cell = 2f * widest
+        fun key(x: Int, y: Int) = x.toLong() * 1_000_003L + y
+        val cells = HashMap<Long, ArrayList<Long>>()
+        for ((i, s) in strokes.withIndex()) for (p in s.x.indices) {
+            cells.getOrPut(key(floor(s.x[p] / cell).toInt(), floor(s.y[p] / cell).toInt())) { ArrayList() }
+                .add((i.toLong() shl 32) or p.toLong())
+        }
+        return Array(strokes.size) { i ->
+            val s = strokes[i]
+            BooleanArray(s.x.size) { p ->
+                val cx = floor(s.x[p] / cell).toInt(); val cy = floor(s.y[p] / cell).toInt()
+                (-1..1).any { dx ->
+                    (-1..1).any { dy ->
+                        cells[key(cx + dx, cy + dy)]?.any { other ->
+                            val j = (other shr 32).toInt(); val q = other.toInt()
+                            val t = strokes[j]
+                            val reach = s.r[p] + t.r[q]
+                            (j != i || abs(along[i][p] - along[i][q]) > 3f * reach) && hypot(s.x[p] - t.x[q], s.y[p] - t.y[q]) <= reach
+                        } == true
+                    }
+                }
+            }
+        }
+    }
+
+    /** Where on the round place [p] of stroke [i] lies. */
+    fun at(i: Int, p: Int): Float = start[i] + if (against[i]) long[i] - along[i][p] else along[i][p]
+
+    /** How far [way], counted round and round, lies behind the point; below zero just before it arrives. */
+    fun behind(way: Float): Float {
+        val ahead = FRONT_REACH * unit
+        var k = (way + ahead) % round
+        if (k < 0f) k += round
+        return k - ahead
+    }
+
+    /** How much of the wave there is [x] behind the point: a soft shoulder before it, a longer one after it. */
+    fun bulk(x: Float): Float {
+        val k = x / (unit * if (x >= 0f) TAIL else FRONT)
+        return ((exp(-k * k) - CUT) / (1f - CUT)).coerceAtLeast(0f)
+    }
+
+    /** How far place [p] of stroke [i] is carried aside, [x] behind the point, as (side x, side y) times this. */
+    fun sway(i: Int, p: Int, x: Float): Float = SWAY * unit * room * bulk(x) * free[i][p] * sin((2.0 * PI).toFloat() * x / (LENGTH * unit))
+    fun sideX(i: Int, p: Int): Float = sideX[i][p]
+    fun sideY(i: Int, p: Int): Float = sideY[i][p]
+
+    companion object {
+        private const val SMALLEST = 0.1f
+        private const val SHORTEST_UNIT = 0.02f
+        private const val SHORT_OF_LINE = 0.04f
+        /** Of the drawing's size: between two strokes, and on each side of a place for the way the line runs there. */
+        private const val GAP = 0.036f
+        private const val SIDE = 0.02f
+        private const val ROUND_SECONDS = 16f
+        private const val SHORTEST_SECONDS = 2.5f
+        /** Of the wave's unit, as in the sample the owner chose. */
+        private const val SWAY = 0.0108f
+        private const val LENGTH = 0.226f
+        private const val FRONT = 0.15f
+        private const val TAIL = 0.30f
+        private const val ENDS = 0.10f
+        /** The far foot of the shoulders is cut off, so that behind the wave all lies exactly as drawn. */
+        private const val CUT = 0.04f
+        private const val FRONT_REACH = 0.3f
+        /** By this share the line swells at the point; and its cover when calm and at the point. */
+        const val SWELL = 0.5f
+        const val CALM = 0.80f
+        const val WET = 0.97f
+    }
+}
+
 /** One mesh's points, rewritten in place in each frame. */
 internal class AwakeBuffer(val vertices: Int, val indices: IntArray) {
     val positions = FloatArray(vertices * 3)
@@ -288,12 +450,23 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val flipped: Array<BooleanArray>
     /** The places of each stroke where it turns so sharply that only a round dab keeps it whole. */
     private val corners: Array<IntArray>
-    /** Of a small thing that moves as one: the place whose wave all of it takes; null where each point has its own. */
-    private val anchors: Array<FloatArray?>
-    private val waveX: Array<FloatArray>
-    private val waveY: Array<FloatArray>
-    private var meanX = 0f
-    private var meanY = 0f
+    val runner: InkRun
+    /** When each thread leaves: the point is at its root then. */
+    val birth = FloatArray(3) { InkAwake.FIRST_BIRTH + 2.5f * it }
+    /** Where on the round the point is at [InkAwake.FIRST_BIRTH]. */
+    private var runFrom = 0f
+    /** As the last [write] carried each place aside and how much of the wave lay there. */
+    private val swayX: Array<FloatArray>
+    private val swayY: Array<FloatArray>
+    private val waveHere: Array<FloatArray>
+    private val touched: BooleanArray
+    private val lineKey = FloatArray(6) { Float.NaN }
+    private var running = 0f
+    private var pointAt = 0f
+    /** Which points of the line the last [write] changed. */
+    lateinit var lineChanged: BooleanArray
+    /** The first point of each stroke in [line]. */
+    val lineStart: IntArray
     private val fineness: Fineness
     val line: AwakeBuffer
     /** The three threads, [THREAD_POINTS] each, and behind them in the buffer the hills. */
@@ -389,9 +562,13 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 flip
             }
         }
-        anchors = smallThings(strokes)
-        waveX = Array(strokes.size) { FloatArray(strokes[it].x.size) }
-        waveY = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        runner = InkRun(strokes)
+        schedule()
+        swayX = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        swayY = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        waveHere = Array(strokes.size) { FloatArray(strokes[it].x.size) }
+        touched = BooleanArray(strokes.size)
+        lineStart = IntArray(strokes.size)
         ridges = if (strokes.isEmpty()) emptyList() else ridges(java.util.Random((midX * 9973f + midY * 7919f + whole * 613f).toLong()))
         var spare = MOST_TRIANGLES - SCENE_TRIANGLES -
             strokes.sumOf { if (it.x.size == 1) fineness.drop else 2 * (it.x.size - 1) + 2 * fineness.cap }
@@ -411,6 +588,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         paintDrawn = FloatArray(painting.size)
         paintChanged = BooleanArray(painting.size)
         line = lineBuffer()
+        lineChanged = BooleanArray(line.vertices)
         threads = sceneBuffer()
     }
 
@@ -420,7 +598,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val size = InkAwake.size(s, 0f)
         val (cx, cy) = InkAwake.middle(midX, midY, s, 0f)
         val born = ridges.indices.filter { k -> sources.any { it.thread == ridges[k].hill } }
-        for (k in born) place(k, ridges[k], s, size, cx, cy, 1f, 0f)
+        for (k in born) place(k, ridges[k], s, size, cx, cy, 0f)
         fun lineOf(k: Int) = PaintLine(ridges[k].hill, ridges[k].nth, ridgeX[k].copyOf(), ridgeY[k].copyOf(), ridgeFoot[k])
         val threadLines = sources.map { source ->
             val x0 = cx + (strokes[source.stroke].x[source.point] + source.ox - midX) * size
@@ -449,7 +627,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 val q = c / (RIDGE_COLUMNS - 1f)
                 val x = ridgeX[k][c]
                 if (abs(x) > InkPainting.WIDE || ridgeY[k][c] - cover(k, x) <= 0.012f || (last && q > 0.93f)) continue
-                seenUntil = maxOf(seenUntil, InkAwake.BORN[ridge.hill] + ridge.from + (ridge.to - ridge.from) * q)
+                seenUntil = maxOf(seenUntil, birth[ridge.hill] + ridge.from + (ridge.to - ridge.from) * q)
                 break
             }
         }
@@ -463,51 +641,16 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         ).plan()
     }
 
-    /**
-     * Small strokes, alone or touching only one another and small together, move as one: eyes, dots, little signs. What
-     * touches a larger line takes each place's own wave, so that it stays joined to it.
-     */
-    private fun smallThings(all: List<AwakeStroke>): Array<FloatArray?> {
-        val box = Array(all.size) { i ->
-            val s = all[i]
-            var r = 0f
-            for (v in s.r) r = maxOf(r, v)
-            floatArrayOf(s.x.min() - r, s.y.min() - r, s.x.max() + r, s.y.max() + r)
-        }
-        fun small(b: FloatArray): Boolean = maxOf(b[2] - b[0], b[3] - b[1]) <= SMALL
-        fun touch(i: Int, j: Int): Boolean {
-            if (box[i][0] > box[j][2] || box[j][0] > box[i][2] || box[i][1] > box[j][3] || box[j][1] > box[i][3]) return false
-            val a = all[i]; val b = all[j]
-            return reachesInto(a, b) || reachesInto(b, a)
-        }
-        val root = IntArray(all.size) { it }
-        fun find(i: Int): Int { var k = i; while (root[k] != k) { root[k] = root[root[k]]; k = root[k] }; return k }
-        val little = all.indices.filter { small(box[it]) }
-        for ((n, i) in little.withIndex()) for (j in little.subList(n + 1, little.size)) if (touch(i, j)) root[find(j)] = find(i)
-        val together = HashMap<Int, FloatArray>()
-        for (i in little) {
-            val b = together.getOrPut(find(i)) { box[i].copyOf() }
-            b[0] = minOf(b[0], box[i][0]); b[1] = minOf(b[1], box[i][1]); b[2] = maxOf(b[2], box[i][2]); b[3] = maxOf(b[3], box[i][3])
-        }
-        val held = HashSet<Int>()
-        for (j in all.indices) if (!small(box[j])) for (i in little) if (find(i) !in held && touch(i, j)) held += find(i)
-        return Array(all.size) { i ->
-            val of = if (small(box[i])) find(i) else -1
-            val b = if (of in held) null else together[of]
-            if (b == null || !small(b)) null else floatArrayOf((b[0] + b[2]) * 0.5f, (b[1] + b[3]) * 0.5f)
-        }
-    }
-
-    /** Whether a point of [a] lies in the ink of [b], also between two of its points. */
-    private fun reachesInto(a: AwakeStroke, b: AwakeStroke): Boolean {
-        for (p in a.x.indices) for (q in b.x.indices) {
-            val next = minOf(q + 1, b.x.size - 1)
-            val dx = b.x[next] - b.x[q]; val dy = b.y[next] - b.y[q]
-            val long = dx * dx + dy * dy
-            val k = if (long > 1e-10f) (((a.x[p] - b.x[q]) * dx + (a.y[p] - b.y[q]) * dy) / long).coerceIn(0f, 1f) else 0f
-            if (hypot(a.x[p] - b.x[q] - k * dx, a.y[p] - b.y[q] - k * dy) <= a.r[p] + InkAwake.mix(b.r[q], b.r[next], k)) return true
-        }
-        return false
+    /** The thread whose root the point reaches first is chosen so that the last one is born as early as can be. */
+    private fun schedule() {
+        if (sources.isEmpty()) return
+        val roots = sources.map { it.thread to runner.at(it.stroke, it.point) }
+        fun after(first: Float, at: Float): Float = ((at - first) % runner.round + runner.round) % runner.round
+        val (lead, first) = roots.minBy { (_, from) -> roots.maxOf { after(from, it.second) } }
+        runFrom = first
+        runner.hasten(roots.maxOf { after(first, it.second) }, InkAwake.LAST_BIRTH[2] - InkAwake.FIRST_BIRTH)
+        for ((t, at) in roots) birth[t] =
+            if (t == lead) InkAwake.FIRST_BIRTH else minOf(InkAwake.FIRST_BIRTH + after(first, at) / runner.speed, InkAwake.LAST_BIRTH[t])
     }
 
     /** A stroke of n points is n-1 pieces and a round end at each side; a single point is a round drop. */
@@ -641,7 +784,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
 
     /** How far the brush has come along [ridge] at [s], 0 to 1. */
     private fun penned(ridge: Ridge, s: Float): Float =
-        ((s - InkAwake.BORN[ridge.hill] - ridge.from) / (ridge.to - ridge.from)).coerceIn(0f, 1f)
+        ((s - birth[ridge.hill] - ridge.from) / (ridge.to - ridge.from)).coerceIn(0f, 1f)
 
     /** The hill that point [v] of [threads] belongs to; below zero for a thread, [PAINTED] for the painting. */
     fun hillOf(v: Int): Int = if (v < 3 * THREAD_POINTS) -1 else if (v >= paintFirst) PAINTED else ridges[(v - 3 * THREAD_POINTS) / RIDGE_POINTS].hill
@@ -662,42 +805,35 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val home = InkAwake.home(time)
         val size = InkAwake.size(s, home)
         val (cx, cy) = InkAwake.middle(midX, midY, s, home)
-        wave(s, size, cx, cy, 1f - home)
+        running = InkAwake.running(time)
+        pointAt = runFrom + (s - InkAwake.FIRST_BIRTH) * runner.speed
         writeLine(time, s, size, cx, cy, home)
-        writeScene(time, s, size, cx, cy, 1f - home)
-    }
-
-    /**
-     * The waves at every point of the line, and their mean over all of it, which is taken off again: the line moves
-     * everywhere and the drawing as a whole nowhere.
-     */
-    private fun wave(s: Float, size: Float, cx: Float, cy: Float, away: Float) {
-        var sumX = 0f; var sumY = 0f; var count = 0
-        for ((i, stroke) in strokes.withIndex()) {
-            val anchor = anchors[i]
-            for (p in stroke.x.indices) {
-                val x = cx + ((anchor?.get(0) ?: stroke.x[p]) - midX) * size
-                val y = cy + ((anchor?.get(1) ?: stroke.y[p]) - midY) * size
-                val dx = InkAwake.waveX(x, y, s) * away; val dy = InkAwake.waveY(x, y, s) * away
-                waveX[i][p] = dx; waveY[i][p] = dy
-                sumX += dx; sumY += dy; count++
-            }
-        }
-        meanX = if (count == 0) 0f else sumX / count
-        meanY = if (count == 0) 0f else sumY / count
-        for (i in strokes.indices) for (p in waveX[i].indices) { waveX[i][p] -= meanX; waveY[i][p] -= meanY }
+        writeScene(time, s, size, cx, cy)
     }
 
     /** Half the width of the ink at place [p] of stroke [i], full of ink or not, before it swells. */
     private fun radius(i: Int, p: Int, s: Float, home: Float): Float = strokes[i].r[p] *
-        (InkAwake.mix(0.9f, 1f, home) + InkAwake.filled(alongStart[i] + along[i][p], whole, s) * body[i][p] * (1f - home))
+        (InkAwake.mix(0.9f, 1f, home) + InkAwake.full(s) * body[i][p] * (1f - home))
 
-    /** Half the width of the ink as it is drawn: [radius] in the drawing's size, swollen by the wave that passes. */
-    private fun drawn(i: Int, p: Int, s: Float, home: Float, size: Float, cx: Float, cy: Float): Float {
-        val anchor = anchors[i]
-        val x = cx + ((anchor?.get(0) ?: strokes[i].x[p]) - midX) * size
-        val y = cy + ((anchor?.get(1) ?: strokes[i].y[p]) - midY) * size
-        return radius(i, p, s, home) * size * InkAwake.mix(InkAwake.swell(x, y, s), 1f, home)
+    /** Half the width of the ink as it is drawn: [radius] in the drawing's size, swollen where the point is. */
+    private fun drawn(i: Int, p: Int, s: Float, home: Float, size: Float): Float =
+        radius(i, p, s, home) * size * (1f + InkRun.SWELL * waveHere[i][p])
+
+    /** The wave on stroke [i]; true where it is on it now or was at the last write. */
+    private fun pass(i: Int, size: Float): Boolean {
+        var here = false
+        for (p in strokes[i].x.indices) {
+            val x = runner.behind(pointAt - runner.at(i, p))
+            val bulk = runner.bulk(x) * running
+            val aside = if (bulk > 0f) runner.sway(i, p, x) * running * size else 0f
+            waveHere[i][p] = bulk
+            swayX[i][p] = runner.sideX(i, p) * aside
+            swayY[i][p] = runner.sideY(i, p) * aside
+            if (bulk > 0f) here = true
+        }
+        val was = touched[i]
+        touched[i] = here
+        return here || was
     }
 
     /** At the end the whole line runs out sideways after the three. */
@@ -707,28 +843,36 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, home: Float) {
         var v = 0
         val spread = spread(time)
-        val color = FloatArray(3)
+        // What all of the line stands in: while it is the same, only the strokes the wave touches are written.
+        val key = floatArrayOf(size, cx, cy, home, spread, InkAwake.full(s) + 2f * running)
+        val all = !key.contentEquals(lineKey)
+        key.copyInto(lineKey)
         for ((i, stroke) in strokes.withIndex()) {
             val n = stroke.x.size
-            fun px(p: Int): Float = cx + (stroke.x[p] - midX) * size + waveX[i][p]
-            fun py(p: Int): Float = cy + (stroke.y[p] - midY) * size + waveY[i][p]
-            fun put(x: Float, y: Float, u: Float, across: Float, alpha: Float) {
-                line.put(v++, x + (x - cx) * spread, y, u, across, color, alpha)
+            val count = if (n == 1) fineness.drop + 1 else 2 * n + 2 * (fineness.cap + 2) + corners[i].size * (fineness.drop + 1)
+            lineStart[i] = v
+            val write = pass(i, size) || all
+            lineChanged.fill(write, v, v + count)
+            if (!write) { v += count; continue }
+            fun px(p: Int): Float = cx + (stroke.x[p] - midX) * size + swayX[i][p]
+            fun py(p: Int): Float = cy + (stroke.y[p] - midY) * size + swayY[i][p]
+            var cover = DARK
+            fun put(x: Float, y: Float, u: Float, across: Float) {
+                line.put(v++, x + (x - cx) * spread, y, u, across, INK, cover)
             }
+            // A calm dark grey, deep wet black where the point is.
             fun tone(p: Int) {
-                // Grey where the brush was wet and black where it rested.
-                val wet = 0.5f + 0.5f * sin(stroke.x[p] * 23f + stroke.y[p] * 31f + 0.33f * s)
-                for (k in 0..2) color[k] = INK[k] + (WET[k] - INK[k]) * wet * InkAwake.smooth(8f, 14.5f, s)
+                cover = InkAwake.mix(DARK, InkAwake.mix(InkRun.CALM, InkRun.WET, if (running > 0f) waveHere[i][p] / running else 0f), running)
             }
             fun u(p: Int): Float = mirrored((alongStart[i] + along[i][p]) / TEXTURE_METRES)
-            fun half(p: Int): Float = drawn(i, p, s, home, size, cx, cy) / CORE
+            fun half(p: Int): Float = drawn(i, p, s, home, size) / CORE
             /** A round end or a whole drop: [turn] radians of rim from [start] on. */
             fun fan(p: Int, r: Float, start: Float, turn: Float, corners: Int, rim: Int) {
                 val x = px(p); val y = py(p); val at = u(p)
-                put(x, y, at, 0.5f, DARK)
+                put(x, y, at, 0.5f)
                 for (k in 0 until rim) {
                     val a = start + turn * k / corners
-                    put(x + cos(a) * r, y + sin(a) * r, at, 0f, DARK)
+                    put(x + cos(a) * r, y + sin(a) * r, at, 0f)
                 }
             }
             if (n == 1) {
@@ -742,8 +886,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 val turn = if (flipped[i][p]) -1f else 1f
                 val nx = -tangentY * turn; val ny = tangentX * turn
                 val half = half(p)
-                put(px(p) + nx * half, py(p) + ny * half, u(p), 0f, DARK)
-                put(px(p) - nx * half, py(p) - ny * half, u(p), 1f, DARK)
+                put(px(p) + nx * half, py(p) + ny * half, u(p), 0f)
+                put(px(p) - nx * half, py(p) - ny * half, u(p), 1f)
             }
             // The round ends: half a circle from one side to the other, around the outer side.
             for (end in 0..1) {
@@ -769,13 +913,14 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val stroke = strokes[i]
         val reach = reaches[i][p]
         val before = (p - reach).coerceAtLeast(0); val after = (p + reach).coerceAtMost(stroke.x.size - 1)
-        val x = stroke.x[after] + waveX[i][after] - stroke.x[before] - waveX[i][before]
-        val y = stroke.y[after] + waveY[i][after] - stroke.y[before] - waveY[i][before]
+        // As drawn, not as swayed: the wave is long and shallow, and a turned cross section would not show.
+        val x = stroke.x[after] - stroke.x[before]
+        val y = stroke.y[after] - stroke.y[before]
         val long = hypot(x, y)
         if (long > 1e-6f) { tangentX = x / long; tangentY = y / long } else { tangentX = 1f; tangentY = 0f }
     }
 
-    private fun writeScene(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, away: Float) {
+    private fun writeScene(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float) {
         if (strokes.isEmpty()) return
         val breath = InkAwake.breath(time)
         // Home again, or as the world opens, they draw back into the line or go out beyond it.
@@ -785,7 +930,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         for (part in 0 until 6) {
             // Nothing is written for a thread or hill that is not born; one written before is emptied once.
             val t = part % 3
-            val born = s >= InkAwake.BORN[t] && sources.any { it.thread == t }
+            val born = s >= birth[t] && sources.any { it.thread == t }
             changed[part] = born || grown[part]
             if (!born && grown[part]) {
                 if (part < 3) empty(t * THREAD_POINTS, THREAD_POINTS)
@@ -794,12 +939,12 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             grown[part] = born
         }
         // Every ridge's place first: what stands nearer covers what is behind it.
-        for ((k, ridge) in ridges.withIndex()) if (grown[3 + ridge.hill]) place(k, ridge, s, size, cx, cy, away, spread)
+        for ((k, ridge) in ridges.withIndex()) if (grown[3 + ridge.hill]) place(k, ridge, s, size, cx, cy, spread)
         for ((k, ridge) in ridges.withIndex()) {
             if (ridge.nth < 2 && grown[3 + ridge.hill]) writeRidge(k, ridge, s, breath * 0.9f, drawnBack, color)
         }
         writePainting(time, breath * 0.9f, drawnBack.coerceIn(0f, 1f), color)
-        for (source in sources) if (grown[source.thread]) writeThread(source, s, size, cx, cy, away, breath, drawnBack, spread, color)
+        for (source in sources) if (grown[source.thread]) writeThread(source, s, size, cx, cy, breath, drawnBack, spread, color)
     }
 
     /** Only the stroke in work is written; its tip is wet, darker and fuller, and runs on. */
@@ -854,7 +999,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     }
 
     /** Where ridge [k] lies at [s], the whole of it, drawn or not. */
-    private fun place(k: Int, ridge: Ridge, s: Float, size: Float, cx: Float, cy: Float, away: Float, spread: Float) {
+    private fun place(k: Int, ridge: Ridge, s: Float, size: Float, cx: Float, cy: Float, spread: Float) {
         val t = ridge.hill
         val (near, far) = span(t, size, cx)
         val wide = far - near
@@ -869,7 +1014,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             to = if (t == 2) -source.side * NEAR_END else far
             before = (threadEnd(t, size, cx, cy) - foot) / tall
             val x0 = cx + (strokes[source.stroke].x[source.point] + source.ox * (1f - InkAwake.smooth(0f, 0.2f, spread)) - midX) * size
-            joined = pulledAt(x0, waveX[source.stroke][source.point], cx, spread, (source.side * (near - x0)).coerceAtLeast(0.05f))
+            joined = pulledAt(x0, swayX[source.stroke][source.point], cx, spread, (source.side * (near - x0)).coerceAtLeast(0.05f))
         } else {
             // Behind: it begins further out and reaches further.
             from = far - source.side * (if (ridge.nth == 2) 0.12f else -0.04f)
@@ -884,8 +1029,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val base = foot + tall *
                 (InkAwake.mix(before, ridge.level, InkAwake.smooth(0f, if (t == 2) 0.45f else 0.3f, q)) + ridge.high * up)
             ridgeX[k][c] = x + joined * (1f - InkAwake.smooth(0f, 0.25f, q))
-            // It floats a little on the same water as the line.
-            ridgeY[k][c] = base + 0.45f * InkAwake.waveY(x, base, s) * away
+            ridgeY[k][c] = base
         }
         ridgeTall[k] = tall
         ridgeFoot[k] = foot
@@ -977,12 +1121,12 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val pathY = FloatArray(COLUMNS)
 
     private fun writeThread(
-        source: InkAwake.Source, s: Float, size: Float, cx: Float, cy: Float, away: Float, breath: Float,
+        source: InkAwake.Source, s: Float, size: Float, cx: Float, cy: Float, breath: Float,
         drawnBack: Float, spread: Float, color: FloatArray,
     ) {
         val t = source.thread
         val stroke = strokes[source.stroke]
-        val root = drawn(source.stroke, source.point, s, 1f - away, size, cx, cy) / CORE
+        val root = drawn(source.stroke, source.point, s, lineKey[3], size) / CORE
         // A dot's thread leaves from its rim; as the line runs out at the end it goes back to the middle.
         val x0 = cx + (stroke.x[source.point] + source.ox * (1f - InkAwake.smooth(0f, 0.2f, spread)) - midX) * size
         val y0 = cy + (stroke.y[source.point] + source.oy - midY) * size
@@ -991,8 +1135,17 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val y1 = threadEnd(t, size, cx, cy)
         val begins = side * span(t, size, cx).first
         val long = (begins - side * x0).coerceAtLeast(0.05f)
-        val head = InkAwake.run(t, s) * drawnBack
-        val rootX = waveX[source.stroke][source.point]; val rootY = waveY[source.stroke][source.point]
+        val head = InkAwake.run(birth[t], s) * drawnBack
+        val rootX = swayX[source.stroke][source.point]; val rootY = swayY[source.stroke][source.point]
+        // The point's way since it was at this root; each time it passes, its swell flows on out along the thread.
+        val rootAt = runner.at(source.stroke, source.point)
+        val passed = pointAt - rootAt
+        val bornWay = runFrom + (birth[t] - InkAwake.FIRST_BIRTH) * runner.speed - rootAt
+        fun swelled(u: Float): Float {
+            val way = passed - u / size
+            val x = runner.behind(way)
+            return if (way - x < bornWay - 0.5f * runner.round) 0f else runner.bulk(x) * running
+        }
         // The line runs out sideways and takes the root with it; further out the thread follows less and less.
         // A short thread, too, has left the root's wave behind where its mountain begins.
         val reach = minOf(0.2f, long)
@@ -1002,11 +1155,10 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val x = x0 + side * u
             val calm = 0.008f * sin(u * 14f - minOf(s, InkPainting.FROM) * 1.7f + t * 2f + side) * InkAwake.smooth(0f, 0.2f, u) * (1f - InkAwake.smooth(0.7f, 1f, w))
             val y = InkAwake.mix(y0, y1, InkAwake.smooth(0f, 1f, w)) + calm
-            // At the root it moves as the line does there; further on as the water where it is, at its end as its ridge.
-            val own = InkAwake.smooth(0f, reach, u)
-            val end = InkAwake.smooth(0.7f, 1f, w)
-            val dx = InkAwake.mix(rootX, (InkAwake.waveX(x, y, s) * away - meanX) * (1f - end), own)
-            val dy = InkAwake.mix(rootY, InkAwake.mix(InkAwake.waveY(x, y, s) * away - meanY, 0.45f * InkAwake.waveY(x, y1, s) * away, end), own)
+            // At the root it lies where the line does there.
+            val aside = 1f - InkAwake.smooth(0f, reach, u)
+            val dx = rootX * aside
+            val dy = rootY * aside
             pathX[c] = x + dx + pulledAt(x0, rootX, cx, spread, u)
             pathY[c] = y + dy
         }
@@ -1022,9 +1174,11 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             // the hill the brush is pressed down again.
             val taper = 1f - InkAwake.smooth(0f, TAPER, u)
             val press = InkAwake.smooth(0.75f, 1f, w) * InkAwake.smooth(0.16f, 0.3f, u)
-            val half = InkAwake.mix(HAIR, maxOf(HAIR, 0.72f * root), taper * taper) + (halfOf(-1) / CORE - HAIR) * press
+            val swell = swelled(u)
+            val half = (InkAwake.mix(HAIR, maxOf(HAIR, 0.72f * root), taper * taper) + (halfOf(-1) / CORE - HAIR) * press) *
+                (1f + InkRun.SWELL * swell)
             val black = 1f - InkAwake.smooth(0.05f, 0.3f, u)
-            val alpha = InkAwake.mix(strengthOf(-1), DARK, black)
+            val alpha = InkAwake.mix(InkAwake.mix(strengthOf(-1), DARK, black), InkRun.WET, swell)
             for (k in 0..2) color[k] = InkAwake.mix(INK[k], TINT[t][k], breath * InkAwake.smooth(0.05f, 0.4f, u))
             for (row in 0 until ROWS) {
                 val off = TOP[row] * half
@@ -1064,8 +1218,6 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         private const val RIDGE_ROWS = 4
         private const val RIDGE_POINTS = RIDGE_COLUMNS * RIDGE_ROWS
         private const val SCENE_TRIANGLES = 3 * (COLUMNS - 1) * (ROWS - 1) * 2 + RIDGES * (RIDGE_COLUMNS - 1) * 4
-        /** A small thing that moves as one is no wider than this on the sheet. */
-        private const val SMALL = 0.05f
         private const val TAPER = 0.16f
         /** A line that turns by more than some fifty degrees turns sharply. */
         private const val SHARP = 0.6f
@@ -1078,9 +1230,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         private val EYE_Y = ContractToWorldTransform.REFERENCE_EYE_WORLD.y - ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
         private val SEEN_FROM = ContractToWorldTransform.REFERENCE_EYE_WORLD.z - ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z
 
-        /** Linear colours: pine soot ink, its wet grey, and what the far parts take when the answer is there. */
+        /** Linear colours: pine soot ink and what the far parts take when the answer is there. */
         private val INK = floatArrayOf(0.003f, 0.0025f, 0.002f)
-        private val WET = floatArrayOf(0.012f, 0.01f, 0.008f)
         private val TINT = arrayOf(floatArrayOf(0.13f, 0.21f, 0.23f), floatArrayOf(0.08f, 0.19f, 0.16f), floatArrayOf(0.06f, 0.155f, 0.10f))
 
         private val TOP = floatArrayOf(1f, 0.5f, 0f, -0.5f, -1f)
@@ -1163,6 +1314,7 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     private var shown = false
     private var frame = 0
     private var threadStrength = -1f
+    private var lineStrength = -1f
 
     val ready: Boolean get() = entity != null
 
@@ -1217,12 +1369,15 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     private fun gather(made: AwakeShape, ofLine: Float, ofThreads: Float) {
         var at = 0
         val restrength = ofThreads != threadStrength
+        val relined = ofLine != lineStrength
         threadStrength = ofThreads
+        lineStrength = ofLine
         for (part in 0..1) {
             val buffer = if (part == 0) made.threads else made.line
             val strength = if (part == 0) ofThreads else ofLine
             for (v in 0 until buffer.vertices) {
                 // A thread's and a hill's points lie together; what did not change stays as it is in the buffer.
+                if (part == 1 && !relined && !made.lineChanged[v]) { at += FLOATS; continue }
                 if (part == 0 && !made.changedAt(v) && !(restrength && made.hillOf(v) == AwakeShape.PAINTED)) { at += FLOATS; continue }
                 points[at++] = buffer.positions[v * 3]; points[at++] = buffer.positions[v * 3 + 1]; points[at++] = buffer.positions[v * 3 + 2]
                 points[at++] = buffer.uvs[v * 2]; points[at++] = buffer.uvs[v * 2 + 1]
@@ -1292,6 +1447,7 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
         shape = null
         shown = false
         threadStrength = -1f
+        lineStrength = -1f
     }
 
     fun release() {

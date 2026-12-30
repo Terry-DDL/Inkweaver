@@ -310,7 +310,8 @@ class InkAwakeTest {
 
     @Test
     fun aThreadLeavesTheLineWithoutAWedgeAndGoesDownWithoutAStep() = eachDrawing { shape, said ->
-        shape.write(AwakeTime(60f))
+        // Without the point's swell, which widens a thread where it passes.
+        shape.write(AwakeTime(60f, revealSec = 1.2f))
         for (t in 0 until 3) {
             val root = shape.threadAt(t, 0, 0).first
             var width = Float.MAX_VALUE
@@ -402,17 +403,10 @@ class InkAwakeTest {
     }
 
     @Test
-    fun theLineFillsAlongTheWayItWasDrawn() {
-        assertEquals(0f, InkAwake.filled(0f, 2f, 7f), 0f)
-        assertTrue(InkAwake.filled(0.1f, 2f, 9f) > InkAwake.filled(1.5f, 2f, 9f))
-        for (along in floatArrayOf(0f, 1f, 2f)) assertEquals(1f, InkAwake.filled(along, 2f, 12f), 1e-5f)
-    }
-
-    @Test
     fun theThreadsRunOutOneAfterTheOther() {
-        for ((i, born) in floatArrayOf(8f, 10.5f, 13f).withIndex()) {
-            assertEquals(0f, InkAwake.run(i, born - 0.25f), 0f)
-            assertTrue(InkAwake.run(i, born + 2f) > 0.2f)
+        for (born in floatArrayOf(8f, 10.5f, 13f)) {
+            assertEquals(0f, InkAwake.run(born, born - 0.25f), 0f)
+            assertTrue(InkAwake.run(born, born + 2f) > 0.2f)
         }
     }
 
@@ -512,9 +506,9 @@ class InkAwakeTest {
 
     @Test
     fun nothingIsWrittenForAThreadThatIsNotBorn() = eachDrawing { shape, said ->
-        for ((i, s) in floatArrayOf(InkAwake.FROM, InkAwake.BORN[0] + 1f, InkAwake.BORN[1] + 1f).withIndex()) {
+        for (s in floatArrayOf(InkAwake.FROM, 9f, 12f)) {
             shape.write(AwakeTime(s))
-            for (t in i until 3) {
+            for (t in (0 until 3).filter { shape.birth[it] > s || shape.sources.none { source -> source.thread == it } }) {
                 assertTrue("thread or hill $t is marked changed at $s, $said", !shape.changed[t] && !shape.changed[3 + t])
                 for (v in t * AwakeShape.THREAD_POINTS * 3 until (t + 1) * AwakeShape.THREAD_POINTS * 3) {
                     assertEquals("thread $t written at $s, $said", 0f, shape.threads.positions[v], 0f)
@@ -523,22 +517,12 @@ class InkAwakeTest {
         }
     }
 
-    /**
-     * Where the middle of the line lies at each place of each stroke, read from the mesh as it is drawn: each stroke has
-     * two points at each of its places, then its two round ends. For drawings small enough to be made finely.
-     */
-    private fun middles(shape: AwakeShape): List<List<Pair<Float, Float>>> {
-        var v = 0
+    /** The middle of the line and its cover at place [p] of stroke [i], read from the mesh as it is drawn. */
+    private fun seen(shape: AwakeShape, i: Int, p: Int): FloatArray {
         val at = shape.line.positions
-        return shape.strokes.map { stroke ->
-            val n = stroke.x.size
-            if (n == 1) {
-                listOf(at[v * 3] to at[v * 3 + 1]).also { v += 13 }
-            } else {
-                List(n) { p -> (at[(v + 2 * p) * 3] + at[(v + 2 * p + 1) * 3]) * 0.5f to (at[(v + 2 * p) * 3 + 1] + at[(v + 2 * p + 1) * 3 + 1]) * 0.5f }
-                    .also { v += n * 2 + 16 }
-            }
-        }.also { assertEquals("the mesh is laid out otherwise", shape.line.vertices, v) }
+        val a = shape.lineStart[i] + if (shape.strokes[i].x.size == 1) 0 else 2 * p
+        val b = if (shape.strokes[i].x.size == 1) a else a + 1
+        return floatArrayOf((at[a * 3] + at[b * 3]) * 0.5f, (at[a * 3 + 1] + at[b * 3 + 1]) * 0.5f, shape.line.colors[a * 4 + 3])
     }
 
     /** Where those places would lie without a wave. */
@@ -557,53 +541,120 @@ class InkAwakeTest {
     }
 
     @Test
-    fun joinedPointsStayJoinedUnderTheWaveAndSmallThingsMoveAsOne() {
-        for (k in 0 until 20) {
+    fun onePointRunsAndAllElseLiesWhereItWasDrawn() {
+        var swayed = 0f
+        for (k in 0 until 200) {
             val dice = Random(seed + k)
-            // A chain of long strokes, each from where the one before ended, one dot alone and one small tick alone.
-            val corners = List(5) { -0.35f + 0.17f * it + dice.nextFloat() * 0.03f to -0.1f + dice.nextFloat() * 0.2f }
-            val chain = corners.zipWithNext { a, b -> straight(a.first, a.second, b.first, b.second) }
-            val tick = straight(0.1f, 0.23f, 0.13f, 0.245f)
-            val dot = AwakeStroke(floatArrayOf(-0.1f), floatArrayOf(0.22f), floatArrayOf(0.006f))
-            val shape = AwakeShape(chain + tick + dot)
-            var most = 0f
-            var s = 9f
-            while (s < 22f) {
+            val said = "seed ${seed + k}"
+            val shape = AwakeShape(drawing(dice))
+            repeat(12) {
+                val s = 9f + dice.nextFloat() * 30f
                 shape.write(AwakeTime(s))
-                val now = middles(shape)
                 val still = rest(shape, s)
-                var meanX = 0f; var meanY = 0f; var count = 0
-                for (i in now.indices) for (p in now[i].indices) {
-                    val dx = now[i][p].first - still[i][p].first; val dy = now[i][p].second - still[i][p].second
-                    most = maxOf(most, hypot(dx, dy)); meanX += dx; meanY += dy; count++
+                var near = 0; var count = 0
+                val lit = ArrayList<Float>()
+                for (i in shape.strokes.indices) for (p in shape.strokes[i].x.indices) {
+                    val now = seen(shape, i, p)
+                    val off = hypot(now[0] - still[i][p].first, now[1] - still[i][p].second)
+                    swayed = maxOf(swayed, off)
+                    count++
+                    if (off < 0.0001f) near++
+                    if (off > 1e-5f || abs(now[2] - InkRun.CALM) > 1e-4f) lit += shape.runner.at(i, p)
                 }
-                assertTrue("the drawing as a whole moves by ${hypot(meanX, meanY) / count} at $s, seed ${seed + k}", hypot(meanX, meanY) / count < 0.0005f)
-                for (i in 0 until chain.size - 1) {
-                    val a = now[i].last(); val b = now[i + 1].first()
-                    assertTrue("strokes $i part by ${hypot(a.first - b.first, a.second - b.second)} at $s, seed ${seed + k}", hypot(a.first - b.first, a.second - b.second) < 1e-4f)
+                assertTrue("only $near of $count stand still at $s, $said", near > 0.6f * count)
+                // One point only: all that is moved or darker lies in one short piece of the round.
+                if (lit.size > 1) {
+                    lit.sort()
+                    var gap = lit.first() + shape.runner.round - lit.last()
+                    for (n in 1 until lit.size) gap = maxOf(gap, lit[n] - lit[n - 1])
+                    val extent = shape.runner.round - gap
+                    assertTrue("$extent of ${shape.runner.unit} is moved at $s, $said", extent <= 0.85f * shape.runner.unit)
                 }
-                val t = chain.size
-                val moved = now[t].indices.map { now[t][it].first - still[t][it].first to now[t][it].second - still[t][it].second }
-                for (m in moved) assertTrue("the tick is bent at $s, seed ${seed + k}", hypot(m.first - moved[0].first, m.second - moved[0].second) < 1e-4f)
-                s += 0.13f
             }
-            // IW-582: the sideways wave is off.
-            assertTrue("the line is carried $most, seed ${seed + k}", most < 1e-4f)
+        }
+        assertTrue("nothing sways: $swayed", swayed > 0.001f)
+    }
+
+    @Test
+    fun behindThePointEveryPlaceIsBackAndItComesRoundAgain() {
+        for (k in 0 until 40) {
+            val said = "seed ${seed + k}"
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            val runner = shape.runner
+            assertTrue("a round of ${runner.round / runner.speed} s, $said", runner.speed >= 0.999f * runner.size || runner.round / runner.speed <= 16.01f)
+            // The place the point is at, then a round later.
+            val i = shape.strokes.indices.maxBy { shape.strokes[it].x.size }
+            val p = shape.strokes[i].x.size / 2
+            val there = 9f + ((runner.at(i, p) - runner.at(shape.sources[0].stroke, shape.sources[0].point)) % runner.round + runner.round) %
+                runner.round / runner.speed + (shape.birth[shape.sources[0].thread] - 8f)
+            fun cover(s: Float): FloatArray { shape.write(AwakeTime(s)); return seen(shape, i, p) }
+            val first = there + runner.round / runner.speed
+            var at = first - 1f
+            var most = 0f; var deepest = first
+            while (at < first + runner.round / runner.speed) {
+                val now = cover(at)
+                if (now[2] > most) { most = now[2]; deepest = at }
+                at += 0.02f
+            }
+            assertTrue("never wet, $most, $said", most > 0.93f)
+            val after = deepest + 0.7f * runner.unit / runner.speed
+            if (0.7f * runner.unit < runner.round - 0.3f * runner.unit) {
+                val now = cover(after)
+                val still = rest(shape, after)[i][p]
+                assertEquals("cover after it passed, $said", InkRun.CALM, now[2], 1e-4f)
+                assertTrue("not back, $said", hypot(now[0] - still.first, now[1] - still.second) < 1e-5f)
+            }
+            assertEquals("not round again, $said", most, cover(deepest + runner.round / runner.speed)[2], 0.01f)
         }
     }
 
     @Test
-    fun theWaveBeginsAtSevenIsWholeAtNineAndTheLineSwellsByAThird() {
-        var low = 2f; var high = 0f; var far = 0f
-        val dice = Random(seed)
-        repeat(20_000) {
-            val x = dice.nextFloat() - 0.5f; val y = dice.nextFloat() * 0.5f - 0.25f; val s = 9f + dice.nextFloat() * 40f
-            far = maxOf(far, abs(InkAwake.waveX(x, y, s)), abs(InkAwake.waveY(x, y, s)))
-            low = minOf(low, InkAwake.swell(x, y, s)); high = maxOf(high, InkAwake.swell(x, y, s))
-            assertEquals(0f, InkAwake.waveX(x, y, 7f), 0f)
+    fun aThreadIsBornWhenThePointIsAtItsRoot() {
+        for (k in 0 until 40) {
+            val shape = AwakeShape(drawing(Random(seed + k)))
+            assertEquals("seed ${seed + k}", 8f, shape.sources.minOf { shape.birth[it.thread] }, 1e-4f)
+            for (source in shape.sources) {
+                val born = shape.birth[source.thread]
+                if (born >= InkAwake.LAST_BIRTH[source.thread]) continue
+                shape.write(AwakeTime(born))
+                assertEquals("thread ${source.thread} born at $born, seed ${seed + k}", InkRun.WET, seen(shape, source.stroke, source.point)[2], 0.002f)
+            }
         }
-        assertEquals("the sideways wave is off", 0f, far, 0f)
-        assertTrue("$low $high", low in 0.66f..0.7f && high in 1.3f..1.34f)
+    }
+
+    @Test
+    fun joinsNeverOpenAndTheLineIsWholeWhenTheWorldOpensOrOnReturn() {
+        for (k in 0 until 20) {
+            val dice = Random(seed + k)
+            // A chain of long strokes, each from where the one before ended, and one that ends on the middle of the first.
+            val corners = List(5) { -0.35f + 0.17f * it + dice.nextFloat() * 0.03f to -0.1f + dice.nextFloat() * 0.2f }
+            val chain = corners.zipWithNext { a, b -> straight(a.first, a.second, b.first, b.second) }
+            val mid = chain[0].x.size / 2
+            val leg = straight(chain[0].x[mid], -0.24f, chain[0].x[mid], chain[0].y[mid])
+            val shape = AwakeShape(chain + leg)
+            var s = 9f
+            while (s < 22f) {
+                shape.write(AwakeTime(s))
+                for (i in 0 until chain.size - 1) {
+                    val a = seen(shape, i, shape.strokes[i].x.size - 1); val b = seen(shape, i + 1, 0)
+                    assertTrue("strokes $i part at $s, seed ${seed + k}", hypot(a[0] - b[0], a[1] - b[1]) < 1e-4f)
+                }
+                val end = seen(shape, chain.size, shape.strokes[chain.size].x.size - 1)
+                // As far from the place it rests on as they were drawn.
+                val still = rest(shape, s)
+                val drawn = still[chain.size].last()
+                val on = shape.strokes[0].x.indices.minBy { hypot(still[0][it].first - drawn.first, still[0][it].second - drawn.second) }
+                val there = seen(shape, 0, on)
+                val apart = hypot(there[0] - end[0], there[1] - end[1])
+                val before = hypot(still[0][on].first - drawn.first, still[0][on].second - drawn.second)
+                assertTrue("the leg parts by ${apart - before} at $s, seed ${seed + k}", abs(apart - before) < 1e-4f)
+                s += 0.13f
+            }
+            for (time in listOf(AwakeTime(22f, revealSec = 1.3f), AwakeTime(22f, returnSec = 0.45f))) {
+                shape.write(time)
+                for (i in shape.strokes.indices) for (p in shape.strokes[i].x.indices) assertEquals(0.99f, seen(shape, i, p)[2], 1e-4f)
+            }
+        }
     }
 
     @Test
@@ -711,7 +762,7 @@ class InkAwakeTest {
         for (hill in 0..1) {
             var before = 0f
             for (after in floatArrayOf(3f, 4.5f, 6.5f)) {
-                val s = InkAwake.BORN[hill] + after
+                val s = shape.birth[hill] + after
                 val now = inked(hill, s)
                 assertTrue("hill $hill has no more line at $s than before: $before $now, seed $seed", now > before + 0.05f)
                 before = now
