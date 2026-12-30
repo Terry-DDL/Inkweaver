@@ -614,27 +614,6 @@ internal class CreatureLife(
     private var answering = false
     private val waits get() = waiting && !answering
 
-    /**
-     * The box about the body where it flies now, which bends along its path and is not the box of the drawing:
-     * least x, y, z, then most. Null on the ground.
-     */
-    fun airBox(): FloatArray? {
-        val f = flight ?: return null
-        val long = drawnLongest * scale
-        val wide = max(drawn[1] * scale, long * 0.1f)
-        val low = nose[1] * scaleMul
-        val high = max(drawn[2] * scale - low, wide)
-        val box = floatArrayOf(f.x, f.y, f.z, f.x, f.y, f.z)
-        val at = FloatArray(3)
-        for (i in 1..AIR_SAMPLES) {
-            f.behind(long * i / AIR_SAMPLES, at)
-            for (a in 0..2) { box[a] = min(box[a], at[a]); box[a + 3] = max(box[a + 3], at[a]) }
-        }
-        box[0] -= wide; box[1] -= low; box[2] -= wide
-        box[3] += wide; box[4] += high; box[5] += wide
-        return box
-    }
-
     /** Whoever touches it has seen it. */
     private fun endHold() { seenSec = max(seenSec, HOLD_SEC + HEAD_FIRST_SEC) }
 
@@ -1028,7 +1007,6 @@ internal class CreatureLife(
     }
 
     companion object {
-        private const val AIR_SAMPLES = 8
         /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
         const val STROKE_NEAR = 0.3f

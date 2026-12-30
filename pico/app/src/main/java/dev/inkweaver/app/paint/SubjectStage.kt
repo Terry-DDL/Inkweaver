@@ -124,7 +124,7 @@ internal class SubjectStage(
 
     fun handThing(): HandThing? {
         val b = box?.takeIf { choices.isNotEmpty() } ?: return null
-        val corners = life.airBox()?.let { corners(it[0], it[1], it[2], it[3], it[4], it[5]) } ?: corners(
+        val corners = corners(
             b.minX - prepared.midX, b.minY, b.minZ - prepared.midZ, b.maxX - prepared.midX, b.maxY, b.maxZ - prepared.midZ,
             x, life.offsetY, z, life.yaw, life.scale,
         )
