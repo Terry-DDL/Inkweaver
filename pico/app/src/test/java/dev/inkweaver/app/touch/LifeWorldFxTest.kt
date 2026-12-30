@@ -1,6 +1,7 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.TestSeed
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.VoiceFamily
 import dev.inkweaver.app.paint.RoarWave
@@ -434,5 +435,38 @@ class LifeWorldFxTest {
             val gone = LifeWorldFx.shineStrength(LifeWorldFx.SHINE_SECONDS, random.nextFloat())
             assertTrue(LifeWorldFx.shineTint(colour, gone * random.nextFloat()).all { it == 1f })
         }
+    }
+
+    @Test
+    fun whatIsThrownUpIsWhatLiesThere() {
+        for (ground in Ground.entries) assertEquals(Litter.SEA, Litter.of(ground, underWater = true))
+        assertEquals(Litter.SAND, Litter.of(Ground.SAND, false))
+        assertEquals(Litter.SNOW, Litter.of(Ground.SNOW, false))
+        assertEquals(Litter.WATER, Litter.of(Ground.WATER, false))
+        // Blossom is pink: much more red than green. Only a meadow has it.
+        for (litter in Litter.entries) {
+            val pink = litter.pieces.any { it[0] > it[1] * 1.5f && it[2] > it[1] }
+            assertEquals(litter.name, litter == Litter.MEADOW, pink)
+        }
+    }
+
+    @Test
+    fun theLightMakesTheLandLighterAndKeepsItsHue() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(200) {
+            val colour = LifeWorldFx.shineColour(floatArrayOf(random.nextFloat(), random.nextFloat(), random.nextFloat()))
+            val tint = LifeWorldFx.landTint(colour, random.nextFloat())
+            assertTrue(tint.all { it >= 1f })
+            assertTrue(tint[0] >= tint[1] && tint[1] >= tint[2])
+            // No channel runs away from another, whatever the light: a green meadow stays green.
+            assertTrue(tint[2] >= tint[0] * 0.75f)
+        }
+    }
+
+    @Test
+    fun aGlowThatWouldCoverThePictureThins() {
+        assertEquals(1f, LifeWorldFx.veil(5f, brightAir = false), 1e-6f)
+        assertTrue(LifeWorldFx.veil(9f, false) < 0.65f)
+        assertTrue(LifeWorldFx.veil(5f, true) <= 0.5f)
     }
 }

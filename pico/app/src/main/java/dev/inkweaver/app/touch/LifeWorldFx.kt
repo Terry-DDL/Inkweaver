@@ -1,6 +1,7 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.paint.ActBox
 import dev.inkweaver.app.paint.RoarWave
@@ -183,6 +184,30 @@ class LifeWorldFx {
         internal fun shineTint(colour: FloatArray, amount: Float): FloatArray =
             FloatArray(3) { 1f + SHINE_GAIN * amount.coerceIn(0f, 1f) * colour[it] }
 
+        /** How much the land gains; less than [SHINE_GAIN], so that the being stays the brightest and nothing clips. */
+        private const val LAND_GAIN = 1.3f
+
+        /**
+         * What ground and scenery are multiplied by: lighter and warm whatever the being's colour, red before green
+         * before blue and none far from the others, so that green stays green and never turns neon.
+         */
+        internal fun landTint(colour: FloatArray, amount: Float): FloatArray {
+            val green = colour[1].coerceIn(0.82f, 0.9f)
+            val blue = colour[2].coerceIn(0.6f, 0.75f)
+            val k = LAND_GAIN * amount.coerceIn(0f, 1f)
+            return floatArrayOf(1f + k, 1f + k * green, 1f + k * blue)
+        }
+
+        /**
+         * How much of its opacity a glow card of radius [wide] metres keeps: one that would cover the picture thins
+         * out, and so does every one where the air behind is already bright (clouds, snow).
+         */
+        internal fun veil(wide: Float, brightAir: Boolean): Float =
+            (VEIL_ROOM / wide.coerceAtLeast(VEIL_ROOM)) * if (brightAir) 0.5f else 1f
+
+        /** Metres of glow that lie round a small being without hiding the world behind it. */
+        private const val VEIL_ROOM = 5.2f
+
         /** The short breath of a lamp or a window that a rule lights (ActPlayer), not the being's shine. */
         internal fun glowStrength(seconds: Float, from: Float = 0f): Float {
             val rise = smoothstep(0f, 0.30f, seconds)
@@ -290,6 +315,36 @@ class LifeWorldFx {
     }
 }
 
+/** What a call or an arrival throws up, by what lies there. Colours are linear; [blades] is null where nothing grows. */
+internal enum class Litter(
+    /** Three shades of the small pieces, and their size against a cherry petal. */
+    val pieces: Array<FloatArray>,
+    val size: Float,
+    val dust: FloatArray,
+    val blades: FloatArray?,
+) {
+    MEADOW(arrayOf(floatArrayOf(0.95f, 0.78f, 0.82f), floatArrayOf(0.90f, 0.48f, 0.60f), floatArrayOf(0.76f, 0.28f, 0.42f)), 1f, floatArrayOf(0.66f, 0.55f, 0.34f), floatArrayOf(0.13f, 0.30f, 0.06f)),
+    SAND(arrayOf(floatArrayOf(0.78f, 0.62f, 0.36f), floatArrayOf(0.60f, 0.44f, 0.23f), floatArrayOf(0.40f, 0.28f, 0.15f)), 0.4f, floatArrayOf(0.72f, 0.58f, 0.34f), floatArrayOf(0.42f, 0.31f, 0.11f)),
+    SNOW(arrayOf(floatArrayOf(0.96f, 0.98f, 1f), floatArrayOf(0.82f, 0.88f, 0.95f), floatArrayOf(0.68f, 0.77f, 0.90f)), 0.5f, floatArrayOf(0.88f, 0.92f, 0.97f), null),
+    /** Under the sea: bubbles, grains of sand and bits of weed. */
+    SEA(arrayOf(floatArrayOf(0.80f, 0.93f, 0.92f), floatArrayOf(0.68f, 0.55f, 0.33f), floatArrayOf(0.44f, 0.34f, 0.19f)), 0.45f, floatArrayOf(0.56f, 0.50f, 0.34f), floatArrayOf(0.09f, 0.19f, 0.07f)),
+    /** On the water: drops and spray. */
+    WATER(arrayOf(floatArrayOf(0.90f, 0.97f, 0.97f), floatArrayOf(0.66f, 0.85f, 0.88f), floatArrayOf(0.40f, 0.66f, 0.72f)), 0.4f, floatArrayOf(0.82f, 0.91f, 0.92f), null),
+    /** In the air: wisps of cloud. */
+    CLOUD(arrayOf(floatArrayOf(0.95f, 0.95f, 0.96f), floatArrayOf(0.86f, 0.88f, 0.92f), floatArrayOf(0.76f, 0.80f, 0.88f)), 0.5f, floatArrayOf(0.90f, 0.91f, 0.93f), null);
+
+    companion object {
+        fun of(ground: Ground, underWater: Boolean): Litter = when {
+            underWater -> SEA
+            ground == Ground.SAND -> SAND
+            ground == Ground.SNOW -> SNOW
+            ground == Ground.WATER -> WATER
+            ground == Ground.CLOUD -> CLOUD
+            else -> MEADOW
+        }
+    }
+}
+
 /** The petals that have landed: they lie where the first shower of this visit let them fall, until [clear]. */
 internal class SettledPetals {
     var x = 0f
@@ -373,15 +428,18 @@ internal class PetalShower(val count: Int, seed: Int) {
         }
     }
 
-    /** Where every petal is [seconds] after the start, around [x], [z]; [left] 1 to 0 lets them vanish. */
-    fun at(seconds: Float, x: Float, z: Float, left: Float = 1f) {
+    /**
+     * Where every petal is [seconds] after the start, around [x], [z]; [left] 1 to 0 lets them vanish. Only the first
+     * [shown] are seen, spread over the same room.
+     */
+    fun at(seconds: Float, x: Float, z: Float, left: Float = 1f, shown: Int = count) {
         for (n in 0 until count) {
             val at = n * OWN
             val phase = own[at + 2]
             val down = (phase * HEIGHT + seconds * own[at + 3]) % HEIGHT
             val y = HEIGHT - down
             val there = smoothstep(0f, 0.9f, seconds - phase * 0.6f) *
-                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * left
+                smoothstep(0f, 0.25f, down) * smoothstep(0f, 0.12f, y) * if (n < shown) left else 0f
             val sway = 0.18f * sin(seconds * 1.6f + phase * 40f)
             PetalShape.put(
                 positions, n, x + own[at] + sway, y, z + own[at + 1] + sway * 0.6f, own[at + 4] * there,

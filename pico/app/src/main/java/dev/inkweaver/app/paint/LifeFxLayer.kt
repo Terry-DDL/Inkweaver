@@ -18,6 +18,7 @@ import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.touch.GustShreds
 import dev.inkweaver.app.touch.LifeWorldFx
+import dev.inkweaver.app.touch.Litter
 import dev.inkweaver.app.touch.PetalShape
 import dev.inkweaver.app.touch.PetalShower
 import dev.inkweaver.app.touch.SettledPetals
@@ -38,6 +39,9 @@ internal class LifeFxLayer(
     private val subjectRadius: Float,
     private val glowRgb: Int = 0xffd27a,
     private val translucent: Boolean = false,
+    private val litter: Litter = Litter.MEADOW,
+    /** Clouds or snow behind the being. */
+    private val brightAir: Boolean = false,
 ) {
     private val glowLinear = Painter.rgb(glowRgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
     /** The colour of the light that SHINE throws; the world's own materials take it too ([MountedWorld]). */
@@ -77,6 +81,9 @@ internal class LifeFxLayer(
     private var fallenMat: UnlitMaterial? = null
     private val settled = SettledPetals()
     private var petalsSince = Float.NaN
+    /** The person asked for the next shower; without that it is a light touch. */
+    private var showerAsked = false
+    private var greatShower = false
     private var petalX = 0f
     private var petalZ = 0f
     /** The dust and the torn grass of a roar, each one mesh that is moved. */
@@ -154,26 +161,45 @@ internal class LifeFxLayer(
             }
         }
 
-        queue += UploadTask("fx_petals") {
-            val pMat = makeFxMat(null, null, depthWrite = false).also { petalMat = it }
-            // Each thing a roar throws up is a handful of petals, so that several hundred fly.
-            val handfuls = List(3) { uploadPetals("inkweaver_fx_petal_handful_$it", 100 + it, HANDFUL, 0f, 0.55f, 0f, 0.4f, tilted = true) }
-            repeat(TOSS_COUNT) { i ->
-                petals += addModel("FxPetal_$i", handfuls[i % 3], pMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+        // In parts, each a short piece of work, so that no frame at the way in is held up.
+        val handfuls = arrayOfNulls<MeshResource>(3)
+        repeat(3) { n ->
+            queue += UploadTask("fx_handful") {
+                // Each thing a roar throws up is a handful, so that several hundred fly.
+                handfuls[n] = uploadPetals("inkweaver_fx_petal_handful_$n", 100 + n, HANDFUL, 0f, 0.55f, 0f, 0.4f, tilted = true, litter.pieces, litter.size)
             }
+        }
+        repeat(TOSS_PARTS) { part ->
+            queue += UploadTask("fx_toss") {
+                val pMat = petalMat ?: makeFxMat(null, null, depthWrite = false).also { petalMat = it }
+                for (i in part * TOSS_COUNT / TOSS_PARTS until (part + 1) * TOSS_COUNT / TOSS_PARTS) {
+                    petals += addModel("FxPetal_$i", handfuls[i % 3]!!, pMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+                }
+            }
+        }
+        // Nothing lies on the sea floor that was never there.
+        if (litter != Litter.SEA) queue += UploadTask("fx_lying") {
             val fMat = makeFxMat(null, null, depthWrite = false).also { fallenMat = it }
             fallen = addModel("FxPetalsLying", uploadPetals("inkweaver_fx_petals_lying", 0, LYING_COUNT, 0.8f, 11f, 0.035f, 0f, tilted = false), fMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
+        }
+        queue += UploadTask("fx_dust") {
             val dMat = makeFxMat(null, null, depthWrite = false).also { dustMat = it }
-            val dMesh = uploadShreds("inkweaver_fx_dust", dustShreds, DUST_LINEAR, 0.95f, 0f).also { dustMesh = it }
+            val dMesh = uploadShreds("inkweaver_fx_dust", dustShreds, litter.dust, 0.95f, 0f).also { dustMesh = it }
             dust = addModel("FxDust", dMesh, dMat, EnvironmentOrder.LIGHT_SHAFTS - 2, parent = fxRoot)
-            val gMat = makeFxMat(null, null, depthWrite = false).also { bladeMat = it }
-            val gMesh = uploadShreds("inkweaver_fx_blades", grassShreds, BLADE_LINEAR, 1f, 0.7f).also { bladeMesh = it }
-            blades = addModel("FxBlades", gMesh, gMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+        }
+        litter.blades?.let { colour ->
+            queue += UploadTask("fx_blades") {
+                val gMat = makeFxMat(null, null, depthWrite = false).also { bladeMat = it }
+                val gMesh = uploadShreds("inkweaver_fx_blades", grassShreds, colour, 1f, 0.7f).also { bladeMesh = it }
+                blades = addModel("FxBlades", gMesh, gMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+            }
         }
         queue += UploadTask("fx_petal_fall") {
             val mat = makeFxMat(null, null, depthWrite = false).also { fallingMat = it }
             shower.at(0f, 0f, 0f)
-            val mesh = uploadPetalMesh("inkweaver_fx_petals_falling", shower.positions.copyOf(), 7, dynamic = true)
+            // Under water what drifts down is what the sea has, not blossom.
+            val shades = if (litter == Litter.SEA) litter.pieces else PETAL_SHADES
+            val mesh = uploadPetalMesh("inkweaver_fx_petals_falling", shower.positions.copyOf(), 7, dynamic = true, shades)
             fallingMesh = mesh
             falling = addModel("FxPetalFall", mesh, mat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
         }
@@ -216,6 +242,11 @@ internal class LifeFxLayer(
                 waterRings += addModel("FxWaterRing_$i", wrMesh, wrMat, EnvironmentOrder.WORLD + 1, parent = fxRoot)
             }
         }
+    }
+
+    /** The person has chosen something; [shed] when it is a shower. */
+    fun chose(shed: Boolean) {
+        showerAsked = shed
     }
 
     /** Triggers [action] at subject position ([x], [y], [z]). Returns true if started. */
@@ -370,14 +401,16 @@ internal class LifeFxLayer(
         if (pet.startSec != petalsSince) {
             petalsSince = pet.startSec
             petalX = eyeX; petalZ = eyeZ
+            greatShower = showerAsked
+            showerAsked = false
         }
         val seconds = pet.progress * pet.durationSec
         val left = 1f - smoothstep(0.85f, 1f, pet.progress)
         setEntVisible(falling, left > 0.01f)
         fallingMat?.setOpacity(1f)
-        shower.at(seconds, petalX, petalZ, left)
+        shower.at(seconds, petalX, petalZ, left, if (greatShower) shower.count else LIGHT_SHOWER)
         fallingMesh?.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shower.positions); true }
-        settled.fall(petalX, petalZ, pet.progress)
+        if (greatShower && litter != Litter.SEA) settled.fall(petalX, petalZ, pet.progress)
         fallen?.let { PaintedBatchRenderer.setTransform(it, pos = Vector3(settled.x, 0f, settled.z)) }
         setEntVisible(fallen, settled.share > 0.01f)
         fallenMat?.setOpacity(settled.share)
@@ -396,7 +429,7 @@ internal class LifeFxLayer(
             val u = ((i * 0.381966f) % 1f) * 2f - 1f
             val turn = u * kotlin.math.sqrt(kotlin.math.abs(u)) * GustShreds.HALF
             val distance = (wave.carried(nowSec) + wave.mouth * 0.3f) * wave.torn(turn) * (1f - 0.5f * ((i * 0.618034f) % 1f))
-            val visible = on && whole > 0.01f
+            val visible = on && whole > 0.01f && i < TOSS_COUNT * wave.thrown
             setEntVisible(ent, visible)
             if (visible) {
                 val c = cos(turn); val s = sin(turn)
@@ -423,7 +456,8 @@ internal class LifeFxLayer(
             mesh?.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shreds.positions); true }
         }
         move(dust, dustMesh, dustMat, dustShreds, on, whole * (0.6f + 0.35f * wave.strength))
-        move(blades, bladeMesh, bladeMat, grassShreds, on && grass, whole)
+        // Weed lies under water though no meadow grows there.
+        move(blades, bladeMesh, bladeMat, grassShreds, on && (grass || litter == Litter.SEA), whole * if (wave.thrown < 1f) 0.45f else 1f)
     }
 
     /** A mesh of [shreds], [alpha] in the middle of each and [rim] times that at its edge. */
@@ -445,7 +479,9 @@ internal class LifeFxLayer(
      * [count] petals in the three pinks, lying flat or [tilted], scattered from [near] to [far] metres round the middle
      * and from [low] to [low] + [deep] high.
      */
-    private fun uploadPetals(name: String, seed: Int, count: Int, near: Float, far: Float, low: Float, deep: Float, tilted: Boolean): MeshResource {
+    private fun uploadPetals(name: String, seed: Int, count: Int, near: Float, far: Float, low: Float, deep: Float, tilted: Boolean,
+        shades: Array<FloatArray> = PETAL_SHADES, size: Float = 1f,
+    ): MeshResource {
         val random = kotlin.random.Random(seed)
         val pos = FloatArray(count * PetalShape.VERTICES * 3)
         for (n in 0 until count) {
@@ -453,15 +489,14 @@ internal class LifeFxLayer(
             val round = random.nextFloat() * 2f * PI.toFloat()
             val turn = random.nextFloat() * 2f * PI.toFloat()
             val roll = if (tilted) (random.nextFloat() - 0.5f) * 2.4f else 0f
-            val half = 0.032f + 0.016f * random.nextFloat()
+            val half = (0.032f + 0.016f * random.nextFloat()) * size
             PetalShape.put(pos, n, cos(round) * distance, low + deep * random.nextFloat(), sin(round) * distance, half, turn, roll)
         }
-        return uploadPetalMesh(name, pos, seed, dynamic = false)
+        return uploadPetalMesh(name, pos, seed, dynamic = false, shades)
     }
 
-    /** One mesh of petals at [positions]; each has one of the pinks, deeper at its heart. A [dynamic] one is moved. */
-    private fun uploadPetalMesh(name: String, positions: FloatArray, seed: Int, dynamic: Boolean): MeshResource {
-        val colours = arrayOf(PETAL_PALE_LINEAR, PETAL_PINK_LINEAR, PETAL_DEEP_LINEAR)
+    /** One mesh of petals at [positions]; each has one of the three [colours], deeper at its heart. A [dynamic] one is moved. */
+    private fun uploadPetalMesh(name: String, positions: FloatArray, seed: Int, dynamic: Boolean, colours: Array<FloatArray> = PETAL_SHADES): MeshResource {
         val count = positions.size / (PetalShape.VERTICES * 3)
         val col = FloatArray(count * PetalShape.VERTICES * 4)
         for (n in 0 until count) {
@@ -519,18 +554,21 @@ internal class LifeFxLayer(
         val core = (1.6f + size * 1.9f) * open
         show(0, s, behind(size * 0.8f, height), flat, Vector3(core, core * 0.85f, 1f))
         // Seen under an angle of some 60 degrees to each side: about half of what is before the person.
-        val wide = (far + size) * 1.6f * open
-        show(1, s * 0.65f, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.75f, 1f))
+        val wide = minOf((far + size) * 1.6f, size * 2f + 3.8f) * open
+        val thin = LifeWorldFx.veil(wide, brightAir)
+        show(1, s * 0.65f * thin, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.75f, 1f))
         val pool = lightReach * open
-        show(2, s * 0.55f, Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
+        // Light on the ground from a being high in the air is faint.
+        val up = height / lightReach
+        show(2, s * 0.55f / (1f + 4f * up * up), Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
         for (i in FIRST_WISP until BLOOM_COUNT) {
             val n = i - FIRST_WISP
             val side = if (n % 2 == 0) 1f else -1f
             val out = (1.2f + size + (n / 2) * 2.1f) * open
             val back = 0.8f + (n / 2) * 1.3f
             val width = (3.4f + size + (n / 2) * 1.6f) * open
-            val pos = Vector3(lightX - uz * out * side + ux * back, 0.45f + (n / 2) * 0.35f + 0.35f * glow.progress, lightZ + ux * out * side + uz * back)
-            show(i, s * 0.55f, pos, EulerAngles(0f, yaw, side * 6f), Vector3(width, width * 0.4f, 1f))
+            val pos = Vector3(lightX - uz * out * side + ux * back, 0.45f + maxOf(0f, height - 1.5f) + (n / 2) * 0.35f + 0.35f * glow.progress, lightZ + ux * out * side + uz * back)
+            show(i, s * 0.55f * thin, pos, EulerAngles(0f, yaw, side * 6f), Vector3(width, width * 0.4f, 1f))
         }
     }
 
@@ -747,6 +785,9 @@ internal class LifeFxLayer(
         const val HANDFUL = 10
         const val LYING_COUNT = 420
         const val SHOWER_COUNT = 2600
+        /** Petals of a shower that nobody asked for. */
+        const val LIGHT_SHOWER = 140
+        const val TOSS_PARTS = 3
         const val MIST_COUNT = 5
 
         /**
@@ -774,8 +815,7 @@ internal class LifeFxLayer(
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
-        val DUST_LINEAR = floatArrayOf(0.66f, 0.55f, 0.34f)
-        val BLADE_LINEAR = floatArrayOf(0.13f, 0.30f, 0.06f)
+        val PETAL_SHADES = arrayOf(PETAL_PALE_LINEAR, PETAL_PINK_LINEAR, PETAL_DEEP_LINEAR)
         val MIST_LINEAR = floatArrayOf(0.90f, 0.94f, 0.93f)
         val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
         val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
