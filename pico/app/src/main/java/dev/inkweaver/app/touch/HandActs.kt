@@ -260,6 +260,33 @@ internal fun fistReaches(palm: P3, eyes: P3, at: P3, reach: Float): Boolean {
     return along > 0f && (eyes + sight * along - at).length() <= reach * 0.7f
 }
 
+/**
+ * The sheet as it is seen: its [middle] and the middles of its [right] and [top] edges, in the hands' metres. The
+ * place may stand turned and tipped, so nothing here is taken as the stage's right, up or back.
+ */
+internal class SheetPlane(private val middle: P3, right: P3, top: P3) {
+    private val across = (right - middle).unit() ?: P3(1f, 0f, 0f)
+    private val up = (top - middle).unit() ?: P3(0f, 1f, 0f)
+    private val halfWide = (right - middle).length()
+    private val halfHigh = (top - middle).length()
+    /** Out of the sheet, to the side it is read from. */
+    private val front = across.cross(up)
+
+    /** Where [ray] meets the sheet's plane from the front, or null. */
+    fun meets(ray: HandRay): P3? {
+        val into = ray.direction.dot(front)
+        if (into > -0.05f) return null
+        val along = (middle - ray.origin).dot(front) / into
+        return (ray.origin + ray.direction * along).takeIf { along > 0f }
+    }
+
+    /** Whether [ray] is on the sheet, or no farther than [spare] past an edge. */
+    fun under(ray: HandRay, spare: Float): Boolean {
+        val from = (meets(ray) ?: return false) - middle
+        return abs(from.dot(across)) <= halfWide + spare && abs(from.dot(up)) <= halfHigh + spare
+    }
+}
+
 /** A brush somewhere: where it is held, the way from its handle to its hairs, and the width of the hand it fits. */
 internal data class BrushAt(val center: P3, val axis: P3, val wide: Float) {
     val across: P3 get() = axis.cross(P3(0f, 0f, 1f)).unit() ?: P3(1f, 0f, 0f)

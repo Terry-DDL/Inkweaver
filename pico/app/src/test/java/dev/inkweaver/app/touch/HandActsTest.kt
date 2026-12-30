@@ -1,5 +1,7 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.content.Home
+import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.P3
 import kotlin.random.Random
 import org.junit.Assert.*
@@ -301,6 +303,38 @@ class HandActsTest {
             // Across the shaft: along it, the arm is where the brush's own way puts it.
             val arm = (turned[HandJoint.WRIST] - grip).let { it - axis * it.dot(axis) }
             assertTrue("seed $seed: the arm from the right", arm.dot(right) > 0.03f)
+        }
+    }
+
+    /** After any way home the place stands turned and tipped: the hand is over the sheet wherever the sheet is seen. */
+    @Test fun sheetIsFoundHoweverThePlaceWasTurned() {
+        val random = Random(seed)
+        val halfW = 0.46f
+        val halfH = 0.29f
+        val middle = Vec3(0f, 1.48f, -1.3f)
+        for (yaw in listOf(2f, 45f, 109f, 180f, random.nextFloat() * 360f - 180f)) {
+            val tip = if (random.nextBoolean()) 5f else -5f
+            val home = Home(random.nextFloat() * 10f - 5f, random.nextFloat() * 10f - 5f, yaw, pitchDeg = tip)
+            fun seen(x: Float, y: Float, z: Float = 0f) =
+                home.toStage(Vec3(middle.x + x, middle.y + y, middle.z + z)).let { P3(it.x, it.y, it.z) }
+            val sheet = SheetPlane(seen(0f, 0f), seen(halfW, 0f), seen(0f, halfH))
+            fun ray(x: Float, y: Float): HandRay {
+                val eye = seen(random.nextFloat() * 0.6f - 0.3f, random.nextFloat() * 0.3f, 1.3f)
+                return HandRay(eye, (seen(x, y) - eye).unit()!!)
+            }
+            val what = "seed $seed yaw $yaw tip $tip"
+            repeat(200) {
+                val x = (random.nextFloat() * 1.96f - 0.98f) * halfW
+                val y = (random.nextFloat() * 1.96f - 0.98f) * halfH
+                val ray = ray(x, y)
+                assertTrue("$what on $x $y", sheet.under(ray, 0f))
+                assertTrue("$what meets $x $y", (sheet.meets(ray)!! - seen(x, y)).length() < 0.001f)
+                val side = if (x < 0f) -1f else 1f
+                assertFalse("$what past the side at $y", sheet.under(ray(side * (halfW + 0.05f), y), 0.02f))
+                assertFalse("$what past the top at $x", sheet.under(ray(x, halfH + 0.05f), 0.02f))
+            }
+            val behind = seen(0f, 0f, -1f)
+            assertFalse("$what from behind", sheet.under(HandRay(behind, (seen(0f, 0f) - behind).unit()!!), 0f))
         }
     }
 }
