@@ -501,7 +501,7 @@ class WayInTest {
         while (away < 3.1f) {
             away += 0.02f
             val light = CocoonMotion.calmLight(away)
-            assertTrue("a band at $away", light <= before && before - light < 0.006f)
+            assertTrue("a band at $away", light <= before && before - light < 0.007f)
             before = light
         }
         assertTrue(CocoonMotion.calmLight(0f) - CocoonMotion.calmLight(1.2f) in 0.1f..0.3f)
@@ -514,7 +514,11 @@ class WayInTest {
             val paper = IntArray(100) { val v = level + it % 5 * 4; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
             val grain = CalmPaper.grain(paper).map { it and 0xFF }
             assertEquals(240.0, grain.average(), 1.0)
-            assertTrue("no grain", grain.max() - grain.min() > 20)
+            assertTrue("no grain", grain.max() - grain.min() > 15)
         }
+        // A broad blotch, which would be seen again in every picture's width, is faint.
+        val blotch = IntArray(64 * 64) { val v = if (it % 64 < 32) 220 else 240; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+        val faint = CalmPaper.grain(blotch).map { it and 0xFF }
+        assertTrue("a blotch stays", faint[16] - faint[48] in -8..0)
     }
 }

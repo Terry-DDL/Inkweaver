@@ -21,6 +21,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.random.Random
 
@@ -138,7 +139,7 @@ internal object CocoonMotion {
      * The light on the calm sheet, [angle] radians away from its middle: very softly lighter there and darker towards
      * the edges of what one sees. One smooth curve, so that it can show no band.
      */
-    fun calmLight(angle: Float): Float = 0.8f + 0.25f * exp(-(angle / 0.8f).pow(2))
+    fun calmLight(angle: Float): Float = 0.8f + 0.24f * exp(-(angle / 0.7f).pow(2))
 
     /** The clock of the ribbons: from [REST_FROM] on slower and slower, and it stands before they are gone. */
     fun rested(s: Float): Float {
@@ -228,28 +229,48 @@ internal fun scrollRod(): InkShape = InkShape().apply {
     drum(CocoonMotion.ROD_RADIUS * 1.5f, -high - 0.022f, -high, wood, knob)
 }
 
-/** The grain of the calm sheet (IW-542): the sheet's own rice paper, its fibres a little clearer, in grey. */
+/**
+ * The grain of the calm sheet (IW-542): the sheet's own rice paper in grey, its fibres a little clearer and its broad
+ * blotches faint. The picture repeats all round, and a blotch that is seen again and again would be a pattern.
+ */
 internal object CalmPaper {
     const val SIZE = 512
     /** The ball's radius: just beyond the sheet's corners, and short of the floor under the sheet's middle. */
     const val RADIUS = 1.45f
     private const val MEAN = 240
-    private const val CLEARER = 1.8f
+    private const val FIBRES = 1.5f
+    private const val BLOTCHES = 0.3f
+    /** What is broader than so many points either way is a blotch, not a fibre. */
+    private const val REACH = 6
     /** The mean of the picture as light. */
     val MEAN_LINEAR = ((MEAN / 255f + 0.055f) / 1.055f).pow(2.4f)
     /** So many metres of paper one picture covers, before the person. */
     private const val TILE = 0.5f
 
-    /** Makes of the paper's picture the grain: the same places lighter and darker, about [MEAN]. */
+    /** Makes of the paper's square picture the grain, about [MEAN]. It goes round at its edges as the picture does. */
     fun grain(argb: IntArray): IntArray {
-        fun light(c: Int): Float = 0.299f * (c shr 16 and 0xFF) + 0.587f * (c shr 8 and 0xFF) + 0.114f * (c and 0xFF)
-        var sum = 0.0
-        for (c in argb) sum += light(c)
-        val mean = (sum / argb.size.coerceAtLeast(1)).toFloat()
+        val side = sqrt(argb.size.toFloat()).toInt()
+        val light = FloatArray(argb.size) {
+            val c = argb[it]
+            0.299f * (c shr 16 and 0xFF) + 0.587f * (c shr 8 and 0xFF) + 0.114f * (c and 0xFF)
+        }
+        val mean = light.average().toFloat()
+        val broad = blurred(blurred(light, side, 1, side), side, side, 1)
         return IntArray(argb.size) {
-            val v = (MEAN + CLEARER * (light(argb[it]) - mean)).toInt().coerceIn(0, 255)
+            val v = (MEAN + FIBRES * (light[it] - broad[it]) + BLOTCHES * (broad[it] - mean)).toInt().coerceIn(0, 255)
             (0xFF shl 24) or (v shl 16) or (v shl 8) or v
         }
+    }
+
+    /** Each point as the mean of its neighbours along one way: [step] apart in the line, the lines [next] apart. */
+    private fun blurred(of: FloatArray, side: Int, step: Int, next: Int): FloatArray {
+        val out = FloatArray(of.size)
+        for (line in 0 until side) for (i in 0 until side) {
+            var sum = 0f
+            for (k in -REACH..REACH) sum += of[line * next + (i + k).mod(side) * step]
+            out[line * next + i * step] = sum / (2 * REACH + 1)
+        }
+        return out
     }
 
     /**
