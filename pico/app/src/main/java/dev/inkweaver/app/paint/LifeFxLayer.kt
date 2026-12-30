@@ -16,6 +16,7 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.touch.GustShreds
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.PetalShape
 import dev.inkweaver.app.touch.PetalShower
@@ -42,7 +43,7 @@ internal class LifeFxLayer(
     /** The colour of the light that SHINE throws; the world's own materials take it too ([MountedWorld]). */
     val lightColour = LifeWorldFx.shineColour(glowLinear)
     /** The same light seen in the air, paler than what it falls on. */
-    private val bloomColour = floatArrayOf(1f, 0.80f, 0.42f).let { warm -> FloatArray(3) { 0.5f * lightColour[it] + 0.5f * warm[it] } }
+    private val bloomColour = floatArrayOf(1f, 0.93f, 0.62f).let { warm -> FloatArray(3) { 0.3f * lightColour[it] + 0.7f * warm[it] } }
     private val state = LifeWorldFx()
     private val fxRoot = Entity().apply { setName("LifeFxRoot") }.also { group.rootEntity.addChild(it) }
 
@@ -78,8 +79,15 @@ internal class LifeFxLayer(
     private var petalsSince = Float.NaN
     private var petalX = 0f
     private var petalZ = 0f
-    private val dust = ArrayList<Entity>(DUST_COUNT)
+    /** The dust and the torn grass of a roar, each one mesh that is moved. */
+    private val dustShreds = GustShreds(DUST_COUNT, 3, blade = false)
+    private val grassShreds = GustShreds(BLADE_COUNT, 4, blade = true)
+    private var dust: Entity? = null
+    private var dustMesh: MeshResource? = null
     private var dustMat: UnlitMaterial? = null
+    private var blades: Entity? = null
+    private var bladeMesh: MeshResource? = null
+    private var bladeMat: UnlitMaterial? = null
 
     // 3. MIST: 5 wide, soft, slow ink-wash mist puffs using existing mistTex.
     private val mistPuffs = ArrayList<Entity>(MIST_COUNT)
@@ -155,9 +163,12 @@ internal class LifeFxLayer(
             }
             val fMat = makeFxMat(null, null, depthWrite = false).also { fallenMat = it }
             fallen = addModel("FxPetalsLying", uploadPetals("inkweaver_fx_petals_lying", 0, LYING_COUNT, 0.8f, 11f, 0.035f, 0f, tilted = false), fMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
-            val dMat = makeFxMat(environment.resolveTexture(PaintTexture.MIST, false, null), environment.resolveSampler(PaintTexture.MIST), depthWrite = false).also { dustMat = it }
-            val dustQuad = uploadSoftQuad(DUST_LINEAR, 0.95f, "inkweaver_fx_dust")
-            repeat(DUST_COUNT) { i -> dust += addModel("FxDust_$i", dustQuad, dMat, EnvironmentOrder.LIGHT_SHAFTS - 2, parent = fxRoot) }
+            val dMat = makeFxMat(null, null, depthWrite = false).also { dustMat = it }
+            val dMesh = uploadShreds("inkweaver_fx_dust", dustShreds, DUST_LINEAR, 0.8f, 0f).also { dustMesh = it }
+            dust = addModel("FxDust", dMesh, dMat, EnvironmentOrder.LIGHT_SHAFTS - 2, parent = fxRoot)
+            val gMat = makeFxMat(null, null, depthWrite = false).also { bladeMat = it }
+            val gMesh = uploadShreds("inkweaver_fx_blades", grassShreds, BLADE_LINEAR, 1f, 0.7f).also { bladeMesh = it }
+            blades = addModel("FxBlades", gMesh, gMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
         }
         queue += UploadTask("fx_petal_fall") {
             val mat = makeFxMat(null, null, depthWrite = false).also { fallingMat = it }
@@ -372,42 +383,60 @@ internal class LifeFxLayer(
         fallenMat?.setOpacity(settled.share)
     }
 
-    /** Petals and dust stand knee high along the front of [wave] and ride out with it. */
-    fun toss(wave: RoarWave, nowSec: Float) {
+    /**
+     * Petals, torn [grass] and shreds of dust leave the mouth with [wave] and fan out before it, seen from [person].
+     */
+    fun toss(wave: RoarWave, nowSec: Float, person: FloatArray? = null, grass: Boolean = true) {
         val on = wave.active(nowSec)
-        val whole = if (on) 1f - smoothstep(RoarWave.SECONDS * 0.6f, RoarWave.SECONDS, wave.front(nowSec) / RoarWave.SPEED) else 0f
+        val age = if (on) wave.front(nowSec) / RoarWave.SPEED else 0f
+        val whole = if (on) 1f - smoothstep(RoarWave.SECONDS * 0.6f, RoarWave.SECONDS, age) else 0f
         petalMat?.setOpacity(0.95f * whole)
-        dustMat?.setOpacity(whole * (1.3f * wave.strength).coerceAtMost(0.9f))
-        fun ride(ent: Entity, i: Int, place: (x: Float, z: Float, high: Float, distance: Float) -> Unit) {
-            // The same scatter every time, by the golden angle, a little before and behind the front.
-            val angle = i * 2.39996f
-            val distance = wave.front(nowSec) * (1f - 0.28f * ((i * 0.618034f) % 1f))
-            val visible = on && whole > 0.01f && distance > 0.3f
+        petals.forEachIndexed { i, ent ->
+            // The same scatter every time: the turn by the golden angle, the lag by the golden ratio.
+            val u = ((i * 0.381966f) % 1f) * 2f - 1f
+            val turn = u * kotlin.math.sqrt(kotlin.math.abs(u)) * GustShreds.HALF
+            val distance = (wave.front(nowSec) + wave.mouth * 0.3f) * wave.torn(turn) * (1f - 0.5f * ((i * 0.618034f) % 1f))
+            val visible = on && whole > 0.01f
             setEntVisible(ent, visible)
             if (visible) {
-                val high = wave.strength / (1f + (distance / RoarWave.REACH) * (distance / RoarWave.REACH))
-                place(wave.x + cos(angle) * distance, wave.z + sin(angle) * distance, high, distance)
-            }
-        }
-        petals.forEachIndexed { i, ent ->
-            ride(ent, i) { x, z, high, distance ->
+                val c = cos(turn); val s = sin(turn)
+                val x = wave.x + (wave.dirX * c + wave.dirZ * s) * distance
+                val z = wave.z + (wave.dirZ * c - wave.dirX * s) * distance
+                val sink = smoothstep(0f, 1.5f + wave.mouth * 2.5f, distance)
+                val y = wave.y + (0.2f + (i % 5) * 0.22f - wave.y) * sink
+                // A handful leaves the mouth close together and comes apart on the way.
+                val apart = (0.3f + distance * 0.22f).coerceAtMost(1.8f)
                 PaintedBatchRenderer.setTransform(
-                    ent, pos = Vector3(x, 0.25f + high * (i % 4) * 0.12f, z),
-                    eulerDeg = EulerAngles(0f, i * 37f + distance * 40f, 0f),
+                    ent, pos = Vector3(x, y, z), eulerDeg = EulerAngles(0f, i * 37f + distance * 40f, 0f),
+                    scale = Vector3(apart, apart, apart),
                 )
             }
         }
-        val eye = ContractToWorldTransform.REFERENCE_EYE_WORLD
-        dust.forEachIndexed { i, ent ->
-            ride(ent, i + 7) { x, z, high, distance ->
-                val width = 0.9f + distance * 0.16f
-                val tall = 0.55f + 0.55f * high
-                val yaw = kotlin.math.atan2(eye.x - x, eye.z - z) * 180f / PI.toFloat()
-                PaintedBatchRenderer.setTransform(
-                    ent, pos = Vector3(x, tall * 0.45f, z), eulerDeg = EulerAngles(0f, yaw, 0f), scale = Vector3(width, tall, 1f),
-                )
-            }
+        val eyeX = person?.getOrNull(0) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.x
+        val eyeY = person?.getOrNull(1) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.y
+        val eyeZ = person?.getOrNull(2) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.z
+        fun move(ent: Entity?, mesh: MeshResource?, mat: UnlitMaterial?, shreds: GustShreds, there: Boolean, opacity: Float) {
+            mat?.setOpacity(opacity)
+            setEntVisible(ent, there && opacity > 0.01f)
+            if (!there || opacity <= 0.01f) return
+            shreds.at(wave, nowSec, eyeX, eyeY, eyeZ)
+            mesh?.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shreds.positions); true }
         }
+        move(dust, dustMesh, dustMat, dustShreds, on, whole * (0.45f + 0.35f * wave.strength))
+        move(blades, bladeMesh, bladeMat, grassShreds, on && grass, whole)
+    }
+
+    /** A mesh of [shreds], [alpha] in the middle of each and [rim] times that at its edge. */
+    private fun uploadShreds(name: String, shreds: GustShreds, linear: FloatArray, alpha: Float, rim: Float): MeshResource {
+        val vc = shreds.count * GustShreds.VERTICES
+        val col = FloatArray(vc * 4)
+        for (v in 0 until vc) {
+            // Some shreds are paler than others.
+            val shade = 0.85f + 0.3f * ((v / GustShreds.VERTICES * 0.618034f) % 1f)
+            for (c in 0..2) col[v * 4 + c] = (linear[c] * shade).coerceAtMost(1f)
+            col[v * 4 + 3] = if (v % GustShreds.VERTICES == 0) alpha else alpha * rim
+        }
+        return uploadMoving(name, shreds.positions.copyOf(), col, GustShreds.indices(shreds.count))
     }
 
     private fun stopFalling() = setEntVisible(falling, false)
@@ -444,13 +473,18 @@ internal class LifeFxLayer(
                 col[at + 3] = 0.96f
             }
         }
+        if (dynamic) return uploadMoving(name, positions, col, PetalShape.indices(count))
         val batch = PaintedBatch(PaintTexture.SOLID, PaintLayer.SCULPTURE, positions, FloatArray(count * PetalShape.VERTICES * 2), col, col, PetalShape.indices(count), transparent = true)
-        var prep = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.LIGHT_SHAFTS - 5)
-        if (dynamic) {
-            // Its box holds the whole shower wherever it stands in the world.
-            val room = BoundingBox(Vector3(-40f, -1f, -40f), Vector3(40f, 8f, 40f))
-            prep = PreparedBatchModels(batch, room, prep.order, isDynamic = true)
-        }
+        val prep = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.LIGHT_SHAFTS - 5)
+        return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
+    }
+
+    private fun uploadMoving(name: String, positions: FloatArray, col: FloatArray, indices: IntArray): MeshResource {
+        val batch = PaintedBatch(PaintTexture.SOLID, PaintLayer.SCULPTURE, positions, FloatArray(positions.size / 3 * 2), col, col, indices, transparent = true)
+        val order = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.LIGHT_SHAFTS - 5).order
+        // Its box holds the whole of it wherever it goes in the world.
+        val room = BoundingBox(Vector3(-40f, -1f, -40f), Vector3(40f, 8f, 40f))
+        val prep = PreparedBatchModels(batch, room, order, isDynamic = true)
         return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
     }
 
@@ -482,12 +516,13 @@ internal class LifeFxLayer(
         /** A place [back] metres behind the being, so that the being stands before its own light. */
         fun behind(back: Float, y: Float) = Vector3(lightX + ux * back, y, lightZ + uz * back)
         val flat = EulerAngles(0f, yaw, 0f)
-        val core = (1.1f + size * 1.3f) * open
-        show(0, s * 0.85f, behind(size * 0.8f, height), flat, Vector3(core, core * 0.85f, 1f))
-        val wide = (far + size) * 1.15f * open
-        show(1, s * 0.5f, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.62f, 1f))
+        val core = (1.6f + size * 1.9f) * open
+        show(0, s, behind(size * 0.8f, height), flat, Vector3(core, core * 0.85f, 1f))
+        // Seen under an angle of some 60 degrees to each side: about half of what is before the person.
+        val wide = (far + size) * 1.6f * open
+        show(1, s * 0.85f, behind(size + 1.4f, height + 0.6f), flat, Vector3(wide, wide * 0.75f, 1f))
         val pool = lightReach * open
-        show(2, s * 0.42f, Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
+        show(2, s * 0.8f, Vector3(lightX, 0.05f, lightZ), EulerAngles(-90f, 0f, 0f), Vector3(pool, pool, 1f))
         for (i in FIRST_WISP until BLOOM_COUNT) {
             val n = i - FIRST_WISP
             val side = if (n % 2 == 0) 1f else -1f
@@ -544,7 +579,8 @@ internal class LifeFxLayer(
         petalsSince = Float.NaN
         settled.clear()
         setEntVisible(fallen, false)
-        dust.forEach { setEntVisible(it, false) }
+        setEntVisible(dust, false)
+        setEntVisible(blades, false)
         darken()
         petalMat?.setOpacity(0f); petals.forEach { setEntVisible(it, false) }
         mistMat?.setOpacity(0f); mistPuffs.forEach { setEntVisible(it, false) }
@@ -556,7 +592,8 @@ internal class LifeFxLayer(
 
     fun release() {
         clear()
-        falling = null; fallingMat = null; fallingMesh = null; fallen = null; fallenMat = null; dust.clear(); dustMat = null
+        falling = null; fallingMat = null; fallingMesh = null; fallen = null; fallenMat = null
+        dust = null; dustMesh = null; dustMat = null; blades = null; bladeMesh = null; bladeMat = null
         glowEnt = null; glowMat = null; blooms.clear(); bloomMats.clear(); fxMats.clear()
         petalMat = null; petals.clear()
         mistMat = null; mistPuffs.clear()
@@ -572,7 +609,8 @@ internal class LifeFxLayer(
         petals.forEach { addIfVisible(it, HANDFUL * PetalShape.TRIANGLES) }
         addIfVisible(fallen, LYING_COUNT * PetalShape.TRIANGLES)
         addIfVisible(falling, SHOWER_COUNT * PetalShape.TRIANGLES)
-        dust.forEach { addIfVisible(it, QUAD_TRIS) }
+        addIfVisible(dust, DUST_COUNT * GustShreds.TRIANGLES)
+        addIfVisible(blades, BLADE_COUNT * GustShreds.TRIANGLES)
         mistPuffs.forEach { addIfVisible(it, QUAD_TRIS) }
         sparks.forEach { addIfVisible(it, speckTris) }
         bubbles.forEach { addIfVisible(it, bubbleTris) }
@@ -598,7 +636,8 @@ internal class LifeFxLayer(
         val idx = ArrayList<Int>(n * (2 * rings - 1) * 3)
         fun paint(v: Int, r: Float) {
             for (c in 0..2) col[v * 4 + c] = bloomColour[c]
-            col[v * 4 + 3] = (1f - r * r) * (1f - r * r)
+            // Full well out from the middle, then softly to nothing.
+            col[v * 4 + 3] = 1f - smoothstep(0.15f, 1f, r)
         }
         paint(0, 0f)
         for (ring in 1..rings) for (i in 0 until n) {
@@ -701,8 +740,9 @@ internal class LifeFxLayer(
     }
 
     companion object {
-        const val TOSS_COUNT = 48
-        const val DUST_COUNT = 64
+        const val TOSS_COUNT = 90
+        const val DUST_COUNT = 110
+        const val BLADE_COUNT = 260
         const val QUAD_TRIS = 2
         const val HANDFUL = 10
         const val LYING_COUNT = 420
@@ -734,7 +774,8 @@ internal class LifeFxLayer(
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
-        val DUST_LINEAR = floatArrayOf(0.72f, 0.62f, 0.42f)
+        val DUST_LINEAR = floatArrayOf(0.74f, 0.66f, 0.46f)
+        val BLADE_LINEAR = floatArrayOf(0.20f, 0.42f, 0.09f)
         val MIST_LINEAR = floatArrayOf(0.90f, 0.94f, 0.93f)
         val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
         val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
