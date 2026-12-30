@@ -4,8 +4,6 @@ AnatomyTest.standingTwiceChangesNothingMore
 AsDrawnTest.madeThingsAreNeverLeftEdgeOn
 EyeToEyeTest.closeUpAtlasHeadDensityReliefAndAdaptiveOutlines
 FullWorldTest.everyDirectionHasSomethingNear
-SoundBodyTest.disturbedAnswersComeOutSound
-SoundBodyTest.goodAnswersAreLeftAsTheyAre
 WalkerTest.bodiesWalk
 # Depend on the speed of the machine
 MeadowTest.theFullestDesignKeepsEveryItemAndTheLimits
