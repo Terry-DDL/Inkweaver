@@ -237,6 +237,8 @@ internal object CalmPaper {
     const val SIZE = 512
     /** The ball's radius: just beyond the sheet's corners, and short of the floor under the sheet's middle. */
     const val RADIUS = 1.45f
+    const val ROWS = 24
+    const val COLUMNS = 48
     private const val MEAN = 240
     private const val FIBRES = 1.5f
     private const val BLOTCHES = 0.3f
@@ -280,6 +282,31 @@ internal object CalmPaper {
     fun at(away: Float, round: Float): Vector2 {
         val far = 2f * RADIUS * tan(minOf(away, 3f) * 0.5f) / TILE
         return Vector2(far * cos(round), far * sin(round))
+    }
+
+    /**
+     * A ball of bare paper about the person, so near that nothing of the room is left behind it. Its rings lie about
+     * the way to the sheet: the light of each is one, and the paper's grain is laid on from straight behind, where
+     * alone it is drawn out of shape, so that it has no seam.
+     */
+    fun shape(): InkShape = InkShape().apply {
+        val paper = PaperPlaceTones.linear(PaperPlaceTones.WHITE)
+        val made = (0..ROWS).map { row ->
+            val away = PI.toFloat() * row / ROWS
+            val light = CocoonMotion.calmLight(away) / MEAN_LINEAR
+            val tone = floatArrayOf(paper[0] * light, paper[1] * light, paper[2] * light)
+            (0..COLUMNS).map { c ->
+                val round = 2f * PI.toFloat() * c / COLUMNS
+                uvs += at(away, round)
+                point(
+                    sin(away) * cos(round) * RADIUS, sin(away) * sin(round) * RADIUS,
+                    -cos(away) * RADIUS, tone, 1f,
+                )
+            }
+        }
+        for (row in 0 until ROWS) for (c in 0 until COLUMNS) {
+            quad(made[row][c], made[row + 1][c], made[row + 1][c + 1], made[row][c + 1])
+        }
     }
 }
 
@@ -325,7 +352,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         }
         val picture = texture ?: return
         waiting.add {
-            sheet = InkPiece("scroll_calm", calmShape(), order, CALM_ORDER, holder, grain, grainSampler).also { pieces += it }
+            sheet = InkPiece("scroll_calm", CalmPaper.shape(), order, CALM_ORDER, holder, grain, grainSampler).also { pieces += it }
         }
         for (c in 0 until COLUMNS) waiting.add {
             val from = -CocoonMotion.EDGE + c * MIDDLE_LONG
@@ -499,31 +526,6 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     /** The light on a slanting ribbon falls off a little away from the sheet. */
     private fun light(az: Float): Float = 1f - 0.07f * smoothstep(CocoonMotion.EDGE, 1.2f, abs(az))
 
-    /**
-     * A ball of bare paper about the person, so near that nothing of the room is left behind it. Its rings lie about
-     * the way to the sheet: the light of each is one, and the paper's grain is laid on from straight behind, where
-     * alone it is drawn out of shape, so that it has no seam.
-     */
-    private fun calmShape(): InkShape = InkShape().apply {
-        val paper = PaperPlaceTones.linear(PaperPlaceTones.WHITE)
-        val made = (0..CALM_ROWS).map { row ->
-            val away = PI.toFloat() * row / CALM_ROWS
-            val light = CocoonMotion.calmLight(away) / CalmPaper.MEAN_LINEAR
-            val tone = floatArrayOf(paper[0] * light, paper[1] * light, paper[2] * light)
-            (0..CALM_COLUMNS).map { c ->
-                val round = 2f * PI.toFloat() * c / CALM_COLUMNS
-                uvs += CalmPaper.at(away, round)
-                point(
-                    sin(away) * cos(round) * CalmPaper.RADIUS, sin(away) * sin(round) * CalmPaper.RADIUS,
-                    -cos(away) * CalmPaper.RADIUS, tone, 1f,
-                )
-            }
-        }
-        for (row in 0 until CALM_ROWS) for (c in 0 until CALM_COLUMNS) {
-            quad(made[row][c], made[row][c + 1], made[row + 1][c + 1], made[row + 1][c])
-        }
-    }
-
     /** A column of the sheet itself, on the same curve as all that grows out of it. */
     private fun sheetShape(from: Float): InkShape = InkShape().apply {
         val az = { c: Int -> from + MIDDLE_LONG * c / FIRST_COLUMNS }
@@ -626,8 +628,6 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val LINE = 0.0032f
         const val SHADE = 0.03f
         const val CALM_ORDER = 99
-                const val CALM_ROWS = 24
-        const val CALM_COLUMNS = 48
         // Whatever crosses goes behind the sheet and all that grows out of it: else a step would show at its edges.
         const val SOFT_ORDER = 100
         const val SECOND_ORDER = 101

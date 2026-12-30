@@ -335,6 +335,25 @@ class WayInTest {
         assertEquals(CocoonMotion.AHEAD, z, 1e-5f)
     }
 
+    /** Where the material leaves out back faces, a triangle turned away from the visitor leaves a hole in the paper. */
+    @Test
+    fun everyTriangleOfTheCalmShellFacesTheVisitor() {
+        val shell = CalmPaper.shape()
+        var seen = 0
+        for (i in 0 until shell.triangles) {
+            val (a, b, c) = shell.indices.subList(3 * i, 3 * i + 3).map { shell.positions[it] }
+            val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
+            val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
+            val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+            // At the two poles one triangle of each pair has no area and shows nothing.
+            if (nx * nx + ny * ny + nz * nz < 1e-10f) continue
+            seen++
+            // The shell is built about the visitor, at the mesh's own zero.
+            assertTrue("triangle $i faces away", nx * (a.x + b.x + c.x) + ny * (a.y + b.y + c.y) + nz * (a.z + b.z + c.z) < 0f)
+        }
+        assertEquals("the whole ball", 2 * CalmPaper.COLUMNS * (CalmPaper.ROWS - 1), seen)
+    }
+
     @Test
     fun sheetAndRibbonMeltFromFarAwayTowardTheMiddle() {
         val random = Random(TestSeed.value)
