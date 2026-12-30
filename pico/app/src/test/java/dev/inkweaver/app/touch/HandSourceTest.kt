@@ -58,4 +58,52 @@ class HandSourceTest {
         heal.reset()
         assertEquals(emptyList<Long>(), heal.run(random, now + 5_000, now + 5_900, found = false))
     }
+
+    /** A tracking service that fails at random: a start can throw once it has registered, a stop before it has let go. */
+    private class Service(private val random: Random) {
+        val registered = mutableSetOf<Int>()
+        var opened = 0
+        var failing = true
+
+        private fun fail() {
+            if (failing && random.nextBoolean()) throw if (random.nextBoolean()) IllegalStateException() else LinkageError()
+        }
+
+        val tracking = OneTracking(
+            open = { fail(); ++opened },
+            start = { fail(); registered += it; fail() },
+            stop = { fail(); registered -= it },
+        )
+    }
+
+    @Test
+    fun neverMoreThanOneTrackingIsRegisteredWhateverFails() {
+        val random = Random(TestSeed.value)
+        repeat(100) {
+            val service = Service(random)
+            val heal = PointerHeal()
+            var now = 0L
+            service.tracking.renew()
+            repeat(20) {
+                for (asked in heal.run(random, now, now + random.nextLong(1_000, 10_000), found = false)) {
+                    service.tracking.renew()
+                    assertTrue("${service.registered}", service.registered.size <= 1)
+                }
+                now += 10_000
+                // Pause and return.
+                if (service.tracking.close()) assertEquals(emptySet<Int>(), service.registered)
+                assertTrue("${service.registered}", service.registered.size <= 1)
+                heal.reset()
+                service.tracking.renew()
+                assertTrue("${service.registered}", service.registered.size <= 1)
+            }
+            // Once the service works again, the next try opens a fresh one and pause leaves none.
+            service.failing = false
+            val before = service.opened
+            service.tracking.renew()
+            assertEquals(setOf(before + 1), service.registered)
+            assertTrue(service.tracking.close())
+            assertEquals(emptySet<Int>(), service.registered)
+        }
+    }
 }

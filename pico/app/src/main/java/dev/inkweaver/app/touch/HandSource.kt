@@ -52,6 +52,45 @@ internal class PointerHeal {
     }
 }
 
+/**
+ * Holds at most one tracking. One that failed to stop, or failed while it started, can still be registered: it is kept
+ * until it has stopped, and no other one is opened before.
+ */
+internal class OneTracking<T : Any>(
+    private val open: () -> T?,
+    private val start: (T) -> Unit,
+    private val stop: (T) -> Unit,
+) {
+    var current: T? = null
+        private set
+
+    fun renew() {
+        if (!close()) return
+        attempt {
+            val opened = open() ?: return@attempt
+            current = opened
+            start(opened)
+        }
+    }
+
+    /** False when it did not stop and is still held. */
+    fun close(): Boolean {
+        val held = current ?: return true
+        val stopped = attempt { stop(held) }
+        if (stopped) current = null
+        return stopped
+    }
+
+    private inline fun attempt(action: () -> Unit): Boolean = try {
+        action()
+        true
+    } catch (_: RuntimeException) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+}
+
 /** Use from the stage thread. Read once per frame, after the stage is in Full Space. */
 internal class HandSource(private val activity: Activity) : AutoCloseable {
     private val left = HandPoseFilter(HandSide.LEFT)
@@ -60,12 +99,19 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
     private var active = false
     private var started = false
     private var lastData: HandTrackingData? = null
-    private var controllers: ControllerTrackingProvider? = null
+    private val controllers = OneTracking(
+        open = { ControllerTrackingProvider().takeIf { it.supportState != DataProvider.SupportState.DEVICE_NOT_SUPPORTED } },
+        start = { it.start() },
+        stop = { it.stop() },
+    )
+    private var sample: HandRay? = null
     private val heal = PointerHeal()
 
-    /** Where the pointer of a controller (in the emulator: the mouse) goes, the right one first; null without any. */
-    fun pointer(): HandRay? = try {
-        val data = controllers?.takeIf { it.state == DataProvider.State.STARTED }?.latestData
+    /** Where the pointer of a controller (in the emulator: the mouse) goes, the right one first; null without any. As of the last [frame]. */
+    fun pointer(): HandRay? = sample
+
+    private fun readPointer(): HandRay? = try {
+        val data = controllers.current?.takeIf { it.state == DataProvider.State.STARTED }?.latestData
         data?.right.ray() ?: data?.left.ray()
     } catch (_: RuntimeException) {
         null
@@ -77,7 +123,7 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
         if (active) return
         active = true
         heal.reset()
-        startControllers()
+        controllers.renew()
         try {
             val candidate = HandTrackingProvider()
             if (candidate.supportState == DataProvider.SupportState.DEVICE_NOT_SUPPORTED) return
@@ -93,10 +139,10 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
 
     fun frame(nowMs: Long = SystemClock.elapsedRealtime()): Hands {
         val hands = tracked(nowMs)
-        if (active && heal.due(hands.left != null || hands.right != null || pointer() != null, nowMs)) {
+        sample = readPointer()
+        if (active && heal.due(hands.left != null || hands.right != null || sample != null, nowMs)) {
             if (heal.tries == 1) Log.i(TAG, "no pointer, no hand: controller tracking opened anew")
-            stopControllers()
-            startControllers()
+            controllers.renew()
         }
         return hands
     }
@@ -133,30 +179,9 @@ internal class HandSource(private val activity: Activity) : AutoCloseable {
 
     override fun close() {
         active = false
-        stopControllers()
+        sample = null
+        controllers.close()
         stopHands()
-    }
-
-    private fun startControllers() {
-        try {
-            val opened = ControllerTrackingProvider()
-            if (opened.supportState == DataProvider.SupportState.DEVICE_NOT_SUPPORTED) return
-            controllers = opened
-            opened.start()
-        } catch (_: RuntimeException) {
-            controllers = null
-        } catch (_: LinkageError) {
-            controllers = null
-        }
-    }
-
-    private fun stopControllers() {
-        try {
-            controllers?.stop()
-        } catch (_: RuntimeException) {
-        } catch (_: LinkageError) {
-        }
-        controllers = null
     }
 
     /** Hands that fail take nothing of the pointer with them. */
