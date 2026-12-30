@@ -27,9 +27,29 @@ internal fun withCall(design: FormDesign, base: List<Choice>, heard: LifeVoice? 
     val word = callWord(design, heard) ?: return base.take(3)
     val call = base.find { it.step?.action == LifeAction.CALL }
     val callChoice = (call ?: Choice(word, step = LifeStep(LifeAction.CALL))).copy(word = word)
-    val others = base.filter { it.step?.action != LifeAction.CALL && it.word != word }
-    val room = if (others.size >= 3) others.dropLast(1) else others
-    return (room + callChoice).take(3)
+    val others = base.filter { it.step?.action != LifeAction.CALL }
+    val used = HashSet<String>()
+    used += word
+    val seated = ArrayList<Choice>()
+    val keptWord = ArrayList<Boolean>()
+    for (choice in others) {
+        val next = when {
+            choice.word !in used -> choice.word
+            else -> {
+                val cue = choice.step?.action?.cue()?.word ?: choice.rule?.cue()?.word
+                if (cue != null && cue !in used) cue else "$word again"
+            }
+        }
+        used += next
+        seated += if (next == choice.word) choice else choice.copy(word = next)
+        keptWord += next == choice.word
+    }
+    while (seated.size > 2) {
+        val drop = keptWord.indexOfLast { it }.let { if (it >= 0) it else seated.lastIndex }
+        seated.removeAt(drop)
+        keptWord.removeAt(drop)
+    }
+    return seated + callChoice
 }
 
 private fun callWord(design: FormDesign, heard: LifeVoice? = null): String? {

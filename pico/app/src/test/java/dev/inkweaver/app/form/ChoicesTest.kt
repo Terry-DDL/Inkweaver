@@ -260,7 +260,7 @@ class ChoicesTest {
         val design = withLife(LifePlan(voice = LifeVoice(VoiceFamily.ROAR)))
         val offered = withCall(design, listOf(Choice("Roar", step = LifeStep(LifeAction.SPIN))))
         assertTrue(offered.any { it.word == "Roar" && it.step?.action == LifeAction.CALL })
-        assertTrue(offered.none { it.step?.action == LifeAction.SPIN })
+        assertTrue(offered.any { it.word == "Spin" && it.step?.action == LifeAction.SPIN })
     }
 
     @Test
@@ -313,6 +313,24 @@ class ChoicesTest {
         val bleat = choicesOf(longLegs, canMove = true)
         assertTrue(bleat.any { it.word == "Bleat" && it.step?.action == LifeAction.CALL })
         assertTrue(bleat.none { it.word == "Grunt" })
+    }
+
+    @Test
+    fun anotherActionKeepsItsPlaceWhenItSharesTheCallWord() {
+        val design = withLife(LifePlan(voice = LifeVoice(VoiceFamily.ROAR)))
+        val offered = withCall(
+            design,
+            listOf(
+                Choice("Come closer", step = LifeStep(LifeAction.COME, far = 1.6f)),
+                Choice("Roar", step = LifeStep(LifeAction.SPIN)),
+                Choice("Shine", step = LifeStep(LifeAction.GLOW)),
+            ),
+        )
+        assertTrue(offered.any { it.word == "Roar" && it.step?.action == LifeAction.CALL })
+        assertTrue(offered.any { it.step?.action == LifeAction.SPIN })
+        assertTrue(offered.size <= 3)
+        assertEquals(offered.size, offered.map { it.word }.distinct().size)
+        assertTrue(offered.all { it.word.matches(Regex("[A-Z][a-z]+( [a-z]+)?")) })
     }
 
     private fun stoutParts(): List<Part> = listOf(
