@@ -712,9 +712,10 @@ internal class MountedWorld(
         val things = ArrayList<HandThing>()
         subjectBox?.takeIf { subjectChoices.isNotEmpty() }?.let { b ->
             val moves = creatureMoves && life != null
+            val flown = if (moves) life?.airBox() else null
             things += HandThing(
                 this,
-                corners(
+                flown?.let { corners(it[0], it[1] + lift, it[2], it[3], it[4] + lift, it[5]) } ?: corners(
                     b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ,
                     (if (moves) life!!.offsetX else 0f) + (thing?.x ?: 0f),
                     (if (moves) life!!.offsetY else 0f) + (thing?.y ?: 0f) + lift,

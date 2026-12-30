@@ -312,12 +312,8 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         if (lx * lx + ly * ly + lz * lz >= step * step) push(x, y, z)
     }
 
-    /**
-     * Its signs are out: it slows to a stop and hovers there, the wings going on. Where it looks far past whoever is
-     * there ([px] null for nobody), all of it turns gently about its middle, [back] metres behind the head, until it
-     * shows them its face a little from the side.
-     */
-    fun hover(dt: Float, px: Float?, pz: Float, back: Float) {
+    /** Its signs are out: it slows to a stop and hovers there, its body as it lies and its wings going on. */
+    fun hover(dt: Float) {
         if (dt <= 0f) return
         clock += dt
         speed += (-speed).coerceIn(-2f * dt, 2f * dt)
@@ -327,20 +323,6 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         val my = HOVER_BOB * cos(clock * HOVER_PACE) * HOVER_PACE * dt
         x += mx; y += my; z += mz
         for (i in 0 until TRAIL) { trail[i * 3] += mx; trail[i * 3 + 1] += my; trail[i * 3 + 2] += mz }
-        if (px == null) return
-        val cx = x - cos(heading) * back; val cz = z - sin(heading) * back
-        val off = CreatureLife.wrapAngle(atan2(pz - cz, px - cx) - heading)
-        val turn = (off - off.coerceIn(-HOVER_ASIDE, HOVER_ASIDE)).coerceIn(-HOVER_TURN * dt, HOVER_TURN * dt)
-        if (turn == 0f) return
-        val c = cos(turn); val s = sin(turn)
-        heading = CreatureLife.wrapAngle(heading + turn)
-        val hx = x - cx; val hz = z - cz
-        x = cx + hx * c - hz * s; z = cz + hx * s + hz * c
-        for (i in 0 until TRAIL) {
-            val tx = trail[i * 3] - cx; val tz = trail[i * 3 + 2] - cz
-            trail[i * 3] = cx + tx * c - tz * s
-            trail[i * 3 + 2] = cz + tx * s + tz * c
-        }
     }
 
     private fun setRoute(x: Float, z: Float, dx: Float, dz: Float) {
@@ -481,8 +463,6 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         private const val WAVE_HZ = 0.4f
         private const val HOVER_BOB = 0.02f
         private const val HOVER_PACE = 2f
-        private const val HOVER_ASIDE = 0.7f
-        private const val HOVER_TURN = 0.6f
         /** A second: how fast a hovering body settles. */
         private const val SETTLE = 1f
     }

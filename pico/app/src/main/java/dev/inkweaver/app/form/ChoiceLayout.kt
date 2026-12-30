@@ -141,7 +141,8 @@ internal object ChoiceSignLayout {
             val a = signDot(v, ahead)
             return v + ahead * (a * cos(tip) - v.y * sin(tip) - a) + SignV(0f, a * sin(tip) + v.y * cos(tip) - v.y, 0f)
         }
-        val level = laid(words, eye + ahead * signLen(to), halfWidth, eye, perEm, over.coerceIn(0f, MOST_OVER), ::tipped, keepOut)
+        val upRoom = UP_DEGREES * PI.toFloat() / 180f - tip.coerceAtLeast(0f)
+        val level = laid(words, eye + ahead * signLen(to), halfWidth, eye, perEm, over.coerceIn(0f, MOST_OVER), upRoom, ::tipped, keepOut)
         fun turned(p: SignV) = eye + tipped(p - eye)
         return SignLayout(
             level.places.map { it.copy(center = turned(it.center), right = tipped(it.right), up = tipped(it.up), normal = tipped(it.normal)) },
@@ -153,7 +154,7 @@ internal object ChoiceSignLayout {
 
     private fun laid(
         words: List<String>, top: SignV, halfWidth: Float, eye: SignV, perEm: (String) -> Float,
-        over: Float, tipped: (SignV) -> SignV, keepOut: List<Pair<SignV, Float>>,
+        over: Float, upRoom: Float, tipped: (SignV) -> SignV, keepOut: List<Pair<SignV, Float>>,
     ): SignLayout {
         val shown = words.take(3).filter { it.isNotEmpty() }
         if (shown.isEmpty() || halfWidth.isNaN()) return SignLayout(emptyList(), emptyList(), 0f, SignV(0f, 0f, 1f))
@@ -180,8 +181,8 @@ internal object ChoiceSignLayout {
             val depth = if (look.reach < 1e-3f) 1f else (h / look.reach).coerceIn(0.05f, 1f)
             val width = halfWidth.coerceAtLeast(0f) * depth
             val above = eye.y + h * kotlin.math.tan(over) + stack + g * MARGIN
-            // Never so low that a sign would have to lie on the thing.
-            val highest = maxOf(eye.y + h * tanDeg(UP_DEGREES) - g * 0.5f, above + 2f * g)
+            // Under what is high overhead they stay lower, yet never so low that a sign would have to lie on the thing.
+            val highest = maxOf(eye.y + h * kotlin.math.tan(upRoom) - g * 0.5f, above + g)
             val maxX = (h * tanDeg(SIDE_DEGREES) - halves.max()).coerceAtLeast(0f)
             val outer = if (n == 3) max(halves[0], halves[2]) else halves.max()
             val beside = width + outer + g * MARGIN
