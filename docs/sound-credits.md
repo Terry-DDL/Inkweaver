@@ -69,7 +69,7 @@ test above still passes.
 | `audio/creature_3.wav` | A friendly two-syllable hum | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/voice_cat.wav` | Little meow of a cat #11 | Joseph SARDIN | [bigsoundbank.com/s1481](https://bigsoundbank.com/little-meow-of-a-cat-11-s1481.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-07-30) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/voice_dog.wav` | single bark - small to medium dog | haulaway | [freesound.org/s/630648](https://freesound.org/people/haulaway/sounds/630648/) | CC0 1.0 | 2026-12-23 (uploaded 2022-04-27) | cut, mono 48 kHz, faded, level changed (lifted), rumble and hiss removed, ends softened (refine.py) |
-| `audio/voice_bird.wav` | bird chirps short.mp3 | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | cut, mono 48 kHz, faded, level changed (lifted), rumble and hiss removed, ends softened (refine.py) |
+| `audio/voice_bird.wav` | bird chirps short.mp3 | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | cut, mono 48 kHz, faded, level changed (lifted), rumble and hiss removed, ends softened (refine.py); level raised 2026-12-30 |
 | `audio/voice_horse.wav` | Horse neighing #5 | Joseph SARDIN | [bigsoundbank.com/s1542](https://bigsoundbank.com/horse-neighing-5-s1542.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-08-10) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/voice_cow.wav` | Moo 3 - Moo Moo the Cow | manofham | [freesound.org/s/700380](https://freesound.org/people/manofham/sounds/700380/) | CC0 1.0 | 2026-12-23 (uploaded 2023-08-25) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/chimes.wav` | Far lantern bells, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated at 16 kHz |
@@ -97,14 +97,18 @@ test above still passes.
 | `audio/far_bird_1.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
 | `audio/far_bird_2.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
 | `audio/far_bird_3.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
-| `audio/voice_roar_1.wav` | A roar, softened | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_roar_2.wav` | A roar, softened | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_growl_1.wav` | A low growl | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_growl_2.wav` | A low growl | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_hiss_1.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_hiss_2.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_squeak_1.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/voice_squeak_2.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_roar_1.wav` | Lion loud | Bidone | [freesound.org/s/69570](https://freesound.org/people/Bidone/sounds/69570/) | CC0 1.0 | 2026-12-30 | one roar cut, mono 24 kHz, faded, level set |
+| `audio/voice_roar_2.wav` | Tiger Roar | lauramellis | [freesound.org/s/263115](https://freesound.org/people/lauramellis/sounds/263115/) | CC0 1.0 | 2026-12-30 | played down in pitch, low body under it, mono 24 kHz, faded, level set |
+| `audio/voice_song_1.wav` | Humpback whale song 2 | National Park Service, Glacier Bay | [archive.org/details/HumpbackWhalesSongsSoundsVocalizations](https://archive.org/details/HumpbackWhalesSongsSoundsVocalizations) | Public domain | 2026-12-30 | one low phrase, denoised, mono 24 kHz, faded, level set |
+| `audio/voice_grunt_1.wav` | Pig grunts, snorts, breathing, Hackney City Farm | tompallant | [freesound.org/s/257858](https://freesound.org/people/tompallant/sounds/257858/) | CC0 1.0 | 2026-12-30 | one grunt cut, mono 24 kHz, faded, level set |
+| `audio/voice_growl_1.wav` | Growling cat #1 | Joseph SARDIN | [bigsoundbank.com/s1885](https://bigsoundbank.com/growling-cat-1-s1885.html) | CC0 1.0 | 2026-12-30 (uploaded 2020-06-15) | cut, mono 24 kHz, faded, level changed |
+| `audio/voice_growl_2.wav` | Growling cat #2 | Joseph SARDIN | [bigsoundbank.com/s1886](https://bigsoundbank.com/growling-cat-2-s1886.html) | CC0 1.0 | 2026-12-30 (uploaded 2020-06-15) | cut under 3 s, mono 24 kHz, faded, level changed |
+| `audio/voice_hiss_1.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated; level raised 2026-12-30 |
+| `audio/voice_hiss_2.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated; level raised 2026-12-30 |
+| `audio/voice_squeak_1.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated; level raised 2026-12-30 |
+| `audio/voice_squeak_2.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated; level raised 2026-12-30 |
+| `audio/voice_bleat_1.wav` | Sheep #1 | Joseph SARDIN | [bigsoundbank.com/s2343](https://bigsoundbank.com/sheep-1-s2343.html) | CC0 1.0 | 2026-12-30 (uploaded 2021-03-27) | cut, mono 24 kHz, faded, level changed |
+| `audio/voice_croak_1.wav` | One frog | Joseph SARDIN | [bigsoundbank.com/s0819](https://bigsoundbank.com/one-frog-s0819.html) | CC0 1.0 | 2026-12-30 (uploaded 2014-07-19) | one croak cut, mono 24 kHz, faded, level changed |
 | `audio/fx_soft_1.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_2.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_3.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |

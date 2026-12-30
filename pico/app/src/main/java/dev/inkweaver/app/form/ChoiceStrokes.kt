@@ -19,7 +19,14 @@ internal data class ChoiceStroke(
 internal object ChoiceStrokes {
     private val table: Map<String, List<ChoiceStroke>> = build()
 
-    fun of(word: String): List<ChoiceStroke>? = table[word]
+    /** A word with no sign of its own is a call ("Meow", "Croak"): three rings of sound stand for any of them. */
+    private val sound = listOf(
+        ChoiceStroke(floatArrayOf(-0.45f, 0.2f, -0.28f, 0.0f, -0.45f, -0.2f), 0.08f, 0.14f, 0.08f),
+        ChoiceStroke(floatArrayOf(-0.1f, 0.44f, 0.18f, 0.0f, -0.1f, -0.44f), 0.07f, 0.13f, 0.07f),
+        ChoiceStroke(floatArrayOf(0.26f, 0.68f, 0.66f, 0.0f, 0.26f, -0.68f), 0.06f, 0.12f, 0.06f),
+    )
+
+    fun of(word: String): List<ChoiceStroke>? = table[word] ?: sound
 
     val words: Set<String> get() = table.keys
 

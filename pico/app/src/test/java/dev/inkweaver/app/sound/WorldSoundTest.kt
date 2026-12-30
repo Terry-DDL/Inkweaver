@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
@@ -276,6 +277,130 @@ class WorldSoundTest {
         assertEquals(0, sound.openMotionCount)
         sound.release()
         fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aLivingCallIsCountedOnceInsideSevenMetres() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+
+        sound.playSubjectVoice(LifeVoice(VoiceFamily.ROAR), 1f, 1f, Vec3(1f, 0f, 0f))
+        val entity = fake.entities.last { it.name.contains("voice_roar") }
+        assertEquals(1f, entity.volume, 0.001f)
+        assertEquals(SoundTuning.CALL_SOUND_RADIUS, entity.radius, 0.001f)
+        val ctrl = fake.controllers.last { it.label.startsWith("ev_voice_roar") }
+        val line = fake.infos.last { it.contains("voice_roar") }
+        val logged = Regex("vol=([0-9.]+)").find(line)!!.groupValues[1].toFloat()
+        assertEquals(ctrl.volume, logged, 0.02f)
+
+        sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.4f, 1f), Vec3(0f, 0f, 0f))
+        val chime = fake.entities.last { it.name.contains("chime") }
+        assertEquals(0.4f, chime.volume, 0.001f)
+        assertEquals(0f, chime.radius, 0.001f)
+        sound.release()
+    }
+
+    @Test
+    fun aCallIsNotCutBeforeItsEndAtTheSlowestSpeed() {
+        val events = SoundEvent.entries.filter { it.name.startsWith("VOICE_") }
+            .sortedByDescending { longestVoiceSeconds(it) }
+        for (event in events) {
+            val file = longestVoiceSeconds(event)
+            val speed = SoundTuning.PITCH_MIN
+            val fake = FakeSoundBackend()
+            val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+            sound.preloadNow()
+            sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+            sound.onBloom()
+            fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+            sound.playMotionSound(SoundCue(event, 0.5f, speed), Vec3(0f, 0f, 0f), voice = true)
+            val openAt = file / speed - 0.05f
+            var t = 0f
+            while (t + 0.05f < openAt) {
+                sound.tick(0.05f)
+                t += 0.05f
+            }
+            sound.tick(openAt - t)
+            assertTrue("$event still open at $openAt (file $file)", sound.openMotionCount > 0)
+            if (file / speed + 0.15f > 1.2f) {
+                sound.tick(0.25f)
+                assertEquals("$event closed after its end", 0, sound.openMotionCount)
+            }
+            sound.release()
+        }
+    }
+
+    @Test
+    fun aLongerReportedDurationHoldsTheVoicePastTheTable() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+        fake.voiceDurationMs = 2_000L
+        sound.playMotionSound(SoundCue(SoundEvent.VOICE_GRUNT, 0.5f, 1f), Vec3(0f, 0f, 0f), voice = true)
+        sound.tick(1.4f)
+        assertTrue(sound.openMotionCount > 0)
+        sound.tick(0.9f)
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+    }
+
+    @Test
+    fun aSlowGrowlStaysWhenEveryPlayerIsTaken() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5), newWayIn = false)
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+
+        sound.playMotionSound(SoundCue(SoundEvent.VOICE_GROWL, 0.5f, SoundTuning.PITCH_MIN), Vec3(0f, 0f, 0f), voice = true)
+        val growl = fake.controllers.last { it.label.contains("voice_growl") }
+        growl.isPlaying = false
+        var added = 0
+        while (sound.activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS && added < 16) {
+            sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(1f, 0f, 0f))
+            added++
+        }
+        assertTrue("players ${sound.activePlayerCount}", sound.activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS)
+        sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(2f, 0f, 0f))
+        assertEquals(0, growl.stopCount)
+        sound.tick(0.05f)
+        assertEquals(0, growl.stopCount)
+        assertTrue(sound.openMotionCount > 0)
+        sound.release()
+    }
+
+    /** Longest variant of [event], from the file header. Not from the player under test. */
+    private fun longestVoiceSeconds(event: SoundEvent): Float {
+        var best = 0f
+        for (path in event.files) {
+            val bytes = File("src/main/assets/$path").readBytes()
+            fun u16(o: Int) = (bytes[o].toInt() and 0xff) or ((bytes[o + 1].toInt() and 0xff) shl 8)
+            fun u32(o: Int) = u16(o).toLong() or (u16(o + 2).toLong() shl 16)
+            var p = 12
+            var rate = 24000
+            var data = 0
+            while (p + 8 <= bytes.size) {
+                val id = String(bytes, p, 4)
+                val size = u32(p + 4).toInt()
+                val body = p + 8
+                when (id) {
+                    "fmt " -> rate = u32(body + 4).toInt()
+                    "data" -> data = size
+                }
+                p = body + size + (size and 1)
+            }
+            val seconds = (data / 2f) / rate
+            if (seconds > best) best = seconds
+        }
+        return best
     }
 
     @Test
@@ -1034,8 +1159,14 @@ class WorldSoundTest {
             }
         var positionMs = 0L
         override val playbackPositionMs: Long get() = positionMs
+        /** Set from the backend before play when a test needs a finite file length. */
+        var reportedDurationMs: Long = -1
         /** As long as the file it stands for. */
-        override val durationMs: Long get() = if ("gold_thread" in label) 120_200L else 64_000L
+        override val durationMs: Long get() = when {
+            reportedDurationMs >= 0 -> reportedDurationMs
+            "gold_thread" in label -> 120_200L
+            else -> 64_000L
+        }
 
         fun advance(ms: Long) {
             if (!isPlaying || !label.startsWith("mus_")) return
@@ -1071,8 +1202,10 @@ class WorldSoundTest {
         private val onPrepare: (SoundAssetHandle, FakeEntity) -> FakeController?,
     ) : SoundEntityHandle {
         var destroyCount = 0
+        var radius = 0f
         override fun setPosition(pos: Vec3) { this.pos = pos }
         override fun setComponentVolume(volume: Float) { this.volume = volume }
+        override fun setSoundRadius(metres: Float) { radius = metres }
         override fun prepare(asset: SoundAssetHandle): SoundControllerHandle? = onPrepare(asset, this)
         val prepared = ArrayList<FakeAsset>()
         override fun destroy() {
@@ -1088,6 +1221,8 @@ class WorldSoundTest {
     ) : SoundBackend {
         var rejectedLabel: String? = null
         var rejectedPrepares = 0
+        /** Copied onto each controller as it is prepared. Below zero keeps the stand-in length. */
+        var voiceDurationMs: Long = -1
         val assets = ArrayList<FakeAsset>()
         val controllers = ArrayList<FakeController>()
         val entities = ArrayList<FakeEntity>()
@@ -1121,7 +1256,10 @@ class WorldSoundTest {
             val file = asset as FakeAsset
             if (file.released || file.closeCount > 0) return null
             entity.prepared += file
-            return FakeController(asset.label, entity).also { controllers += it }
+            return FakeController(asset.label, entity).also {
+                it.reportedDurationMs = voiceDurationMs
+                controllers += it
+            }
         }
 
         override fun logInfo(message: String) { infos += message }

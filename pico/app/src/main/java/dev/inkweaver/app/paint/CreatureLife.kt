@@ -25,6 +25,9 @@ import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.sound.MountedVoice
+import dev.inkweaver.app.sound.SoundCue
+import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.SoundTuning
 import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.touch.Character
@@ -93,7 +96,7 @@ internal class CreatureLife(
     val material: SubjectMaterial = SubjectMaterial.SOFT,
     val ground: Ground = Ground.GRASS,
     val setting: Setting? = Setting.LAND,
-    legCount: Int = 0,
+    private val legCount: Int = 0,
     /** Whether it may move and turn of itself; a house does not. */
     val alive: Boolean = true,
     can: LifeCan? = null,
@@ -109,6 +112,12 @@ internal class CreatureLife(
     manners: Manners = Manners(),
     /** So long that head-on it would be a knot: it rests with its body across. */
     standsAcross: Boolean = false,
+    /** An animal or other being, not a thing that moves: see [living]. */
+    private val living: Boolean = false,
+    private val wingedBody: Boolean = false,
+    /** Body thickness against length, and the longest leg against that length. Both come from the drawing at mounting. */
+    private val thickOverLength: Float = 0f,
+    private val legOverLength: Float = Float.POSITIVE_INFINITY,
 ) {
     constructor(
         design: FormDesign,
@@ -145,6 +154,10 @@ internal class CreatureLife(
         ),
         // Only one drawn from the side has a side to stand across with.
         standsAcross = abs(cos(frontAngle)) > 0.7f && BodyFront.long(design, frontAngle, if (legCount == 0) LEGLESS_ACROSS else ACROSS),
+        living = living(design),
+        wingedBody = hasWings(design) || design.nature.gait == Gait.FLY,
+        thickOverLength = VoiceSounds.proportions(design.parts).thickOverLength,
+        legOverLength = VoiceSounds.proportions(design.parts).legOverLength,
     )
 
     /** The obstacles as seen from its home. */
@@ -443,6 +456,7 @@ internal class CreatureLife(
     private var lastHeadX = FAR
     private var lastHeadZ = 0f
     private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+    private var openedHeard = false
     private var wasNear = false
     private var touchCallPending = false
     private var lastTouchEvent: Any? = null
@@ -451,7 +465,18 @@ internal class CreatureLife(
     /** What the answer says this body is able to do (IW-50). */
     val can get() = player.can
     val mood: String get() = plan.mood
-    val voice: LifeVoice get() = plan.voice
+    /** Chosen once, when the being is mounted. Sign, mouth, sound and roar strength read this and do not choose again. */
+    val call: MountedVoice = VoiceSounds.mount(
+        plan.voice,
+        plan.size,
+        legCount,
+        wingedBody || flyer,
+        setting == Setting.WATER || setting == Setting.UNDERWATER,
+        living,
+        thickOverLength,
+        legOverLength,
+    )
+    val voice: LifeVoice get() = call.voice
     val size: Float get() = plan.size
     val canMove: Boolean get() = plan.moves || plan.motion != null || (alive && plan.stature != null)
 
@@ -500,13 +525,20 @@ internal class CreatureLife(
     val nearEdge: Float get() = player.nearEdge
     val noticeEdge: Float get() = player.noticeEdge
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
-    var lastCallGainScale = 1f; private set
+    var lastCallGainScale: Float
+        get() = call.gain
+        private set(value) { call.gain = value }
     /** Live mouth openness in `0..1` driven by calls from [Mind], touch, and [VoiceSounds] (IW-99d). */
     var mouthOpen = 0f; private set
-    private var callElapsedSec = -1f
-    private var callDurationSec = 0f
-    private var callStrength = 0f
-    private var callPulses = 1
+
+    /** One curve still running. A new call adds its own; it does not clear the ones already open. */
+    private class RunningMouth(
+        var elapsed: Float,
+        val duration: Float,
+        val pulses: Int,
+        val strength: Float,
+    )
+    private val runningMouths = ArrayList<RunningMouth>(4)
 
     private var untoldTouches = 0
     private var toldSec = Float.NaN
@@ -630,10 +662,7 @@ internal class CreatureLife(
         lastTouchEvent = null
         lastCallGainScale = 1f
         mouthOpen = 0f
-        callElapsedSec = -1f
-        callDurationSec = 0f
-        callStrength = 0f
-        callPulses = 1
+        runningMouths.clear()
     }
 
     /** The way its feet step, against its nose. */
@@ -829,8 +858,8 @@ internal class CreatureLife(
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
         }
 
-        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely.
-        val hasVoice = plan.voice.family != VoiceFamily.NONE
+        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely. A living being also calls as it appears.
+        val hasVoice = !call.silent
         var called = false
         if (touchCallPending || player.callNow) {
             touchCallPending = false
@@ -856,60 +885,115 @@ internal class CreatureLife(
                 }
             }
         }
+        if (shown && !openedHeard) {
+            openedHeard = true
+            if (call.offersItself && !called) {
+                lastCallGainScale = 1f
+                called = true
+                idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+            }
+        }
         if (called) beginMouthCall(lastCallGainScale)
         advanceMouthCall(dt)
         return called
     }
 
+    /**
+     * One rule. Each call keeps the curve it asked for, and the trunk's curve when that differs. A frame's mouth is
+     * the larger of the curves still open. Nothing is thrown away, and nothing is keyed to one family or one moment.
+     */
     private fun beginMouthCall(gainScale: Float) {
-        val cue = VoiceSounds.callCue(plan.voice, plan.size, gainScale)
-        val speed = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
-        val (baseSec, pulses) = when (plan.voice.family) {
-            VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
-            VoiceFamily.BARK -> 0.46f to 2
-            VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
-            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
-            else -> 0.58f to 1
-        }
+        fun speedOf(cue: SoundCue?) = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
+        fun lasting(baseSec: Float, speed: Float) = (baseSec / speed).coerceIn(0.32f, 1.35f)
         val mindBoost = when {
             player.mind.rushed -> 1.15f
             player.mind.character == Character.BOLD -> 1.08f
             player.mind.character == Character.SHY -> 0.84f
             else -> 1.0f
         }
-        callDurationSec = (baseSec / speed).coerceIn(0.32f, 1.35f)
-        callStrength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
-        callPulses = pulses
-        callElapsedSec = 0f
+        val strength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
+        val askedCue = VoiceSounds.callCue(call, plan.size, gainScale)
+        val (askBase, askPulses) = askedBeats(askedCue?.event)
+        val askDur = lasting(askBase, speedOf(askedCue))
+        hear(askDur, askPulses, strength)
+        val trunkCue = trunkEvent(plan.voice.family)?.let { VoiceSounds.callCue(plan.voice, plan.size, gainScale) }
+        val (trunkBase, trunkPulses) = trunkBeats(plan.voice.family)
+        val trunkDur = lasting(trunkBase, speedOf(trunkCue))
+        if (trunkDur != askDur || trunkPulses != askPulses) hear(trunkDur, trunkPulses, strength)
+    }
+
+    private fun hear(duration: Float, pulses: Int, strength: Float) {
+        if (duration <= 0f) return
+        runningMouths.add(RunningMouth(0f, duration, pulses, strength))
     }
 
     private fun advanceMouthCall(dt: Float) {
-        if (callElapsedSec < 0f || callDurationSec <= 0f) {
-            mouthOpen = 0f
-            return
+        var open = 0f
+        var i = runningMouths.lastIndex
+        while (i >= 0) {
+            val m = runningMouths[i]
+            m.elapsed += dt
+            if (m.elapsed >= m.duration) runningMouths.removeAt(i)
+            else open = max(open, openness(m))
+            i--
         }
-        callElapsedSec += dt
-        if (callElapsedSec >= callDurationSec) {
-            callElapsedSec = -1f
-            mouthOpen = 0f
-            return
-        }
-        val u = (callElapsedSec / callDurationSec).coerceIn(0f, 1f)
-        val attack = ((u / 0.14f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        mouthOpen = open.coerceIn(0f, 1f)
+    }
+
+    private fun openness(m: RunningMouth): Float {
+        val u = (m.elapsed / m.duration).coerceIn(0f, 1f)
+        val attack = ((u / CALL_ATTACK).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
         val release = (((1f - u) / 0.22f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
-        val carrier = if (callPulses == 2) {
-            // Two crisp vocal syllables in a single call envelope.
-            0.52f + 0.48f * kotlin.math.abs(sin(u * 2f * PI.toFloat()))
+        val carrier = if (m.pulses == 2) {
+            0.52f + 0.48f * abs(sin(u * 2f * PI.toFloat()))
         } else {
             0.82f + 0.18f * sin(u * PI.toFloat())
         }
-        mouthOpen = (attack * release * carrier * callStrength).coerceIn(0f, 1f)
+        return attack * release * carrier * m.strength
+    }
+
+    private fun trunkBeats(family: VoiceFamily): Pair<Float, Int> = when (family) {
+        VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
+        VoiceFamily.BARK -> 0.46f to 2
+        VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
+        VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
+        else -> PLAIN_CALL_SEC to 1
+    }
+
+    private fun askedBeats(event: SoundEvent?): Pair<Float, Int> = when (event) {
+        SoundEvent.VOICE_BIRD, SoundEvent.VOICE_SQUEAK, SoundEvent.VOICE_CROAK -> 0.50f to 2
+        SoundEvent.VOICE_BLEAT, SoundEvent.VOICE_DOG -> 0.46f to 2
+        SoundEvent.VOICE_CAT, SoundEvent.VOICE_HISS, SoundEvent.VOICE_HORSE -> 0.72f to 1
+        SoundEvent.VOICE_ROAR, SoundEvent.VOICE_GROWL, SoundEvent.VOICE_COW -> 0.94f to 1
+        else -> PLAIN_CALL_SEC to 1
+    }
+
+    /** Families the trunk gave a sound. Any other keeps the plain pace, as that trunk did when it had no cue. */
+    private fun trunkEvent(family: VoiceFamily): SoundEvent? = when (family) {
+        VoiceFamily.MEOW -> SoundEvent.VOICE_CAT
+        VoiceFamily.BARK -> SoundEvent.VOICE_DOG
+        VoiceFamily.CHIRP -> SoundEvent.VOICE_BIRD
+        VoiceFamily.NEIGH -> SoundEvent.VOICE_HORSE
+        VoiceFamily.MOO -> SoundEvent.VOICE_COW
+        VoiceFamily.ROAR -> SoundEvent.VOICE_ROAR
+        VoiceFamily.GROWL -> SoundEvent.VOICE_GROWL
+        VoiceFamily.HISS -> SoundEvent.VOICE_HISS
+        VoiceFamily.SQUEAK -> SoundEvent.VOICE_SQUEAK
+        VoiceFamily.BELL -> SoundEvent.CHIME
+        VoiceFamily.WOOD -> SoundEvent.FX_WOOD
+        VoiceFamily.STRING -> SoundEvent.GUQIN_PLUCK
+        VoiceFamily.WATER -> SoundEvent.BUBBLE
+        VoiceFamily.WIND -> SoundEvent.FX_WHOOSH
+        else -> null
     }
 
     companion object {
         /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
         const val STROKE_NEAR = 0.3f
+        /** The mouth of a call with no family of its own, in seconds, and the part of a call in which it opens. */
+        private const val PLAIN_CALL_SEC = 0.58f
+        private const val CALL_ATTACK = 0.14f
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f
@@ -1005,6 +1089,12 @@ internal class CreatureLife(
          */
         fun rigid(design: FormDesign): Boolean = design.kind == DesignKind.OBJECT ||
             design.kind == DesignKind.ABSTRACT && BodyFront.faceAngle(design) == null
+
+        /**
+         * The one place that says what is living. The answer judges what was drawn: a creature is a being with an animal
+         * call. Everything else, also one that moves (a fountain, a bell, a kite), keeps the sound it was given.
+         */
+        fun living(design: FormDesign): Boolean = design.kind == DesignKind.CREATURE
 
         /** A creature or ink spirit, or anything the answer says walks, swims, flies or rolls. */
         fun isAlive(design: FormDesign): Boolean =

@@ -19,6 +19,7 @@ enum class LifeAction {
 /** Kind of sound (not an animal) carried by `life.voice` (IW-33). */
 enum class VoiceFamily {
     MEOW, BARK, CHIRP, NEIGH, MOO, ROAR, GROWL, HISS, SQUEAK,
+    GRUNT, BLEAT, CROAK, SONG,
     BELL, WOOD, STRING, WATER, WIND, NONE,
 }
 
@@ -290,6 +291,10 @@ data class LifeTemper(val fear: Float = 0.3f, val curiosity: Float = 0.5f, val a
 data class LifeVoice(
     val family: VoiceFamily = VoiceFamily.NONE,
     val pitch: Float = 0f,
+    /** Drawn legs, or -1 when the family is already the call. */
+    val legs: Int = -1,
+    val winged: Boolean = false,
+    val water: Boolean = false,
 )
 
 /**
