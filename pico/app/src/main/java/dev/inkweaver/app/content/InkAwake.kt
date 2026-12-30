@@ -29,6 +29,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
@@ -46,6 +47,8 @@ internal data class AwakeTime(
     /** Goes to nothing on the short way back. */
     val returnFade: Float = 1f,
     val returning: Boolean = false,
+    /** Seconds since the AI's answer came; zero while there is none. */
+    val answerSec: Float = 0f,
 )
 
 /**
@@ -93,7 +96,7 @@ internal object InkAwake {
     fun threadShown(time: AwakeTime): Float = share(time) * backLeft(time) * (1f - smooth(0.7f, 2.2f, time.revealSec))
 
     /** The colour the far parts take when the answer is there. */
-    fun breath(time: AwakeTime): Float = smooth(0f, 0.8f, time.revealSec)
+    fun breath(time: AwakeTime): Float = smooth(0f, 1.5f, maxOf(time.answerSec, time.revealSec))
 
     /** How large the drawing is, [homeShare] of the way back to the sheet. */
     fun size(s: Float, homeShare: Float): Float {
@@ -195,6 +198,9 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private val midX: Float
     private val midY: Float
     val sources: List<InkAwake.Source>
+    /** Of each place what never changes: how far along its stroke it lies, and how full it can become. */
+    private val along: Array<FloatArray>
+    private val body: Array<FloatArray>
     val line: AwakeBuffer
     val threads: AwakeBuffer
 
@@ -214,6 +220,21 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         midX = if (strokes.isEmpty()) 0f else (x0 + x1) * 0.5f
         midY = if (strokes.isEmpty()) 0f else (y0 + y1) * 0.5f
         sources = InkAwake.sources(strokes)
+        along = Array(strokes.size) { i ->
+            val stroke = strokes[i]
+            val at = FloatArray(stroke.x.size)
+            for (p in 1 until at.size) at[p] = at[p - 1] + hypot(stroke.x[p] - stroke.x[p - 1], stroke.y[p] - stroke.y[p - 1])
+            at
+        }
+        body = Array(strokes.size) { i ->
+            val long = along[i].last()
+            FloatArray(along[i].size) { p ->
+                val a = along[i][p]
+                val end = minOf(a, long - a).coerceAtLeast(0f)
+                val uneven = 1f + 0.3f * sin(a * 19f + i * 2f) * sin(a * 8.7f + 1f) + 0.13f * sin(a * 48f + i)
+                0.28f * uneven * (0.45f + 0.55f * InkAwake.smooth(0f, 0.03f, end)) - 0.1f
+            }
+        }
         line = lineBuffer()
         threads = threadBuffer(sources.size)
     }
@@ -262,13 +283,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     }
 
     /** Half the width of the ink at place [p] of stroke [i], full of ink or not. */
-    private fun radius(i: Int, p: Int, along: Float, ofStroke: Float, s: Float): Float {
-        val stroke = strokes[i]
-        val end = minOf(along, ofStroke - along).coerceAtLeast(0f)
-        val uneven = 1f + 0.3f * sin(along * 19f + i * 2f) * sin(along * 8.7f + 1f) + 0.13f * sin(along * 48f + i)
-        val fill = InkAwake.filled(alongStart[i] + along, whole, s)
-        return stroke.r[p] * (1f + fill * (0.62f * uneven * (0.45f + 0.55f * InkAwake.smooth(0f, 0.03f, end)) - 0.12f))
-    }
+    private fun radius(i: Int, p: Int, s: Float): Float =
+        strokes[i].r[p] * (0.9f + InkAwake.filled(alongStart[i] + along[i][p], whole, s) * body[i][p])
 
     private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, away: Float) {
         var v = 0
@@ -277,7 +293,6 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val color = FloatArray(3)
         for ((i, stroke) in strokes.withIndex()) {
             val n = stroke.x.size
-            val ofStroke = lengthOf(stroke)
             fun px(p: Int): Float = cx + (stroke.x[p] - midX) * size
             fun py(p: Int): Float = cy + (stroke.y[p] - midY) * size
             fun put(x: Float, y: Float, u: Float, across: Float, alpha: Float) {
@@ -292,29 +307,27 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             }
             if (n == 1) {
                 tone(0)
-                val r = radius(i, 0, 0f, 0f, s) * size / CORE
+                val r = radius(i, 0, s) * size / CORE
                 val x = px(0); val y = py(0)
                 put(x, y, 0.5f, 0.5f, DARK)
                 for (k in 0 until DROP) {
                     val a = 2f * PI.toFloat() * k / DROP
-                    put(x + cos(a) * r, y + sin(a) * r, 0.5f + 0.2f * cos(a), 0.02f + 0.96f * (k % 2), DARK)
+                    put(x + cos(a) * r, y + sin(a) * r, 0.5f + 0.2f * cos(a), 0f, DARK)
                 }
                 continue
             }
-            var along = 0f
             var nx = 0f; var ny = 1f
             for (place in 0 until n + 2) {
                 val p = (place - 1).coerceIn(0, n - 1)
-                if (place in 2..n) along += hypot(stroke.x[p] - stroke.x[p - 1], stroke.y[p] - stroke.y[p - 1])
-                val before = (p - 1).coerceAtLeast(0); val after = (p + 1).coerceAtMost(n - 1)
+                val before = (p - 2).coerceAtLeast(0); val after = (p + 2).coerceAtMost(n - 1)
                 var tx = stroke.x[after] - stroke.x[before]; var ty = stroke.y[after] - stroke.y[before]
                 val long = hypot(tx, ty)
                 if (long > 1e-6f) { tx /= long; ty /= long; nx = -ty; ny = tx } else { tx = ny; ty = -nx }
-                val r = radius(i, p, along, ofStroke, s) * size / CORE
+                val r = radius(i, p, s) * size / CORE
                 val tip = if (place == 0) -1f else if (place == n + 1) 1f else 0f
                 val half = if (tip == 0f) r else r * 0.45f
                 val x = px(p) + tx * tip * r * 0.7f; val y = py(p) + ty * tip * r * 0.7f
-                val u = mirrored((alongStart[i] + along + tip * r) / TEXTURE_METRES)
+                val u = mirrored((alongStart[i] + along[i][p] + tip * r) / TEXTURE_METRES)
                 tone(p)
                 put(x + nx * half, y + ny * half, u, 0f, DARK)
                 put(x - nx * half, y - ny * half, u, 1f, DARK)
@@ -329,10 +342,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         val color = FloatArray(3)
         for ((t, source) in sources.withIndex()) {
             val stroke = strokes[source.stroke]
-            val ofStroke = lengthOf(stroke)
-            var along = 0f
-            for (p in 1..source.point) along += hypot(stroke.x[p] - stroke.x[p - 1], stroke.y[p] - stroke.y[p - 1])
-            val root = radius(source.stroke, source.point, along, ofStroke, s) * size
+            val root = radius(source.stroke, source.point, s) * size
             val x0 = cx + (stroke.x[source.point] - midX) * size
             val y0 = cy + (stroke.y[source.point] - midY) * size
             val side = source.side
@@ -342,26 +352,32 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             for (c in 0 until COLUMNS) {
                 val u = minOf(long * (c / (COLUMNS - 1f)).pow(1.5f), head)
                 val x = x0 + side * u
-                val rest = InkAwake.smooth(2.6f, 8.6f, age - u / long * 2.2f) * InkAwake.smooth(0f, 0.2f, u)
+                val rest = InkAwake.smooth(2.6f, 8.6f, age - u / long * 2.2f) * InkAwake.smooth(0.1f, 0.3f, u)
                 val here = InkAwake.smooth(0f, 0.2f, head - u)
+                // One stroke of the line's own width that thins to a hair; only then does it widen into a veil.
+                val half = InkAwake.mix(root, HAIR, InkAwake.smooth(0f, 0.11f, u)) / CORE * (0.3f + 0.7f * InkAwake.smooth(0f, 0.012f, u))
+                val open = InkAwake.smooth(0.13f, 0.36f, u)
                 val wave = (0.016f * sin(u * 14f - s * 0.33f + t * 2f + side) + 0.007f * sin(u * 30f - s * 0.5f + t)) *
                     InkAwake.smooth(0f, 0.2f, u)
-                val ridge = y0 + (HILL_BASE[t] + HILL_HIGH[t] * ridge(t, x)) * InkAwake.smooth(0f, 0.3f, u)
+                // The hill: one or two summits on a level foot, its place a little another for every drawing.
+                val top = HILL_HIGH[t] * summits(t, u + 0.04f * sin(x0 * 37f + y0 * 23f + t))
+                val ridge = y0 + (HILL_BASE[t] + top) * InkAwake.smooth(0.02f, 0.3f, u)
                 val y = InkAwake.mix(y0 + wave, ridge, rest)
-                // The stroke's own width at the line, a hair's breadth a hand further, then a veil.
-                val thin = InkAwake.mix(root, 0.0016f, InkAwake.smooth(0f, 0.09f, u))
-                val veil = (0.006f + 0.026f * InkAwake.smooth(0.05f, 0.35f, u) * (0.4f + 0.6f * sin(u * 7f - s * 0.12f + t).pow(2))) *
-                    InkAwake.smooth(0.04f, 0.25f, u) * here
-                val hang = InkAwake.mix(veil, HILL_DEEP[t], rest) * here
-                val solid = 1f - InkAwake.smooth(0.01f, 0.14f, u)
+                val veil = (0.008f + 0.026f * (0.4f + 0.6f * sin(u * 7f - s * 0.12f + t).pow(2))) * here
+                val hang = InkAwake.mix(veil, HILL_DEEP[t] + top, rest) * open * here
+                // Black only where it leaves the line, pale grey far out.
+                val black = 1f - InkAwake.smooth(0.02f, 0.2f, u)
+                // The brush's fibres only while it is a stroke: stretched over a hill they would be teeth.
+                val stroke = 1f - InkAwake.smooth(0.08f, 0.15f, u)
                 val far = InkAwake.smooth(0.05f, 0.4f, u)
                 for (k in 0..2) color[k] = InkAwake.mix(INK[k], TINT[t][k], breath * far)
                 val left = here * (1f - 0.55f * InkAwake.smooth(0.65f * long, long, u))
-                val top = thin / CORE
                 for (row in 0 until ROWS) {
-                    val dy = InkAwake.mix(TOP_Y[row] * top + BELOW[row] * -hang, TOP_HILL[row] - hang * BELOW[row], rest)
-                    val dense = InkAwake.mix(InkAwake.mix(VEIL[row], HILL[row], rest), DARK, solid)
-                    val across = InkAwake.mix(InkAwake.mix(0.5f, HILL_ACROSS[row], rest), ACROSS[row], solid)
+                    val dy = TOP_Y[row] * half - hang * BELOW[row]
+                    val pale = InkAwake.mix(VEIL[row], HILL[row] * HILL_STRENGTH[t], rest)
+                    // Across the stroke it is as dense as ink; the veil below it is never black.
+                    val dense = if (row == 0 || row == ROWS - 1) pale * (1f - black) else InkAwake.mix(pale, DARK, black)
+                    val across = InkAwake.mix(InkAwake.mix(HILL_ACROSS[row], 0.5f, 1f - rest), ACROSS[row], stroke)
                     val wx = x + InkAwake.swimX(x, y + dy, s) * away
                     val wy = y + dy + InkAwake.swimY(x, y + dy, s) * away
                     threads.put(t * COLUMNS * ROWS + c * ROWS + row, wx, wy, mirrored((u + t * 0.31f) / TEXTURE_METRES), across, color, dense * left)
@@ -370,13 +386,16 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         }
     }
 
-    /** The outline of hill [t] across the sheet, 0 to 1: a peaked far one, a softer middle one, a low broad near one. */
-    private fun ridge(t: Int, x: Float): Float {
-        val p = HILL_WIDE[t]
-        val a = 0.5f + 0.5f * sin(x * p + t * 2.1f)
-        val b = 0.5f + 0.5f * sin(x * p * 2.3f + 1.3f + t)
-        val c = 0.5f + 0.5f * sin(x * p * 5.1f + 4f * t)
-        return if (t == 0) 0.55f * a * a + 0.35f * b * b + 0.1f * c else 0.6f * a + 0.3f * b + 0.1f * c
+    /** The outline of hill [t] at [u] metres out, 0 to 1: far peaks, a middle mountain, a low broad bank near by. */
+    private fun summits(t: Int, u: Float): Float {
+        fun summit(at: Float, wide: Float): Float = exp(-(abs(u - at) / wide).pow(1.4f))
+        val rough = 0.035f * sin(u * 47f + t) + 0.025f * sin(u * 83f + 2f * t)
+        val shape = when (t) {
+            0 -> summit(0.36f, 0.1f) + 0.55f * summit(0.6f, 0.09f)
+            1 -> summit(0.44f, 0.14f) + 0.45f * summit(0.22f, 0.07f)
+            else -> summit(0.55f, 0.3f)
+        }
+        return (shape + rough * InkAwake.smooth(0.05f, 0.25f, u)).coerceIn(0f, 1.1f)
     }
 
     private fun mirrored(along: Float): Float {
@@ -394,24 +413,24 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         const val COLUMNS = 56
         private const val ROWS = 5
         private const val TEXTURE_METRES = 0.16f
-        private const val DARK = 0.95f
+        private const val DARK = 0.99f
 
         /** Linear colours: pine soot ink, its wet grey, and what the far parts take when the answer is there. */
-        private val INK = floatArrayOf(0.006f, 0.005f, 0.004f)
-        private val WET = floatArrayOf(0.028f, 0.023f, 0.019f)
+        private val INK = floatArrayOf(0.003f, 0.0025f, 0.002f)
+        private val WET = floatArrayOf(0.012f, 0.01f, 0.008f)
         private val TINT = arrayOf(floatArrayOf(0.13f, 0.21f, 0.23f), floatArrayOf(0.08f, 0.19f, 0.16f), floatArrayOf(0.06f, 0.155f, 0.10f))
 
         private val TOP_Y = floatArrayOf(1f, 0.5f, 0f, -0.5f, -1f)
-        private val TOP_HILL = floatArrayOf(0.004f, 0f, 0f, 0f, 0f)
-        private val BELOW = floatArrayOf(0f, 0f, 0.08f, 0.45f, 1f)
-        private val VEIL = floatArrayOf(0f, 0.55f, 0.25f, 0.14f, 0f)
-        private val HILL = floatArrayOf(0f, 0.62f, 0.34f, 0.16f, 0f)
+        private val BELOW = floatArrayOf(0f, 0f, 0.14f, 0.5f, 1f)
+        private val VEIL = floatArrayOf(0f, 0.36f, 0.18f, 0.09f, 0f)
+        private val HILL = floatArrayOf(0f, 0.62f, 0.38f, 0.18f, 0f)
         private val ACROSS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
         private val HILL_ACROSS = floatArrayOf(0.16f, 0.36f, 0.5f, 0.5f, 0.5f)
-        private val HILL_BASE = floatArrayOf(0.025f, 0.012f, -0.085f)
-        private val HILL_HIGH = floatArrayOf(0.12f, 0.065f, 0.03f)
-        private val HILL_DEEP = floatArrayOf(0.1f, 0.13f, 0.12f)
-        private val HILL_WIDE = floatArrayOf(9f, 7f, 4.5f)
+        private val HILL_BASE = floatArrayOf(0.02f, 0.008f, -0.14f)
+        private val HILL_HIGH = floatArrayOf(0.15f, 0.11f, 0.05f)
+        private val HILL_DEEP = floatArrayOf(0.07f, 0.08f, 0.14f)
+        private val HILL_STRENGTH = floatArrayOf(0.8f, 0.92f, 1.1f)
+        private const val HAIR = 0.0009f
 
         fun lengthOf(s: AwakeStroke): Float {
             var sum = 0f
@@ -446,53 +465,26 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
 }
 
 /**
- * Shows [InkAwake] before the sheet: one mesh for the line and one for the threads, rewritten in place in each frame
- * in which they are seen (as InkWayMesh does), with a brush's fibrous cross section as their picture.
+ * Shows [InkAwake] before the sheet as one mesh, the threads first and the line over them, with a brush's fibrous cross
+ * section as its picture. Every upload of a buffer costs about two milliseconds, however small it is: so all of a
+ * point lies in one buffer, and it is written once, in every second frame. The ink moves some millimetres in a second,
+ * and no eye misses the other frame.
  */
 internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, private val order: DrawOrderGroup) {
     val holder = Entity().apply { setName("InkAwake") }
 
-    private inner class Piece(private val buffer: AwakeBuffer, name: String, at: Int, picture: TextureResource) {
-        private val mesh: MeshResource = create(buffer, name)
-        private val material: UnlitMaterial =
-            PaintedBatchRenderer.makeMaterial(picture, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
-        private val entity: Entity = ModelEntity(mesh, material).apply {
-            setName("inkweaver_$name")
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(order, at)
-            components[ModelComponent::class.java]?.isVisible = false
-        }.also {
-            val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-            PaintedBatchRenderer.setTransform(it, pos = Vector3(c.x, c.y, c.z + LIFT))
-            holder.addChild(it)
-        }
-        private var opacity = 0f
-
-        fun show(alpha: Float) {
-            val a = if (alpha < 0.004f) 0f else alpha.coerceAtMost(1f)
-            if ((a > 0f) != (opacity > 0f)) entity.components[ModelComponent::class.java]?.isVisible = a > 0f
-            if (a != opacity) material.setOpacity(a)
-            opacity = a
-            if (a <= 0f) return
-            mesh.updateRawMeshVertexBuffer(0) { it.asFloatBuffer().put(buffer.positions); true }
-            mesh.updateRawMeshVertexBuffer(1) { it.asFloatBuffer().put(buffer.uvs); true }
-            mesh.updateRawMeshVertexBuffer(2) { it.asFloatBuffer().put(buffer.colors); true }
-        }
-
-        fun close() {
-            entity.destroy(true)
-            material.close()
-            mesh.close()
-        }
-    }
-
     private var shape: AwakeShape? = null
-    private var line: Piece? = null
-    private var threads: Piece? = null
+    private var points = FloatArray(0)
+    private var mesh: MeshResource? = null
+    private var material: UnlitMaterial? = null
+    private var entity: Entity? = null
     private var picture: TextureResource? = null
+    private var shown = false
+    private var frame = 0
 
-    val ready: Boolean get() = line != null
+    val ready: Boolean get() = entity != null
 
-    /** Makes the meshes of this drawing, unseen. A drawing that cannot be shown leaves the floating lines as they are. */
+    /** Makes the mesh of this drawing, unseen. A drawing that cannot be shown leaves the floating lines as they are. */
     fun take(drawing: List<AwakeStroke>) {
         drop()
         if (drawing.all { it.x.isEmpty() }) return
@@ -501,8 +493,21 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
                 .also { picture = it }
             val made = AwakeShape(drawing)
             made.write(AwakeTime(InkAwake.FROM))
-            threads = Piece(made.threads, "awake_threads", THREAD_ORDER, brush)
-            line = Piece(made.line, "awake_line", LINE_ORDER, brush)
+            points = FloatArray((made.threads.vertices + made.line.vertices) * FLOATS)
+            gather(made, 1f, 1f)
+            val indices = made.threads.indices + IntArray(made.line.indices.size) { made.line.indices[it] + made.threads.vertices }
+            val resource = create(indices).also { mesh = it }
+            val paint = PaintedBatchRenderer.makeMaterial(brush, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 1f)
+                .also { material = it }
+            entity = ModelEntity(resource, paint).apply {
+                setName("inkweaver_awake")
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(order, ORDER)
+                components[ModelComponent::class.java]?.isVisible = false
+            }.also {
+                val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+                PaintedBatchRenderer.setTransform(it, pos = Vector3(c.x, c.y, c.z + LIFT))
+                holder.addChild(it)
+            }
             shape = made
         } catch (failure: Exception) {
             drop()
@@ -512,42 +517,59 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
 
     /** [time] null: nothing of it is seen. */
     fun show(time: AwakeTime?) {
+        val made = shape ?: return
         val ofLine = time?.let { InkAwake.lineShown(it) } ?: 0f
         val ofThreads = time?.let { InkAwake.threadShown(it) } ?: 0f
-        if (time != null && (ofLine > 0f || ofThreads > 0f)) shape?.write(time)
-        line?.show(ofLine)
-        threads?.show(ofThreads)
+        val seen = ofLine > 0.004f || ofThreads > 0.004f
+        val appears = seen && !shown
+        if (seen != shown) entity?.components?.get(ModelComponent::class.java)?.isVisible = seen
+        shown = seen
+        if (!seen || time == null || (!appears && frame++ % 2 != 0)) return
+        made.write(time)
+        gather(made, ofLine, ofThreads)
+        mesh?.updateRawMeshVertexBuffer(0) { it.asFloatBuffer().put(points); true }
     }
 
-    private fun create(buffer: AwakeBuffer, name: String): MeshResource {
+    /** Position, picture place and colour of every point side by side, each mesh as strong as it is seen. */
+    private fun gather(made: AwakeShape, ofLine: Float, ofThreads: Float) {
+        var at = 0
+        for (part in 0..1) {
+            val buffer = if (part == 0) made.threads else made.line
+            val strength = if (part == 0) ofThreads else ofLine
+            for (v in 0 until buffer.vertices) {
+                points[at++] = buffer.positions[v * 3]; points[at++] = buffer.positions[v * 3 + 1]; points[at++] = buffer.positions[v * 3 + 2]
+                points[at++] = buffer.uvs[v * 2]; points[at++] = buffer.uvs[v * 2 + 1]
+                points[at++] = buffer.colors[v * 4]; points[at++] = buffer.colors[v * 4 + 1]; points[at++] = buffer.colors[v * 4 + 2]
+                points[at++] = buffer.colors[v * 4 + 3] * strength
+            }
+        }
+    }
+
+    private fun create(indices: IntArray): MeshResource {
         val description = RawMeshDescriptorBuilder().use { builder ->
             builder
-                .streamLayout(RawMeshStreamLayout(bufferSlot = 0, stride = 12))
-                .streamLayout(RawMeshStreamLayout(bufferSlot = 1, stride = 8))
-                .streamLayout(RawMeshStreamLayout(bufferSlot = 2, stride = 16))
+                .streamLayout(RawMeshStreamLayout(bufferSlot = 0, stride = FLOATS * 4))
                 .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.POSITION, MeshVertexAttributeType.FLOAT3, streamLayoutIndex = 0))
-                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.UV0, MeshVertexAttributeType.FLOAT2, streamLayoutIndex = 1))
-                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.COLOR, MeshVertexAttributeType.FLOAT4, streamLayoutIndex = 2))
-                .vertexCount(buffer.vertices)
-                .indexCount(buffer.indices.size)
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.UV0, MeshVertexAttributeType.FLOAT2, streamLayoutIndex = 0, recordByteOffset = 12))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.COLOR, MeshVertexAttributeType.FLOAT4, streamLayoutIndex = 0, recordByteOffset = 20))
+                .vertexCount(points.size / FLOATS)
+                .indexCount(indices.size)
                 .indexType(MeshIndexSizeType.UNSIGNED_SHORT)
                 .isDynamic(true)
                 // As far as a line may run out, so that the bounds never have to follow it.
                 .boundingBox(BoundingBox(Vector3.ZERO, Vector3(REACH, REACH, 0.05f)))
-                .addSubMesh(0, buffer.indices.size, 0, "main", PrimitiveType.TRIANGLES)
+                .addSubMesh(0, indices.size, 0, "main", PrimitiveType.TRIANGLES)
                 .build()
         }
         return description.use { d ->
             RawMesh.create(d).use { raw ->
-                check(raw.populateVertexBuffer(0) { it.asFloatBuffer().put(buffer.positions); true })
-                check(raw.populateVertexBuffer(1) { it.asFloatBuffer().put(buffer.uvs); true })
-                check(raw.populateVertexBuffer(2) { it.asFloatBuffer().put(buffer.colors); true })
+                check(raw.populateVertexBuffer(0) { it.asFloatBuffer().put(points); true })
                 check(raw.populateIndicesBuffer { out ->
                     val shorts = out.asShortBuffer()
-                    for (i in buffer.indices.indices) shorts.put(i, buffer.indices[i].toShort())
+                    for (i in indices.indices) shorts.put(i, indices[i].toShort())
                     true
                 })
-                MeshResource.createWithRawMesh(raw, "inkweaver_$name")
+                MeshResource.createWithRawMesh(raw, "inkweaver_awake")
             }
         }
     }
@@ -570,8 +592,8 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
             val across = (y + 0.5f) / high * 2f - 1f
             val d = abs(across)
             val e = edges[if (across < 0f) 0 else 1]
-            val edge = AwakeShape.CORE + 0.09f * e[0][x] + 0.08f * e[1][x] + 0.07f * e[2][x]
-            val core = (1f - InkAwake.smooth(edge - 0.1f, edge + 0.07f, d)) * (0.93f + 0.07f * dice.nextFloat())
+            val edge = AwakeShape.CORE + 0.07f * e[0][x] + 0.05f * e[1][x] + 0.02f * e[2][x]
+            val core = (1f - InkAwake.smooth(edge - 0.14f, edge + 0.12f, d)) * (0.98f + 0.02f * dice.nextFloat())
             val halo = 0.28f * (1f - InkAwake.smooth(edge - 0.05f, 0.98f, d))
             val cover = 1f - (1f - core) * (1f - halo)
             pixels[y * wide + x] = ((cover * 255f).toInt() shl 24) or 0xFFFFFF
@@ -580,9 +602,11 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     }
 
     private fun drop() {
-        line?.close(); line = null
-        threads?.close(); threads = null
+        entity?.destroy(true); entity = null
+        material?.close(); material = null
+        mesh?.close(); mesh = null
         shape = null
+        shown = false
     }
 
     fun release() {
@@ -592,9 +616,9 @@ internal class InkAwakeSheet(private val sampler: MaterialTextureSampler, privat
     }
 
     private companion object {
+        const val FLOATS = 9
         const val LIFT = 0.004f
         const val REACH = 6f
-        const val THREAD_ORDER = 118
-        const val LINE_ORDER = 122
+        const val ORDER = 122
     }
 }

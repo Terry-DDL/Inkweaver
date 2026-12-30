@@ -171,6 +171,9 @@ class InkAwakeTest {
         }
         assertEquals(1f, InkAwake.breath(AwakeTime(28f, revealSec = 0.8f)), 0f)
         assertEquals(0f, InkAwake.breath(AwakeTime(28f)), 0f)
+        // The colour comes with the answer, before the world is built and shows.
+        assertEquals(1f, InkAwake.breath(AwakeTime(28f, answerSec = 1.5f)), 0f)
+        assertEquals(1f, InkAwake.lineShown(AwakeTime(28f, answerSec = 9f)), 0f)
     }
 
     @Test

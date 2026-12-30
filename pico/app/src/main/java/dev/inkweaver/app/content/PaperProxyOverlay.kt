@@ -92,6 +92,8 @@ internal class PaperProxyOverlay {
     private var scroll: ScrollWayIn? = null
     private var heart: HeartLines? = null
     private var awake: InkAwakeSheet? = null
+    /** [TransitionFrame.waySec] when the answer was first there; below zero before that. */
+    private var answeredAt = -1f
     private var linesOf: List<InkStroke> = emptyList()
 
     fun attachTo(addEntity: (Entity) -> Unit) {
@@ -255,7 +257,10 @@ internal class PaperProxyOverlay {
     /** The paper round the person, and the drawing before their eyes until the world has taken its place. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase) {
         val back = frame.returnSec
-        val time = AwakeTime(frame.waySec, frame.revealSec, back, frame.returnFade, phase == EnterWorldTimeline.Phase.RETURNING)
+        if (!frame.answered || frame.waySec < answeredAt) answeredAt = -1f
+        if (frame.answered && answeredAt < 0f) answeredAt = frame.waySec
+        val answerSec = if (answeredAt < 0f) 0f else frame.waySec - answeredAt
+        val time = AwakeTime(frame.waySec, frame.revealSec, back, frame.returnFade, phase == EnterWorldTimeline.Phase.RETURNING, answerSec)
         val there = proxyActive && phase != EnterWorldTimeline.Phase.PAPER
         // The drawing wakes (IW-529): from then on it is this that is seen of it, not the floating lines.
         val woken = awake?.takeIf { there && it.ready }

@@ -67,6 +67,8 @@ internal data class TransitionFrame(
     val returnFade: Float = 1f,
     /** Seconds since the seal was crushed; below zero on any other way. */
     val returnSec: Float = -1f,
+    /** The AI's design is there; its world may still be in the building. */
+    val answered: Boolean = false,
     /** [EnterWorldTimeline.opening] and [EnterWorldTimeline.openSolid]. */
     val opening: Float = 1f,
     val openSolid: Float = 1f,
@@ -333,6 +335,7 @@ internal class TransitionDriver(
                     val waitingInk = timeline.isWaitingInk
                     onFrame(
                         snapshotFrame(dt).copy(
+                            answered = answerTaken && !unbuildable,
                             painting = (waitingInk || steady) && completion?.isPainting == true,
                             waitingInk = waitingInk,
                             title = design?.name.takeIf { steady },
