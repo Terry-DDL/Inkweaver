@@ -504,6 +504,8 @@ internal class CreatureLife(
     val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
     val spread: Float get() = if (rigid) 0f else player.spread
     var worldFx: LifeAction? = null; private set
+    /** The shower now asked of the world is the one the person chose. */
+    val showerChosen: Boolean get() = player.showerChosen
     var isActive = false; private set
     val cyclePhase: Float get() = if (flight != null || hovering) beat else player.cyclePhase
     val effSpring: Float get() = player.effSpring
