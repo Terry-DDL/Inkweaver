@@ -269,8 +269,8 @@ object Anatomy {
         val lumps = rest.filter { it !is Limb } + listOfNotNull(trunk)
         for (leg in rest) {
             if (leg !is Limb || leg === trunk || samples(leg).none { it.first.y < low }) continue
-            val root = root(leg)
-            fun atRoot(into: Part) = root.maxOf { (q, r) -> r - distance(into, q) }
+            val (q, r) = root(leg)
+            fun atRoot(into: Part) = r - distance(into, q)
             val skin = atRoot(skull)
             if (skin > 0f && skin >= lumps.maxOf(::atRoot)) return null
         }
@@ -282,15 +282,13 @@ object Anatomy {
     }
 
     /**
-     * The samples within one thickness of a limb's root. A leg's root is its upper end, so that what it wears on its foot
-     * says nothing of where it grows from; a tail or a wing rises from its root, which is drawn first.
+     * The center and radius at a limb's root. A leg grows from its upper end; a tail or wing starts at its first node.
      */
-    private fun root(limb: Limb): List<Pair<P3, Float>> {
+    private fun root(limb: Limb): Pair<P3, Float> {
         val n = nodes(limb)
         val drawnFirst = limb.move == PartMove.WAG || limb.move == PartMove.FLAP || n.first()[1] >= n.last()[1]
         val end = if (drawnFirst) n.first() else n.last()
-        val at = P3(end[0], end[1], end[2])
-        return samples(limb).filter { (q, _) -> hypot(hypot(q.x - at.x, q.y - at.y), q.z - at.z) <= end[3] }
+        return P3(end[0], end[1], end[2]) to end[3]
     }
 
     /** Points along a limb with its thickness there; a ball or box is its middle with its least radius. */

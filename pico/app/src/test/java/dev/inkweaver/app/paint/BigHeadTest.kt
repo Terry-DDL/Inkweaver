@@ -159,6 +159,33 @@ class BigHeadTest {
     }
 
     @Test
+    fun aTallBootNearTheKneeDoesNotOwnTheHip() {
+        val random = Random(seed.value)
+        val hips = listOf(-1f, 1f).map { side ->
+            val x = side * (0.46f + random.nextFloat() * 0.06f)
+            P3(x, 1.8f - sqrt(1f - x * x) - 0.03f, random.nextFloat() * 0.08f - 0.04f)
+        }
+        val legs = hips.map { hip ->
+            stroke(
+                hip.x, hip.y, hip.z, 0.16f,
+                hip.x, hip.y - 0.15f, hip.z + 0.04f, 0.15f,
+                hip.x, hip.y - 0.35f, hip.z - 0.04f, 0.13f,
+                hip.x, 0.11f, hip.z, 0.12f,
+            )
+        }
+        val hipPoints = hips.flatMap { listOf(it.x, it.y, it.z) }.toFloatArray()
+        val belly = ball(0f, 0.8f, 0f, 0.4f)
+        for (height in listOf(0.39f, 0.42f, 0.45f)) {
+            val boots = hips.map { hip -> ball(hip.x, hip.y - 0.49f, hip.z, 0.36f, height, 0.36f) }
+            val d = being(twoEyes, skull, belly, *(legs + boots).toTypedArray())
+            assertTrue("boot radius $height: the round body turns as a head", skull !in turned(d))
+            val binding = checkNotNull(BodyBend.create(d, 1f)).bind(hipPoints)
+            assertTrue("boot radius $height: a hip turns with the head", binding.head.all { it == 0f })
+            assertTrue("boot radius $height: a hip tilts with the head", binding.level.all { it.all { weight -> weight == 0f } })
+        }
+    }
+
+    @Test
     fun aThickArmHangingBesideItDoesNotTakeTheBodyFromALargeHead() {
         val body = stroke(-0.2f, 1.1f, 0f, 0.42f, 0.3f, 0.5f, 0f, 0.45f, 1.3f, 0.42f, 0f, 0.3f)
         val muzzle = ball(-1f, 1.6f, 0f, 0.28f)
