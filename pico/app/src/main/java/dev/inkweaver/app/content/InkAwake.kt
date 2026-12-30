@@ -404,10 +404,13 @@ internal class InkRun(private val strokes: List<AwakeStroke>) {
         /** The far foot of the shoulders is cut off, so that behind the wave all lies exactly as drawn. */
         private const val CUT = 0.04f
         private const val FRONT_REACH = 0.3f
-        /** By this share the line swells at the point; and its cover when calm and at the point. */
+        /** By this share the line swells at the point. */
         const val SWELL = 0.5f
-        const val CALM = 0.80f
-        const val WET = 0.97f
+        /**
+         * The calm dark grey of the line while the point runs, in linear colour: what ink of four fifths cover looks on
+         * the paper. A colour and not a cover, so that no dot shows where pieces of the line lie over one another.
+         */
+        val CALM = floatArrayOf(0.061f, 0.053f, 0.046f)
     }
 }
 
@@ -843,6 +846,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
     private fun writeLine(time: AwakeTime, s: Float, size: Float, cx: Float, cy: Float, home: Float) {
         var v = 0
         val spread = spread(time)
+        val color = FloatArray(3)
         // What all of the line stands in: while it is the same, only the strokes the wave touches are written.
         val key = floatArrayOf(size, cx, cy, home, spread, InkAwake.full(s) + 2f * running)
         val all = !key.contentEquals(lineKey)
@@ -856,13 +860,13 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             if (!write) { v += count; continue }
             fun px(p: Int): Float = cx + (stroke.x[p] - midX) * size + swayX[i][p]
             fun py(p: Int): Float = cy + (stroke.y[p] - midY) * size + swayY[i][p]
-            var cover = DARK
             fun put(x: Float, y: Float, u: Float, across: Float) {
-                line.put(v++, x + (x - cx) * spread, y, u, across, INK, cover)
+                line.put(v++, x + (x - cx) * spread, y, u, across, color, DARK)
             }
             // A calm dark grey, deep wet black where the point is.
             fun tone(p: Int) {
-                cover = InkAwake.mix(DARK, InkAwake.mix(InkRun.CALM, InkRun.WET, if (running > 0f) waveHere[i][p] / running else 0f), running)
+                val calm = running - waveHere[i][p]
+                for (k in 0..2) color[k] = InkAwake.mix(INK[k], InkRun.CALM[k], calm)
             }
             fun u(p: Int): Float = mirrored((alongStart[i] + along[i][p]) / TEXTURE_METRES)
             fun half(p: Int): Float = drawn(i, p, s, home, size) / CORE
@@ -956,7 +960,8 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         paintLook = look
         for ((k, stroke) in painting.withIndex()) {
             val pen = stroke.drawn(time.waySec, answered)
-            paintChanged[k] = pen != paintDrawn[k] || (restyled && pen > 0f)
+            val drying = pen > 0f && time.waySec < stroke.to + DRIED
+            paintChanged[k] = pen != paintDrawn[k] || drying || (restyled && pen > 0f)
             if (!paintChanged[k]) continue
             paintDrawn[k] = pen
             val first = paintFirst + k * PAINT_POINTS
@@ -972,11 +977,14 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
                 val tx = stroke.x[low + 1] - stroke.x[low]; val ty = stroke.y[low + 1] - stroke.y[low]
                 val long = hypot(tx, ty)
                 if (long > 1e-6f) { nx = -ty / long; ny = tx / long }
-                val wet = if (pen >= 1f || pen <= 0f) 0f else 1f - InkAwake.smooth(0.01f, 0.07f, (pen - q) * length)
+                // Black and broad as the first mountain's ridge for a while after the brush was there, then it dries.
+                val age = time.waySec - InkAwake.mix(stroke.from, stroke.to, q)
+                val wet = if (pen <= 0f) 0f else 1f - InkAwake.smooth(WET_FOR, DRIED, age)
                 val body = stroke.half * (0.45f + 0.55f * InkAwake.smooth(0f, 0.2f, minOf(q, 1f - q)))
-                val half = InkAwake.mix(body, maxOf(WET_HALF, stroke.half * 1.5f), wet) / CORE
+                val broad = maxOf(LINE_HALF[0], stroke.half * 1.5f) * (0.6f + 0.4f * InkAwake.smooth(0f, 0.08f, minOf(q, 1f - q)))
+                val half = InkAwake.mix(body, broad, wet) / CORE
                 val alpha = if (pen <= 0f) 0f else InkAwake.mix(stroke.strength, DARK, wet) * shown
-                for (i in 0..2) color[i] = InkAwake.mix(INK[i], TINT[1][i], tinted)
+                for (i in 0..2) color[i] = InkAwake.mix(INK[i], TINT[1][i], tinted * (1f - wet))
                 val u = mirrored((q * length + k * 0.37f) / TEXTURE_METRES)
                 threads.put(first + c * 2, x + nx * half, y + ny * half, u, 0f, color, alpha)
                 threads.put(first + c * 2 + 1, x - nx * half, y - ny * half, u, 1f, color, alpha)
@@ -1178,7 +1186,7 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
             val half = (InkAwake.mix(HAIR, maxOf(HAIR, 0.72f * root), taper * taper) + (halfOf(-1) / CORE - HAIR) * press) *
                 (1f + InkRun.SWELL * swell)
             val black = 1f - InkAwake.smooth(0.05f, 0.3f, u)
-            val alpha = InkAwake.mix(InkAwake.mix(strengthOf(-1), DARK, black), InkRun.WET, swell)
+            val alpha = InkAwake.mix(InkAwake.mix(strengthOf(-1), DARK, black), DARK, swell)
             for (k in 0..2) color[k] = InkAwake.mix(INK[k], TINT[t][k], breath * InkAwake.smooth(0.05f, 0.4f, u))
             for (row in 0 until ROWS) {
                 val off = TOP[row] * half
@@ -1213,7 +1221,9 @@ internal class AwakeShape(drawing: List<AwakeStroke>) {
         private const val RIDGES_DRAWN = 5
         private const val PAINT_POINTS = PaintStroke.POINTS * 2
         const val PAINTED = 3
-        private const val WET_HALF = 0.0055f
+        /** Seconds a painted stroke stays wet, and by when it has dried. */
+        private const val WET_FOR = 2.5f
+        private const val DRIED = 7f
         /** Two along the ridge's line and two down its veil. */
         private const val RIDGE_ROWS = 4
         private const val RIDGE_POINTS = RIDGE_COLUMNS * RIDGE_ROWS

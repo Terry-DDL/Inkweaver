@@ -517,12 +517,12 @@ class InkAwakeTest {
         }
     }
 
-    /** The middle of the line and its cover at place [p] of stroke [i], read from the mesh as it is drawn. */
+    /** The middle of the line and its grey (0 is black) at place [p] of stroke [i], read from the mesh as it is drawn. */
     private fun seen(shape: AwakeShape, i: Int, p: Int): FloatArray {
         val at = shape.line.positions
         val a = shape.lineStart[i] + if (shape.strokes[i].x.size == 1) 0 else 2 * p
         val b = if (shape.strokes[i].x.size == 1) a else a + 1
-        return floatArrayOf((at[a * 3] + at[b * 3]) * 0.5f, (at[a * 3 + 1] + at[b * 3 + 1]) * 0.5f, shape.line.colors[a * 4 + 3])
+        return floatArrayOf((at[a * 3] + at[b * 3]) * 0.5f, (at[a * 3 + 1] + at[b * 3 + 1]) * 0.5f, shape.line.colors[a * 4])
     }
 
     /** Where those places would lie without a wave. */
@@ -559,7 +559,7 @@ class InkAwakeTest {
                     swayed = maxOf(swayed, off)
                     count++
                     if (off < 0.0001f) near++
-                    if (off > 1e-5f || abs(now[2] - InkRun.CALM) > 1e-4f) lit += shape.runner.at(i, p)
+                    if (off > 1e-5f || abs(now[2] - InkRun.CALM[0]) > 1e-4f) lit += shape.runner.at(i, p)
                 }
                 assertTrue("only $near of $count stand still at $s, $said", near > 0.6f * count)
                 // One point only: all that is moved or darker lies in one short piece of the round.
@@ -590,21 +590,21 @@ class InkAwakeTest {
             fun cover(s: Float): FloatArray { shape.write(AwakeTime(s)); return seen(shape, i, p) }
             val first = there + runner.round / runner.speed
             var at = first - 1f
-            var most = 0f; var deepest = first
+            var most = 1f; var deepest = first
             while (at < first + runner.round / runner.speed) {
                 val now = cover(at)
-                if (now[2] > most) { most = now[2]; deepest = at }
+                if (now[2] < most) { most = now[2]; deepest = at }
                 at += 0.02f
             }
-            assertTrue("never wet, $most, $said", most > 0.93f)
+            assertTrue("never wet, $most, $said", most < 0.01f)
             val after = deepest + 0.7f * runner.unit / runner.speed
             if (0.7f * runner.unit < runner.round - 0.3f * runner.unit) {
                 val now = cover(after)
                 val still = rest(shape, after)[i][p]
-                assertEquals("cover after it passed, $said", InkRun.CALM, now[2], 1e-4f)
+                assertEquals("grey after it passed, $said", InkRun.CALM[0], now[2], 1e-4f)
                 assertTrue("not back, $said", hypot(now[0] - still.first, now[1] - still.second) < 1e-5f)
             }
-            assertEquals("not round again, $said", most, cover(deepest + runner.round / runner.speed)[2], 0.01f)
+            assertEquals("not round again, $said", most, cover(deepest + runner.round / runner.speed)[2], 0.003f)
         }
     }
 
@@ -617,7 +617,7 @@ class InkAwakeTest {
                 val born = shape.birth[source.thread]
                 if (born >= InkAwake.LAST_BIRTH[source.thread]) continue
                 shape.write(AwakeTime(born))
-                assertEquals("thread ${source.thread} born at $born, seed ${seed + k}", InkRun.WET, seen(shape, source.stroke, source.point)[2], 0.002f)
+                assertEquals("thread ${source.thread} born at $born, seed ${seed + k}", 0.003f, seen(shape, source.stroke, source.point)[2], 0.002f)
             }
         }
     }
@@ -652,7 +652,7 @@ class InkAwakeTest {
             }
             for (time in listOf(AwakeTime(22f, revealSec = 1.3f), AwakeTime(22f, returnSec = 0.45f))) {
                 shape.write(time)
-                for (i in shape.strokes.indices) for (p in shape.strokes[i].x.indices) assertEquals(0.99f, seen(shape, i, p)[2], 1e-4f)
+                for (i in shape.strokes.indices) for (p in shape.strokes[i].x.indices) assertEquals(0.003f, seen(shape, i, p)[2], 1e-4f)
             }
         }
     }

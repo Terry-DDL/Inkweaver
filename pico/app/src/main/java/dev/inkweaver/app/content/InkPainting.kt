@@ -61,13 +61,13 @@ internal class InkPainting(
         val pined = mountains.firstOrNull { pines(it) }
         (mountains.firstOrNull { it !== pined && waterfall(it) }) ?: mountains.any { waterfall(it) }
         // Long calm lines in the empty middle ground, more of them to one side.
-        chain(main, scatter(9, 500, 0.2f, 0.5f, -0.62f, keep[2], -0.25f * side, 0.6f, 0.0030f, 0.55f, 0.045f) { u, turn ->
+        chain(main, scatter(7, 900, 0.5f, 0.68f, -0.62f, keep[2], -0.25f * side, 0.6f, 0.0030f, 0.55f, 0.045f) { u, turn ->
             0.006f * sin(u * 5f + turn)
         })
         chain(main, farRange())
-        // Low clouds: lines of soft humps in the open paper beside and over the mountains.
-        chain(main, scatter(6, 500, 0.18f, 0.4f, -0.2f, TOP, 0.2f * side, 0.85f, 0.0026f, 0.42f, 0.05f) { u, _ ->
-            0.014f * abs(sin(u * 3f * PI.toFloat()))
+        // Low clouds: long lying lines in the open paper beside and over the mountains.
+        chain(main, scatter(5, 900, 0.36f, 0.6f, -0.2f, TOP, 0.2f * side, 0.85f, 0.0026f, 0.42f, 0.05f) { u, turn ->
+            0.007f * sin(u * 1.4f * PI.toFloat() + turn)
         })
         // A drawing that takes nearly all the room leaves only its rim: short lines there, until the brush has enough.
         var tries = 0
@@ -189,7 +189,8 @@ internal class InkPainting(
             val falls = (0 until count).map { k ->
                 val x = x0 + 0.017f * k
                 val top = (height(mountain, x) ?: mountain.y[c]) - random(0.025f, 0.04f)
-                val bottom = maxOf(mountain.foot - 0.02f, top - random(0.14f, 0.22f))
+                // More than half of the mountain's height.
+                val bottom = maxOf(mountain.foot - 0.02f, top - (mountain.y[c] - mountain.foot) * random(0.62f, 0.8f))
                 stroke(0.0024f, 0.72f) { u -> x + bend * u * u + 0.003f * sin(u * 9f + k) to InkAwake.mix(top, bottom, u) }
             }
             if (falls.all { allFree(it) && it.length > 0.07f && it.y.first() > it.y.last() }) {
@@ -231,15 +232,25 @@ internal class InkPainting(
         return found
     }
 
-    /** The parts of the far ridges that no nearer mountain hides, each as one stroke. */
+    /** The far ridges, each as one long stroke over the whole width of its side, above what stands nearer. */
     private fun farRange(): List<PaintStroke> {
         val found = ArrayList<PaintStroke>()
         for (ridge in far) {
+            val raised = FloatArray(ridge.x.size) { c ->
+                val x = ridge.x[c]
+                val nearer = lines.filter { it.hill == ridge.hill || it.hill == 2 }.mapNotNull { height(it, x) }
+                maxOf(ridge.y[c], (nearer.maxOrNull() ?: -1f) + 0.02f)
+            }
+            // Softened, so that it does not trace the outline below it.
+            val clear = FloatArray(raised.size) { c ->
+                val from = maxOf(0, c - 7); val to = minOf(raised.size - 1, c + 7)
+                maxOf(ridge.y[c], (from..to).sumOf { raised[it].toDouble() }.toFloat() / (to - from + 1))
+            }
             val run = ArrayList<Int>()
             fun end() {
                 if (run.size > 1) {
                     val xs = FloatArray(run.size) { ridge.x[run[it]] }
-                    val ys = FloatArray(run.size) { ridge.y[run[it]] }
+                    val ys = FloatArray(run.size) { clear[run[it]] }
                     val s = stroke(0.0034f, 0.45f) { u ->
                         val at = u * (run.size - 1)
                         val low = at.toInt().coerceAtMost(run.size - 2)
@@ -250,9 +261,7 @@ internal class InkPainting(
                 run.clear()
             }
             for (c in ridge.x.indices) {
-                val x = ridge.x[c]; val y = ridge.y[c]
-                val nearer = lines.filter { it.hill == ridge.hill || it.hill == 2 }.mapNotNull { height(it, x) }
-                if (free(x, y) && nearer.all { y - it > 0.012f }) run += c else end()
+                if (free(ridge.x[c], clear[c])) run += c else end()
             }
             end()
         }
