@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class ChoicesTest {
+    private val ANY_BEING = listOf("Come closer", "Spin")
     @get:Rule val seed = TestSeed
 
     @Test
@@ -52,18 +53,20 @@ class ChoicesTest {
     }
 
     @Test
-    fun noChoiceForDefaultsOrInvisibleActions() {
+    fun aLivingThingThatSaysNothingOfItselfStillAnswersTheHand() {
         val quiet = LifePlan(
             idle = listOf(LifeStep(LifeAction.LOOK), LifeStep(LifeAction.WAIT), LifeStep(LifeAction.CALL), LifeStep(LifeAction.HOP, strength = 0f)),
             rules = listOf(ActRule(ActWhen.TOUCH, ActKind.STEP), ActRule(ActWhen.TOUCH, ActKind.LIGHT)),
         )
-        assertTrue(choicesOf(withLife(quiet), canMove = true).isEmpty())
-        assertTrue(choicesOf(withLife(null), canMove = true).isEmpty())
+        for (life in listOf(quiet, null)) {
+            assertEquals(ANY_BEING, choicesOf(withLife(life), canMove = true).map { it.word })
+            assertTrue(choicesOf(withLife(life), canMove = false).isEmpty())
+        }
 
         val emptyAnswer = madeUpHead(Random(seed.value)).dropLast(1) + ""","life":{}}"""
         val fallback = parsed(emptyAnswer)
         assertTrue(!fallback.life?.touch.isNullOrEmpty())
-        assertTrue(choicesOf(fallback, canMove = true).isEmpty())
+        assertEquals(ANY_BEING, choicesOf(fallback, canMove = true).map { it.word })
     }
 
     @Test
@@ -71,7 +74,7 @@ class ChoicesTest {
         val fly = LifeStep(LifeAction.FLY)
         val dive = LifeStep(LifeAction.DIVE)
         val plan = LifePlan(touch = listOf(listOf(fly, dive)), motion = MotionParams(), can = LifeCan())
-        assertTrue(choicesOf(withLife(plan), canMove = true).isEmpty())
+        assertEquals(ANY_BEING, choicesOf(withLife(plan), canMove = true).map { it.word })
 
         val floating = LifePlan(
             touch = listOf(listOf(fly, dive)),
@@ -100,7 +103,7 @@ class ChoicesTest {
                 assertChoices(file.name, subject, canMove = false)
                 assertChoices(file.name, subject, canMove = true)
             }
-            if (raw["life"] == null) assertTrue(file.name, choicesOf(design, canMove = true).isEmpty())
+            assertTrue(file.name, choicesOf(design, canMove = true).isNotEmpty())
             if (file.parentFile.name == "ai") {
                 val canMove = design.life?.let { it.moves || it.motion != null || it.stature != null } == true
                 val words = choicesOf(design, canMove).joinToString(" / ") { it.word }.ifEmpty { "none" }
@@ -127,7 +130,9 @@ class ChoicesTest {
 
             val canMove = rng.nextBoolean()
             val expected = if (canMove) primary else primary.filter { it === effect }
-            assertEquals("Being $index", expected, choicesOf(design, canMove).map { it.step })
+            val offered = choicesOf(design, canMove)
+            if (canMove && expected.isEmpty()) assertEquals("Being $index", ANY_BEING, offered.map { it.word })
+            else assertEquals("Being $index", expected, offered.map { it.step })
             assertChoices("Being $index", design, canMove)
         }
     }
@@ -142,7 +147,7 @@ class ChoicesTest {
         val rules = life?.rules.orEmpty()
         for (choice in choices) {
             assertTrue("$name: ${choice.word}", choice.word.matches(Regex("[A-Z][a-z]+( [a-z]+)?")))
-            assertTrue(name, steps.any { it === choice.step } || rules.any { it === choice.rule })
+            assertTrue(name, choices.map { it.word } == ANY_BEING || steps.any { it === choice.step } || rules.any { it === choice.rule })
         }
     }
 

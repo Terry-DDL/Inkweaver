@@ -291,8 +291,9 @@ class HandRestTest {
             val way = random.nextFloat() * 6f
             fun away(m: Float) = P3(kotlin.math.cos(way) * m, 0f, kotlin.math.sin(way) * m)
             fun thing(m: Float, being: Boolean) = HandThing("a", box(away(m), half, high), emptyList(), {}, being = being)
-            val near = 1.5f + random.nextFloat() * (SignTurn.FAR_M - 1.6f)
-            val far = SignTurn.FAR_M + 0.05f + random.nextFloat() * 20f
+            // Anywhere before its reach: a large fish swims farther off than its signs hang.
+            val near = 1.7f + random.nextFloat() * (SignTurn.REACH_M - 1.8f)
+            val far = SignTurn.REACH_M + half * 1.5f + 0.05f + random.nextFloat() * 20f
             val ray = towards(eye, P3(away(near).x, high / 2f, away(near).z))
             val turn = SignTurn()
             var shown: HandThing? = null
@@ -311,6 +312,19 @@ class HandRestTest {
             assertNull(shown)
             for (ms in 0L..600L step 10) shown = standing.step(ms, there, eye, listOf(thing(far, false)), false, false)
             assertNotNull(shown)
+        }
+    }
+
+    @Test
+    fun aLongBeingIsAsNearAsItsNearestSide() {
+        val eye = P3(0f, 1.6f, 0f)
+        for (yaw in listOf(0f, 0.7f, (Math.PI / 2).toFloat())) {
+            val body = corners(-3f, 0f, -0.5f, 3f, 2f, 0.5f, 0f, 0f, -SignTurn.REACH_M - 0.3f, yaw)
+            val fish = HandThing("fish", body, emptyList(), {}, being = true)
+            val turn = SignTurn()
+            var shown: HandThing? = null
+            for (ms in 0L..600L step 10) shown = turn.step(ms, towards(eye, P3(0f, 1f, -SignTurn.REACH_M - 0.3f)), eye, listOf(fish), false, false)
+            assertNotNull("yaw $yaw", shown)
         }
     }
 
