@@ -42,6 +42,7 @@ import dev.inkweaver.app.touch.Stand
 import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.Walker
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -372,6 +373,7 @@ internal class CreatureLife(
     val flies: Boolean get() = flyer
     /** The path its head flies and its body follows; null on the ground. */
     var flight: Flight? = null; private set
+    var waiting = false
     /** The head at rest in the frame whose +x is the front, in drawing units; the rig knows it from the spine. */
     val nose = floatArrayOf(Float.NaN, 0f, 0f)
     private val spot = FloatArray(3)
@@ -422,21 +424,30 @@ internal class CreatureLife(
             f.snout = max(0f, drawn[0] - it.eyeX) * k
             f.low = it.low * k
         }
-        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
+        val line = run
+        if (line != null) f.follow(dt, line.heading, line.speed)
+        else if (player.answering) f.follow(dt, player.heading, player.speedNow)
+        else if (player.waits) f.hover(dt)
+        else f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
             head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
+        flightReply += ((if (player.answering || player.waits) 1f else 0f) - flightReply) * (1f - exp(-6f * dt))
         // A rigid subject can drift through the air while keeping the facing of its drawing.
         val shown = if (rigid) player.heading else f.heading
         offsetX = f.x - (nose[0] * cos(shown) - nose[2] * sin(shown)) * k
         offsetZ = f.z - (nose[0] * sin(shown) + nose[2] * cos(shown)) * k
         offsetY = max(dip - sink * k, f.y - nose[1] * k)
         yaw = wrapAngle(frontAngle - shown)
-        pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG
-        rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG
+        pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG + pitchDeg * flightReply
+        rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG + rollDeg * flightReply
         rollSpinDeg = 0f
         tiltX = 0f; tiltZ = 0f
         scaleMul = k
-        squashY = 1f
-        headYaw = 0f
+        squashY = 1f + (squashY - 1f) * flightReply
+        val toward = if (player.waits && head != null) {
+            wrapAngle(atan2(head[2] - f.z, head[0] - f.x) - shown).coerceIn(-NECK, NECK)
+        } else 0f
+        flightGaze += (-toward - flightGaze) * (1f - exp(-3f * dt))
+        headYaw = if (player.answering) -player.lookYaw else flightGaze
         speedNow = f.speed
         isActive = true
         beat = nextBeat(dt)
@@ -444,6 +455,8 @@ internal class CreatureLife(
     /** The beat of its wings, slower the longer it is. */
     private fun nextBeat(dt: Float) = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
     private var beat = 0f
+    private var flightGaze = 0f
+    private var flightReply = 0f
     private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
@@ -642,7 +655,8 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
-        flight = null; beat = 0f; dip = 0f
+        flight = null; beat = 0f; dip = 0f; flightGaze = 0f; flightReply = 0f
+        waiting = false; run = null
         walked = false
         seenSec = 0f; shown = false; lookedBack = false
         planningOpeningDescent = false; openingRetreat = null; openingDescentTime = 0f; retreatX = 0f; retreatZ = 0f
@@ -812,9 +826,12 @@ internal class CreatureLife(
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
         run?.let {
-            it.step(dt, homeX + player.posX, homeZ + player.posZ, player.heading)
+            val flying = flight
+            it.step(dt, flying?.x ?: (homeX + player.posX), flying?.z ?: (homeZ + player.posZ), flying?.heading ?: player.heading)
             if (it.resting) { run = null; player.leadEnd() } else player.lead(it.aimX - homeX, it.aimZ - homeZ)
         }
+        player.waiting = waiting && stands && setsOut && (!grows || walkSec >= WALK_SEC)
+        if (flight != null && (player.waiting || player.answering)) player.flown(offsetX - homeX, offsetZ - homeZ, if (rigid) player.heading else flight!!.heading)
         if (!held && !guided) {
             val motorDt = if (retreat != null) {
                 openingMotorSec = minOf(0.5f, openingMotorSec + dt)

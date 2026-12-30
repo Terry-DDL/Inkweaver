@@ -205,6 +205,15 @@ class LifePlayer(
         leading = true; leadX = x; leadZ = z
     }
     fun leadEnd() { leading = false }
+    var waiting = false
+    private var responseSteps: List<LifeStep>? = null
+    internal val answering: Boolean
+        get() = leading || chosen != null || felt < JOLT_SEC || stroked || activeSteps === responseSteps
+    internal val waits: Boolean get() = waiting && !answering
+    internal fun flown(x: Float, z: Float, direction: Float) {
+        posX = x; posZ = z; heading = direction
+    }
+
     /** How it carries itself near someone, from what its bond is made of. */
     private val carriage: Character = when {
         bond.has(BondWord.ROAR, BondWord.LUNGE, BondWord.STALK) -> Character.BOLD
@@ -538,13 +547,15 @@ class LifePlayer(
         if (plan.touch.isEmpty()) return
         touched = true
         startNextTouch(headX, headZ)
+        responseSteps = activeSteps.takeIf { it.isNotEmpty() }
     }
 
     /** Performs [steps] for a rule, unless an answer is already running (IW-43). */
     fun play(steps: List<LifeStep>, headX: Float, headZ: Float) {
         stopIdle(); stopRun()
-        if (activeSteps.isNotEmpty()) return
+        if (activeSteps.isNotEmpty() && !waits) return
         startList(steps, headX, headZ)
+        responseSteps = activeSteps.takeIf { it.isNotEmpty() }
     }
 
     /** The person chose [steps]: whatever it was doing ends, its pose easing on into the first of them. */
@@ -555,6 +566,7 @@ class LifePlayer(
         // It begins inside the next frame, where its call and its effect are read.
         chosen = steps
         asked = steps
+        responseSteps = steps.takeIf { it.isNotEmpty() }
     }
     private var chosen: List<LifeStep>? = null
     /** True from the moment something is chosen until it has been done. */
@@ -726,6 +738,7 @@ class LifePlayer(
 
     /** Ends everything at once and puts the subject cleanly at home (Return, Reset, AI handover). */
     fun reset() {
+        waiting = false; responseSteps = null; leading = false
         posX = 0f; posZ = 0f; offsetY = 0f
         heading = initialHeading; lookYaw = 0f
         carriedPitch = 0f; carriedRoll = 0f
@@ -768,11 +781,12 @@ class LifePlayer(
         if (dt <= 0f) return
         clockSec += dt
         chosen?.let { chosen = null; startList(it, headX, headZ) }
+        val restingHand = waits
         val dist = hypot(headX - atX, headZ - atZ)
         sense(dt, dist, headX, headZ)
         stage(dt, headX, headZ)
         val carried = carryX != 0f || carryZ != 0f
-        if (alive && !thing && !carried) {
+        if (alive && !thing && !carried && !restingHand) {
             relation.advance(
                 dt, atX, atZ, heading, headX, headZ, approach, headSpeed, minHeadDist, standOff(headX, headZ), span, noticeEdge,
                 busy = performing || galloping,
@@ -783,7 +797,7 @@ class LifePlayer(
         trickRest = (trickRest - dt).coerceAtLeast(0f)
 
         // Safety cap: every answer ends within MAX_ANSWER_SEC.
-        if (activeSteps.isNotEmpty()) {
+        if (!restingHand && activeSteps.isNotEmpty()) {
             answerSec += dt
             if (answerSec >= MAX_ANSWER_SEC) { activeSteps = emptyList(); stepIdx = -1 }
         }
@@ -797,10 +811,12 @@ class LifePlayer(
         val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
         val toward = atan2(headZ - atZ, headX - atX)
 
-        ownAccord(dt, headX, headZ)
-        showOff(dt, headX, headZ)
-        if (performing) own?.interrupt()
-        if (lookIn > 0f) {
+        if (!restingHand) {
+            ownAccord(dt, headX, headZ)
+            if (!waiting) showOff(dt, headX, headZ)
+            if (performing) own?.interrupt()
+        }
+        if (!restingHand && lookIn > 0f) {
             lookIn -= dt
             if (lookIn <= 0f) {
                 turnForVisitor(toward)
@@ -808,7 +824,8 @@ class LifePlayer(
             }
         }
         hand(dt)
-        if (stepIdx in activeSteps.indices) {
+        if (restingHand) targetY = baseCrouchY
+        else if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
         } else if ((lookLeft > 0f || pointing || felt < STROKE_GAP) && alive && !thing && !flying) {
             own?.suspend()
@@ -837,8 +854,8 @@ class LifePlayer(
         gestures(dt, dist)
         act(dt)
         lean(headX, headZ)
-        fly(dt, headX, headZ, engaged)
-        look(dt, engaged, toward)
+        if (!restingHand) fly(dt, headX, headZ, engaged)
+        look(dt, engaged, toward, restingHand)
         val prevX = posX; val prevZ = posZ
         if (carried && !thing && across.isNaN()) {
             val way = wrapAngle(atan2(carryZ, carryX) - headingOffsetRad)
@@ -855,9 +872,13 @@ class LifePlayer(
                 wantX = posX + (leadX - posX) * reach; wantZ = posZ + (leadZ - posZ) * reach
                 wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * LED_PACE
             }
+            if (restingHand) shuffle = 0f
             steer(dt, headX, headZ)
-            drift(dt, headX, headZ)
-            if (staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
+            if (restingHand && dist >= standOff(headX, headZ)) {
+                clearingVisitor = false; pressed = false; passSide = 0f
+                moveDrift(dt, headX, headZ, 0f, 0f, Float.POSITIVE_INFINITY, passing = false)
+            } else drift(dt, headX, headZ)
+            if (!restingHand && staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
             if (pressed) {
                 targetSquashY = minOf(targetSquashY, 0.63f)
                 targetLean -= 0.06f
@@ -1067,7 +1088,7 @@ class LifePlayer(
             arc += turned
         }
         lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ
-        if (alive && (!thing || answerOnNear) && mind.feel(dt, dist, approach, headSpeed, reachEdge, nearEdge, noticeEdge, jumped)) enter(headX, headZ)
+        if (!waits && alive && (!thing || answerOnNear) && mind.feel(dt, dist, approach, headSpeed, reachEdge, nearEdge, noticeEdge, jumped)) enter(headX, headZ)
     }
 
     /** A new stage begins: the one start, call or step that belongs to it. */
@@ -1726,10 +1747,10 @@ class LifePlayer(
     private var leant = 0f
 
     /** The eyes lead the neck. Once the visitor is beyond its reach, it goes back to its own gaze. */
-    private fun look(dt: Float, engaged: Boolean, toward: Float) {
+    private fun look(dt: Float, engaged: Boolean, toward: Float, restingHand: Boolean) {
         if (!alive) return
         if (thing) {
-            if (lookLeft > 0f) {
+            if (!restingHand && lookLeft > 0f) {
                 lookLeft -= dt
                 if (!goalOn && !faceOn && spin == 0f && activeSteps.isEmpty()) {
                     faceOn = true; watching = true; faceTo = visitorTurn
@@ -1738,7 +1759,7 @@ class LifePlayer(
             return
         }
         val busy = own?.active == true
-        val person = !busy || own?.lookBack == true || headSpeed > OWN_STARTLED
+        val person = restingHand || !busy || own?.lookBack == true || headSpeed > OWN_STARTLED
         val error = wrapAngle(toward - heading - faceOff)
         val reach = if (relation.contact) CONTACT_LOOK else HEAD_REACH
         val release = ((HEAD_REACH + HEAD_RELEASE - abs(error)) / HEAD_RELEASE).coerceIn(0f, 1f)
@@ -1751,6 +1772,7 @@ class LifePlayer(
         val step = (target - lookYaw) * (1f - exp(-HEAD_RESPONSE * quick * dt))
         lookYaw += step.coerceIn(-HEAD_RATE * quick * dt, HEAD_RATE * quick * dt)
         gazeMoving = abs(target - lookYaw) > 0.02f
+        if (restingHand) return
 
         val rushing = mind.stage != Stage.ALONE && approach > Mind.RUSH
         val behind = relation.situation == Situation.BEHIND
@@ -2002,6 +2024,11 @@ class LifePlayer(
                 }
             }
         }
+        moveDrift(dt, headX, headZ, wantVx, wantVz, remaining, passing)
+        pressed = passing && passTooLate
+    }
+
+    private fun moveDrift(dt: Float, headX: Float, headZ: Float, wantVx: Float, wantVz: Float, remaining: Float, passing: Boolean) {
         val most = GIVE_ACCEL * dt
         giveX += (wantVx - giveX).coerceIn(-most, most)
         giveZ += (wantVz - giveZ).coerceIn(-most, most)
@@ -2019,7 +2046,6 @@ class LifePlayer(
         } else {
             giveX = 0f; giveZ = 0f
         }
-        pressed = passing && passTooLate
     }
 
     private var passSide = 0f
