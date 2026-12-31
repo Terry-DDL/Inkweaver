@@ -2,7 +2,6 @@
 AnatomyTest.inMotionItLooksAheadUprightAndComesWithItsFront
 AnatomyTest.standingTwiceChangesNothingMore
 EyeToEyeTest.closeUpAtlasHeadDensityReliefAndAdaptiveOutlines
-FullWorldTest.everyDirectionHasSomethingNear
 # Depend on the speed of the machine
 MeadowTest.theFullestDesignKeepsEveryItemAndTheLimits
 PaintedWorldTest.everySceneBuildsWithinBudget
