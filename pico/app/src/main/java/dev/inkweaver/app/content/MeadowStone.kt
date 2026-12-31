@@ -486,6 +486,8 @@ internal data class Doing(
     val signTaken: Boolean = false,
     /** Since a hand was last on anything, or what a sign set going was still running. */
     val freeSec: Float = 0f,
+    /** Since the last sign was taken, whatever the hand has done since. */
+    val signSec: Float = 0f,
     /** The brush, or the story, has glowed for as long as it may. */
     val brushOver: Boolean = false,
     val storyOver: Boolean = false,
@@ -543,8 +545,8 @@ private fun calmTurn(d: Doing): Next? {
     if (d.handDue) return Next.HAND
     if (!d.brushUsed && !d.brushHeld && !d.brushOver) {
         if (d.turn == Next.BRUSH) return Next.BRUSH
-        // After a sign: when its act is over and the hand has been away for a while.
-        if (d.signTaken) return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC }
+        // After a sign: when its act is over and the hand has been away for a while. A hand that is never away still gets it.
+        if (d.signTaken) return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC || d.signSec >= BRUSH_BY_SEC }
         if (d.worldSec < BRUSH_ALONE_SEC) return null
         // Who never used a hand is shown the brush; who did and took no sign goes on to what follows.
         if (!d.handUsed) return Next.BRUSH
@@ -564,6 +566,12 @@ internal class Visit {
     var handUsed = false
         private set
     var signTaken = false
+        set(value) {
+            field = value
+            signSec = 0f
+        }
+    var signSec = 0f
+        private set
     var freeSec = 0f
         private set
     var quietSec = 0f
@@ -593,6 +601,7 @@ internal class Visit {
         if (signsOut) handUsed = true
         if (ofBeing) handOver = true
         if (brushHeld) brushTaken = true
+        signSec += dt
         freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
     }
 
@@ -627,6 +636,8 @@ internal const val PUT_BACK_SEC = 10f
 internal const val CALM_GAP_SEC = 8f
 internal const val HAND_MOST_SEC = 40f
 internal const val BRUSH_FREE_SEC = 15f
+/** The brush waits no longer than this after the last sign, also when the hand keeps pointing at things. */
+internal const val BRUSH_BY_SEC = 20f
 internal const val BRUSH_ALONE_SEC = 60f
 internal const val GLOW_MOST_SEC = 30f
 internal const val HOME_BY_SEC = 120f

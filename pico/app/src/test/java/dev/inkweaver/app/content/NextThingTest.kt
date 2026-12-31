@@ -218,7 +218,7 @@ class NextThingTest {
                         inWorld = true, ready = true, brushHeld = held, brushUsed = used, followSec = followSec, follows = follows,
                         idleSec = idleSec, pathNew = !learned.has(Step.PATH), putBackNew = !learned.has(Step.PUT_BACK),
                         worldSec = visit.sec, handDue = !visit.handOver,
-                        handUsed = visit.handUsed, signTaken = visit.signTaken, freeSec = visit.freeSec,
+                        handUsed = visit.handUsed, signTaken = visit.signTaken, freeSec = visit.freeSec, signSec = visit.signSec,
                         brushOver = visit.brushOver, storyOver = visit.storyOver, turn = visit.turn, quietSec = visit.quietSec,
                         storyNew = storyRolled && !learned.has(Step.STORY),
                     ),
@@ -269,6 +269,7 @@ class NextThingTest {
             val world = World(storyRolled = some.nextBoolean())
             var held = false
             var actEnds: Float? = null
+            var took: Float? = null
             var glowed: Next? = null
             // One who does much, or one who does hardly anything.
             val pace = 0.5f + some.nextFloat() * 30f
@@ -277,7 +278,8 @@ class NextThingTest {
                     val at = "seed $seed run $run at ${world.visit.sec}"
                     if (world.visit.sec >= HOME_BY_SEC && !signs && !lit.ofBrush) assertEquals("home, $at", Next.JADE_SEAL, lit)
                     if (lit == Next.BRUSH && glowed != Next.BRUSH) {
-                        val after = actEnds?.let { world.visit.sec - it >= BRUSH_FREE_SEC - 2 * world.dt } == true
+                        val after = actEnds?.let { world.visit.sec - it >= BRUSH_FREE_SEC - 2 * world.dt } == true ||
+                            took?.let { world.visit.sec - it >= BRUSH_BY_SEC - 2 * world.dt } == true
                         assertTrue("brush too soon, $at", world.visit.sec >= BRUSH_ALONE_SEC || after)
                     }
                     glowed = lit
@@ -292,6 +294,7 @@ class NextThingTest {
                         go(minOf(long, 6f), signs = true, scenery = scenery, onThing = true)
                         if (!held && some.nextBoolean()) {
                             world.visit.signTaken = true
+                            took = world.visit.sec
                             world.learned.did(Step.HAND)
                             go(minOf(long, 8f), acting = true)
                             actEnds = world.visit.sec
@@ -373,14 +376,34 @@ class NextThingTest {
             world.until(3f + random.nextFloat() * 20f)
             world.until(world.visit.sec + 2f, signs = true, onThing = true)
             world.visit.signTaken = true
-            world.until(world.visit.sec + 1f + random.nextFloat() * 10f, acting = true)
-            var free = world.visit.sec
-            // The hand comes to something again before it has been away long enough.
-            world.until(free + BRUSH_FREE_SEC - 1f)
-            world.until(world.visit.sec + 1f, onThing = true)
-            free = world.visit.sec
-            world.until(free + BRUSH_FREE_SEC + 1f)
-            assertEquals(free + BRUSH_FREE_SEC, world.began(Next.BRUSH)!!, 3 * world.dt)
+            val took = world.visit.sec
+            world.until(took + 1f + random.nextFloat() * 10f, acting = true)
+            val free = world.visit.sec
+            world.until(took + BRUSH_BY_SEC + 1f)
+            assertEquals(minOf(free + BRUSH_FREE_SEC, took + BRUSH_BY_SEC), world.began(Next.BRUSH)!!, 3 * world.dt)
+        }
+    }
+
+    @Test
+    fun theBrushComesAfterASignAlsoWhenTheHandIsAlwaysOnSomething() {
+        // World 16:45:25, three signs taken by :52, then the hand kept pointing at things: no brush at all in his run.
+        repeat(20) {
+            saved = emptySet()
+            val world = World()
+            world.until(10f + random.nextFloat() * 8f)
+            repeat(3) {
+                world.until(world.visit.sec + 2f, signs = true, onThing = true)
+                world.visit.signTaken = true
+                world.until(world.visit.sec + 1.5f, onThing = true)
+            }
+            val took = world.visit.sec - 1.5f
+            // He looks at the signs once more and takes none.
+            world.until(took + 6f, onThing = true)
+            world.until(took + 9f, signs = true, onThing = true)
+            world.until(took + BRUSH_BY_SEC + 2f, onThing = true)
+            assertEquals(took + BRUSH_BY_SEC, world.began(Next.BRUSH)!!, 4 * world.dt)
+            assertEquals(Step.BRUSH, world.words.last().second)
+            world.assertCalm()
         }
     }
 

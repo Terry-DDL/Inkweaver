@@ -1055,6 +1055,7 @@ fun HomeStage(
                     handUsed = guide.visit.handUsed,
                     signTaken = guide.visit.signTaken,
                     freeSec = guide.visit.freeSec,
+                    signSec = guide.visit.signSec,
                     brushOver = guide.visit.brushOver,
                     storyOver = guide.visit.storyOver,
                     turn = guide.visit.turn,
