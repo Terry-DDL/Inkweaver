@@ -466,6 +466,9 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     /** Signs are out or still fading: nothing else should stand where they are. */
     val onScreen: Boolean get() = out != null || signs.visible
 
+    /** The signs that are out are the being's. */
+    val ofBeing: Boolean get() = out?.thing?.being == true
+
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
     fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
@@ -514,6 +517,15 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         Log.i(TAG, "sign taken: ${choice.word}")
         turn.take(o.thing, choice)
         away()
+    }
+
+    /** Takes the sign that [ray] is on, for a click that something before it was given; false where no sign is. */
+    fun takeUnder(ray: HandRay?): Boolean {
+        val now = out ?: return false
+        val on = ray?.built(now.follow)?.signUnder(now.layout) ?: return false
+        if (on < 0) return false
+        tap(panes.entities.elementAt(on))
+        return true
     }
 
     fun clear() {

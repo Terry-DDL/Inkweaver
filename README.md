@@ -13,7 +13,7 @@ Formerly Inkweaver; the package name and repository keep the old name.
 - At the same moment a picture of the drawing may be sent to an AI design service. Its answer describes a being and its world, which take the place of the first one. If no answer comes, the device itself makes a being from the strokes.
 - Worlds are painted on land, on and under water and in the air, with hills, far ridges, plants, buildings, animals, weather and spatial sound.
 - A living being walks, swims or flies, has a life of its own when left alone, and answers a person who comes near or touches it.
-- Inside, the jade seal ends the world: the finished sheet gets its story, is rolled up and a blank one rises. The back key returns to the drawing without ending it.
+- Inside, one touch of the jade seal ends the world: the finished sheet gets its story, is rolled up and a blank one rises. The back key returns to the drawing without ending it.
 
 **Unfurl has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown.
 

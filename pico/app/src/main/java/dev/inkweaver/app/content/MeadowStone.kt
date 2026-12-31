@@ -479,10 +479,19 @@ internal data class Doing(
     val brushHeld: Boolean = false,
     val brushUsed: Boolean = false,
     val worldSec: Float = 0f,
-    /** Since the brush's turn began; where it is not told, that was on arrival. */
-    val brushSec: Float? = null,
-    /** Nobody has yet shown this person the resting hand, and there is a being to rest it on. */
-    val handNew: Boolean = false,
+    /** There is a being to rest a hand on, and in this visit no signs have come out yet. */
+    val handDue: Boolean = false,
+    /** Signs have come out or the being was stroked, at some time in this visit. */
+    val handUsed: Boolean = false,
+    val signTaken: Boolean = false,
+    /** Since a hand was last on anything, or what a sign set going was still running. */
+    val freeSec: Float = 0f,
+    /** The brush, or the story, has glowed for as long as it may. */
+    val brushOver: Boolean = false,
+    val storyOver: Boolean = false,
+    /** The turn that was on a moment ago, and how long it is since anything was said or glowed. */
+    val turn: Next? = null,
+    val quietSec: Float = CALM_GAP_SEC,
     /** Those that are only for who has not done them yet: the bowl, the first line, the way back and the story. */
     val undoNew: Boolean = false,
     val pathNew: Boolean = false,
@@ -502,14 +511,15 @@ internal fun nextThing(d: Doing): Next? = when {
     !d.ready || d.busy -> null
     d.inWorld -> when {
         d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
+        // The way back is always found: by then it glows, whatever was done and also with the brush in the hand.
+        d.worldSec >= HOME_BY_SEC -> Next.JADE_SEAL
         d.brushHeld && !d.brushUsed && d.pathNew -> Next.PATH
         d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC -> Next.PUT_BACK
-        d.brushUsed -> goingHome(d)
-        d.brushHeld -> null
-        d.handNew && d.worldSec < HAND_FROM_SEC -> null
-        d.handNew && d.worldSec < HAND_UNTIL_SEC -> Next.HAND
-        (d.brushSec ?: d.worldSec) < BRUSH_GLOWS_SEC -> Next.BRUSH
-        else -> goingHome(d)
+        // Nothing else begins just before that.
+        d.worldSec > HOME_BY_SEC - CALM_GAP_SEC -> d.turn.takeIf { it == Next.JADE_SEAL }
+        d.brushHeld && !d.brushUsed -> null
+        // A new turn waits for a calm moment; the one that is on goes on.
+        else -> calmTurn(d)?.takeIf { it == d.turn || d.quietSec >= CALM_GAP_SEC }
     }
     d.finished -> Next.PAPER
     d.strokes == 0 && !d.marked -> Next.SHEET
@@ -518,15 +528,108 @@ internal fun nextThing(d: Doing): Next? = when {
     else -> null
 }
 
-/** The jade seal's turn; a story that nobody has opened has its own first. */
-private fun goingHome(d: Doing) = if (d.storyNew) Next.STORY else Next.JADE_SEAL
+/** It is said of the brush in the hand, or of what it has just drawn. */
+internal val Next?.ofBrush: Boolean get() = this == Next.PATH || this == Next.FOLLOW || this == Next.BLOOM || this == Next.PUT_BACK
+
+/**
+ * Whether the light of [next] is kept back: signs or the seal are before the eyes ([covered]), or the brush is in the
+ * hand and this is not said of it. The way back at its latest time, [sec] into the visit, is not kept back by the brush.
+ */
+internal fun keptBack(next: Next?, covered: Boolean, brushHeld: Boolean, sec: Float): Boolean =
+    covered || brushHeld && !next.ofBrush && !(next == Next.JADE_SEAL && sec >= HOME_BY_SEC)
+
+/** Whose turn it is in the world by what has been done: the resting hand, the brush, the story, the way back. */
+private fun calmTurn(d: Doing): Next? {
+    if (d.handDue) return Next.HAND
+    if (!d.brushUsed && !d.brushHeld && !d.brushOver) {
+        if (d.turn == Next.BRUSH) return Next.BRUSH
+        // After a sign: when its act is over and the hand has been away for a while.
+        if (d.signTaken) return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC }
+        if (d.worldSec < BRUSH_ALONE_SEC) return null
+        // Who never used a hand is shown the brush; who did and took no sign goes on to what follows.
+        if (!d.handUsed) return Next.BRUSH
+    }
+    return if (d.storyNew && !d.storyOver) Next.STORY else Next.JADE_SEAL
+}
+
+/**
+ * What has been done in one visit of the world, for [nextThing]. [hear] before it is asked, [showed] with its answer,
+ * both once a frame after the way in.
+ */
+internal class Visit {
+    var sec = 0f
+        private set
+    var handOver = false
+        private set
+    var handUsed = false
+        private set
+    var signTaken = false
+    var freeSec = 0f
+        private set
+    var quietSec = 0f
+        private set
+    var turn: Next? = null
+        private set
+    private var handIdle = 0f
+    private var brushShown = 0f
+    private var storyShown = 0f
+    private var signs = false
+    private var brushTaken = false
+    private val past = HashSet<Step>()
+    private var said: Step? = null
+
+    val brushOver: Boolean get() = brushTaken || brushShown >= GLOW_MOST_SEC
+    val storyOver: Boolean get() = storyShown >= GLOW_MOST_SEC
+
+    /**
+     * [signsOut]: signs are out, [ofBeing] those of the being: a tree's signs are not a hand on what he drew.
+     * [petted]: the being was just stroked, which is no sign. [onThing]: a hand is on something, or holds
+     * something. [acting]: something still does what a sign asked. [brushHeld]: the brush is in the hand; once it was,
+     * its turn is over.
+     */
+    fun hear(dt: Float, signsOut: Boolean, ofBeing: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean, brushHeld: Boolean) {
+        sec += dt
+        signs = signsOut
+        if (signsOut) handUsed = true
+        if (ofBeing) handOver = true
+        if (brushHeld) brushTaken = true
+        freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
+    }
+
+    /** [line] as it is said in this visit: one that another line has followed does not come again; its light may. */
+    fun once(line: Step?): Step? {
+        if (line == null || line in past) return null
+        if (line != said) { said?.let(past::add); said = line }
+        return line
+    }
+
+    /** [next] is what [nextThing] said; [seen] says that its light or its words could be seen. */
+    fun showed(next: Next?, seen: Boolean, dt: Float) {
+        turn = next.takeIf { seen }
+        quietSec = if (seen && next != null || signs) 0f else quietSec + dt
+        when (turn) {
+            // It goes when nobody has done anything for so long while it was there.
+            Next.HAND -> {
+                handIdle = if (freeSec > 0f) handIdle + dt else 0f
+                if (handIdle >= HAND_MOST_SEC) handOver = true
+            }
+            Next.BRUSH -> brushShown += dt
+            Next.STORY -> storyShown += dt
+            else -> Unit
+        }
+    }
+}
 
 internal const val REST_SEC = 2f
 internal const val FOLLOW_SEC = 3f
 internal const val PUT_BACK_SEC = 10f
-internal const val BRUSH_GLOWS_SEC = 20f
-internal const val HAND_FROM_SEC = 3f
-internal const val HAND_UNTIL_SEC = 15f
+/** Nothing is said and nothing glows for so long after the world has opened, or after the last light or line. */
+internal const val CALM_GAP_SEC = 8f
+internal const val HAND_MOST_SEC = 40f
+internal const val BRUSH_FREE_SEC = 15f
+internal const val BRUSH_ALONE_SEC = 60f
+internal const val GLOW_MOST_SEC = 30f
+internal const val HOME_BY_SEC = 120f
 
 /** What a drag says to the line on the ground. */
 internal enum class LineStep { BEGIN, MOVE, END }
@@ -588,8 +691,14 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
 }
 
 /**
- * The jade seal is taken while the brush is out: the brush goes back first, then the seal can be crushed. True when it
- * was sent back now.
+ * A touch on the jade seal. Where it is on a sign that lies behind the seal's pad, the sign takes it. True when the
+ * seal was taken by it.
+ */
+internal fun tapSeal(crush: SealCrush, onSign: () -> Boolean): Boolean = !onSign() && crush.take()
+
+/**
+ * The jade seal is taken while the brush is out: the brush goes back first, then the seal cracks. True when it was sent
+ * back now.
  */
 internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
     if (!sealTaken || !brush.held) return false
@@ -598,13 +707,12 @@ internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
 }
 
 /**
- * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal, the pads and the
- * press. A broken seal stays broken.
+ * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal and the press. A
+ * broken seal stays broken.
  */
-internal fun letGoOfHolds(brush: BrushHold, crush: SealCrush, padHeld: BooleanArray, press: Press, seals: List<SealPress>) {
+internal fun letGoOfHolds(brush: BrushHold, crush: SealCrush, press: Press, seals: List<SealPress>) {
     brush.drop()
     if (crush.burst < 0f) crush.mend()
-    padHeld.fill(false)
     press.up()
     seals.forEach { it.pointed = false }
 }

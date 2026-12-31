@@ -158,10 +158,10 @@ class StoneTest {
         assertNull("sealed", nextThing(desk.copy(strokes = 3, restSec = 9f, marked = true)))
         assertEquals(Next.PAPER, nextThing(desk.copy(strokes = 3, marked = true, finished = true)))
         val world = Doing(inWorld = true, ready = true)
-        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(0f, 19f))))
+        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(BRUSH_ALONE_SEC, 90f))))
         assertNull("he has it", nextThing(world.copy(brushHeld = true)))
         assertEquals(Next.JADE_SEAL, nextThing(world.copy(brushHeld = random.nextBoolean(), brushUsed = true)))
-        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = BRUSH_GLOWS_SEC)))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = HOME_BY_SEC)))
         assertNull(nextThing(world.copy(ready = false)))
         assertNull(nextThing(world.copy(brushUsed = true, busy = true)))
     }
@@ -171,28 +171,27 @@ class StoneTest {
         val brush = BrushHold { step, _ -> lines.add(step) }
         val crush = SealCrush()
         val press = Press()
-        val pads = booleanArrayOf(true)
         val seal = SealPress().also { it.pointed = true }
         brush.tapPot()
         brush.press(P3(0f, 0f, -1f))
         brush.drag(P3(range(-1f, 1f), 0f, -2f))
-        crush.held = true
+        crush.take()
         repeat(10) { crush.tick(1f / 60f) }
         press.down()
-        letGoOfHolds(brush, crush, pads, press, listOf(seal))
+        letGoOfHolds(brush, crush, press, listOf(seal))
         brush.release()
         assertEquals("seed $seed: an unfinished line is not ended", listOf(LineStep.BEGIN, LineStep.MOVE), lines)
-        assertFalse(brush.held || brush.drawing || crush.held || pads[0] || press.down || seal.pointed)
+        assertFalse(brush.held || brush.drawing || crush.taken || press.down || seal.pointed)
         assertEquals(0f, crush.cracks, 0f)
-        // Nothing breaks it unless it is pressed anew.
+        // Nothing breaks it unless it is touched anew.
         repeat(600) { assertFalse(crush.tick(1f / 60f)) }
     }
 
     @Test fun aBrokenSealStaysBrokenWhenLetGo() {
-        val crush = SealCrush().also { it.held = true }
+        val crush = SealCrush().also { it.take() }
         repeat(600) { crush.tick(1f / 60f) }
         val burst = crush.burst
-        letGoOfHolds(BrushHold { _, _ -> }, crush, booleanArrayOf(false), Press(), emptyList())
+        letGoOfHolds(BrushHold { _, _ -> }, crush, Press(), emptyList())
         assertEquals(burst, crush.burst, 0f)
     }
 
@@ -266,30 +265,73 @@ class StoneTest {
         }
     }
 
-    /** The way back: whatever is done with the brush, holding the seal breaks it. */
-    @Test fun theSealStillBreaksWithTheBrushInTheHand() {
-        val brush = BrushHold { _, _ -> }
-        brush.tapPot()
-        brush.press(P3(0f, 0f, -1f))
-        val crush = SealCrush()
-        crush.held = true
-        var burst = false
-        repeat(600) { burst = crush.tick(1f / 60f) || burst }
-        assertTrue(burst)
+    /** Frames of any length until it bursts, and how long that took; null when it never does. */
+    private fun SealCrush.run(brushHome: () -> Boolean = { true }, each: () -> Unit = {}): Float? {
+        var sec = 0f
+        repeat(2_000) {
+            each()
+            val dt = range(0.005f, 0.05f)
+            sec += dt
+            if (tick(dt, brushHome())) return sec
+        }
+        return null
     }
 
-    @Test
-    fun aSealTakenWithTheBrushOutSendsTheBrushHomeAndThenCracks() {
-        val brush = BrushHold { _, _ -> }
-        val crush = SealCrush()
-        brush.tapPot()
-        var burst = false
-        repeat(60) {
-            brushBackFirst(true, brush)
-            crush.held = !brush.held
-            burst = crush.tick(0.05f) || burst
+    @Test fun oneTouchBreaksTheSealByItselfInTheTimeOfAFullHold() {
+        repeat(100) {
+            val crush = SealCrush()
+            assertTrue(tapSeal(crush) { false })
+            // Nothing more is told to it: that the finger left it early changes nothing.
+            val took = crush.run()!!
+            assertEquals("seed $seed", SealCrush.CRACK_SECONDS, took, 0.051f)
         }
-        assertFalse("the brush is home", brush.held)
-        assertTrue("the seal broke", burst)
+    }
+
+    @Test fun moreTouchesWhileItBreaksDoNothingAndItBurstsOnce() {
+        repeat(100) {
+            val crush = SealCrush()
+            crush.take()
+            val took = crush.run(each = { if (random.nextBoolean()) assertFalse("seed $seed", crush.take()) })!!
+            assertEquals("seed $seed", SealCrush.CRACK_SECONDS, took, 0.051f)
+            repeat(200) {
+                assertFalse("seed $seed", crush.take())
+                assertFalse("seed $seed: home once", crush.tick(range(0f, 0.05f)))
+            }
+        }
+    }
+
+    @Test fun aTouchWithTheBrushInTheHandSendsItHomeAndThenTheSealBreaks() {
+        repeat(100) {
+            val brush = BrushHold { _, _ -> }
+            val crush = SealCrush()
+            brush.tapPot()
+            crush.take()
+            assertTrue(brushBackFirst(crush.taken, brush))
+            // It flies for a while: no crack runs before it stands in its pot.
+            repeat(random.nextInt(200)) { assertFalse(crush.tick(0.02f, brushHome = false)) }
+            assertEquals("seed $seed", 0f, crush.cracks, 0f)
+            assertNotNull("seed $seed", crush.run())
+            assertFalse(brush.held)
+        }
+    }
+
+    @Test fun aClickThatIsOnASignTakesTheSignAndNotTheSeal() {
+        val crush = SealCrush()
+        var signs = 0
+        assertFalse(tapSeal(crush) { signs++; true })
+        assertEquals(1, signs)
+        assertNull("the seal stands", crush.run())
+    }
+
+    @Test fun returnWhileItBreaksLeavesItWholeAndItNeverBursts() {
+        repeat(100) {
+            val crush = SealCrush()
+            crush.take()
+            var sec = range(0f, SealCrush.CRACK_SECONDS - 0.06f)
+            while (sec > 0f) { assertFalse(crush.tick(0.02f)); sec -= 0.02f }
+            letGoOfHolds(BrushHold { _, _ -> }, crush, Press(), emptyList())
+            assertNull("seed $seed", crush.run())
+            assertEquals(0f, crush.cracks, 0f)
+        }
     }
 }
