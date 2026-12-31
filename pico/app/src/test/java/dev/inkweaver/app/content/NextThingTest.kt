@@ -45,7 +45,7 @@ class NextThingTest {
         assertNull("not at once", learned.line(world.copy(quietSec = CALM_GAP_SEC * 0.9f)))
         assertEquals(Step.HAND, learned.line(world))
         learned.did(Step.HAND)
-        val after = world.copy(handDue = false, signTaken = true, freeSec = BRUSH_FREE_SEC)
+        val after = world.copy(handDue = false, signTaken = true, freeSec = BRUSH_FREE_SEC, worldSec = BRUSH_ALONE_SEC)
         assertEquals(Step.BRUSH, learned.line(after))
         learned.did(Step.BRUSH)
         val held = after.copy(brushHeld = true)
@@ -63,7 +63,7 @@ class NextThingTest {
         val back = drew.copy(brushHeld = false, putBackNew = false)
         assertEquals(Step.STORY, learned.line(back))
         learned.did(Step.STORY)
-        assertEquals(Step.HOME, learned.line(back.copy(storyNew = false)))
+        assertEquals(Step.HOME, learned.line(back.copy(storyNew = false, worldSec = HOME_BY_SEC)))
         learned.did(Step.HOME)
         assertEquals(Step.SCROLL, learned.line(desk.copy(strokes = 2, marked = true, finished = true)))
         learned.did(Step.SCROLL)
@@ -72,9 +72,14 @@ class NextThingTest {
 
     @Test
     fun aStoryNobodyOpenedComesBeforeTheWayHomeAlsoWithoutTheBrush() {
-        val world = Doing(inWorld = true, ready = true, worldSec = BRUSH_ALONE_SEC + random.nextFloat() * 40f, brushOver = true, storyNew = true)
+        val beforeHome = HOME_BY_SEC - CALM_GAP_SEC
+        val world = Doing(
+            inWorld = true, ready = true, brushOver = true, storyNew = true,
+            worldSec = BRUSH_ALONE_SEC + random.nextFloat() * (beforeHome - BRUSH_ALONE_SEC) * 0.99f,
+        )
         assertEquals(Next.STORY, nextThing(world))
-        assertEquals(Next.JADE_SEAL, nextThing(world.copy(storyNew = false)))
+        assertNull(nextThing(world.copy(storyNew = false)))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = HOME_BY_SEC, quietSec = 0f)))
     }
 
     @Test
@@ -203,7 +208,7 @@ class NextThingTest {
 
         fun until(
             sec: Float, signs: Boolean = false, scenery: Boolean = false, onThing: Boolean = false, acting: Boolean = false,
-            held: Boolean = false, petted: Boolean = false, frame: (Next?) -> Unit = {},
+            held: Boolean = false, petted: Boolean = false, busy: Boolean = false, frame: (Next?) -> Unit = {},
         ) {
             while (visit.sec < sec) {
                 if (held || used) learned.did(Step.BRUSH)
@@ -220,7 +225,7 @@ class NextThingTest {
                         worldSec = visit.sec, handDue = !visit.handOver,
                         handUsed = visit.handUsed, signTaken = visit.signTaken, freeSec = visit.freeSec, signSec = visit.signSec,
                         brushOver = visit.brushOver, storyOver = visit.storyOver, turn = visit.turn, quietSec = visit.quietSec,
-                        storyNew = storyRolled && !learned.has(Step.STORY),
+                        storyNew = storyRolled && !learned.has(Step.STORY), busy = busy,
                     ),
                 )
                 val seen = !keptBack(now, signs, held, visit.sec)
@@ -251,6 +256,8 @@ class NextThingTest {
             for ((at, what) in glows) {
                 // At its latest time the way back glows, whatever was there just before.
                 if (what == Next.JADE_SEAL && at >= HOME_BY_SEC) continue
+                // The brush is due on the clock, and does not wait out another quiet gap.
+                if (what == Next.BRUSH && at + 2 * dt >= BRUSH_ALONE_SEC) continue
                 // What answers the brush comes at once.
                 if (what.ofBrush) continue
                 val before = ends.lastOrNull { it < at - dt / 2f } ?: 0f
@@ -268,8 +275,6 @@ class NextThingTest {
             val some = Random(seed)
             val world = World(storyRolled = some.nextBoolean())
             var held = false
-            var actEnds: Float? = null
-            var took: Float? = null
             var glowed: Next? = null
             // One who does much, or one who does hardly anything.
             val pace = 0.5f + some.nextFloat() * 30f
@@ -277,11 +282,8 @@ class NextThingTest {
                 world.until(world.visit.sec + sec, signs, scenery, onThing, acting, held, petted) { lit ->
                     val at = "seed $seed run $run at ${world.visit.sec}"
                     if (world.visit.sec >= HOME_BY_SEC && !signs && !lit.ofBrush) assertEquals("home, $at", Next.JADE_SEAL, lit)
-                    if (lit == Next.BRUSH && glowed != Next.BRUSH) {
-                        val after = actEnds?.let { world.visit.sec - it >= BRUSH_FREE_SEC - 2 * world.dt } == true ||
-                            took?.let { world.visit.sec - it >= BRUSH_BY_SEC - 2 * world.dt } == true
-                        assertTrue("brush too soon, $at", world.visit.sec >= BRUSH_ALONE_SEC || after)
-                    }
+                    if (lit == Next.BRUSH && glowed != Next.BRUSH)
+                        assertTrue("brush too soon, $at", world.visit.sec >= BRUSH_ALONE_SEC)
                     glowed = lit
                 }
             while (world.visit.sec < HOME_BY_SEC + 20f) {
@@ -294,10 +296,8 @@ class NextThingTest {
                         go(minOf(long, 6f), signs = true, scenery = scenery, onThing = true)
                         if (!held && some.nextBoolean()) {
                             world.visit.signTaken = true
-                            took = world.visit.sec
                             world.learned.did(Step.HAND)
                             go(minOf(long, 8f), acting = true)
-                            actEnds = world.visit.sec
                         }
                     }
                     3 -> { held = !held; go(long) }
@@ -309,7 +309,7 @@ class NextThingTest {
             val said = world.words.map { it.second }
             assertEquals("a line twice, seed $seed: $said", said.distinct(), said.filterIndexed { i, step -> i == 0 || said[i - 1] != step })
             for ((at, step) in world.words) {
-                if (step in answers || step == Step.HOME && at >= HOME_BY_SEC) continue
+                if (step in answers || step == Step.HOME && at >= HOME_BY_SEC || step == Step.BRUSH && at + 2 * world.dt >= BRUSH_ALONE_SEC) continue
                 val before = world.wordEnds.lastOrNull { it < at - world.dt / 2f } ?: continue
                 assertTrue("two lines, seed $seed: $step at $at after $before", at - before >= CALM_GAP_SEC - 2 * world.dt)
             }
@@ -322,20 +322,22 @@ class NextThingTest {
         world.until(CALM_GAP_SEC + 1f + random.nextFloat() * 5f)
         world.until(world.visit.sec + world.dt, petted = true, onThing = true)
         assertTrue(!world.visit.handOver)
-        world.until(110f)
-        assertEquals(listOf(Next.HAND, Next.BRUSH), world.glows.take(2).map { it.second })
-        assertTrue(world.began(Next.BRUSH)!! >= BRUSH_ALONE_SEC)
+        world.until(HOME_BY_SEC + 1f)
+        assertEquals(listOf(Next.HAND, Next.BRUSH, Next.JADE_SEAL), world.glows.map { it.second })
+        assertEquals(BRUSH_ALONE_SEC, world.began(Next.BRUSH)!!, 2 * world.dt)
+        assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
     }
 
     @Test
     fun aBrushTakenAndPutBackHasHadItsTurn() {
         val world = World()
-        world.until(BRUSH_ALONE_SEC + 2f)
-        world.until(world.visit.sec + 1f + random.nextFloat() * 10f, held = true)
-        val back = world.visit.sec
+        world.until(4f)
+        world.until(6f, held = true)
+        world.draw()
+        world.until(8f, held = true)
         world.until(HOME_BY_SEC + 1f)
-        assertTrue(world.glows.none { it.second == Next.BRUSH && it.first > back })
-        assertEquals(listOf(Next.STORY, Next.JADE_SEAL), world.glows.filter { it.first > back }.map { it.second })
+        assertTrue(world.glows.none { it.second == Next.BRUSH })
+        assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
     }
 
     @Test
@@ -343,29 +345,31 @@ class NextThingTest {
         for (drawn in listOf(false, true)) {
             saved = emptySet()
             val world = World()
-            world.until(10f + random.nextFloat() * 80f)
+            world.until(5f + random.nextFloat() * 10f)
             if (drawn) world.draw()
             world.until(HOME_BY_SEC + 1f, held = true)
             assertEquals("drawn $drawn", Next.JADE_SEAL, world.glows.last().second)
+            assertEquals("drawn $drawn", HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
         }
     }
 
     @Test
-    fun theOwnersRunShowsNoBrushBeforeASignIsTaken() {
-        // World 17:50:41, signs :51 and none taken, then he goes on playing: story :51:18 and home :32 in his run.
+    fun signsOpenedAndLeftStillBringTheBrushAndTheWayHome() {
         val world = World()
         world.until(10f)
         world.until(10f + 2f + random.nextFloat() * 8f, signs = true, onThing = true)
-        val out = world.visit.sec
-        world.until(59f)
-        assertEquals(listOf(Step.HAND), world.words.map { it.second })
-        assertNull("no brush at :57", world.began(Next.BRUSH))
-        assertEquals(CALM_GAP_SEC, world.began(Next.HAND)!!, 2 * world.dt)
-        world.until(130f)
-        assertNull("he used his hand and took none", world.began(Next.BRUSH))
-        assertTrue("story after ${world.began(Next.STORY)}", world.began(Next.STORY)!! >= maxOf(BRUSH_ALONE_SEC, out + CALM_GAP_SEC))
-        assertTrue(world.began(Next.JADE_SEAL)!! <= HOME_BY_SEC + world.dt)
+        assertTrue(world.visit.handUsed)
+        assertTrue(!world.visit.signTaken)
+        world.until(HOME_BY_SEC + 1f)
+        assertEquals(BRUSH_ALONE_SEC, world.began(Next.BRUSH)!!, 2 * world.dt)
+        assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
         world.assertCalm()
+        val late = Doing(inWorld = true, ready = true, handUsed = true, storyNew = true, worldSec = 57f, quietSec = CALM_GAP_SEC)
+        assertNull("the old minute still has no brush", lateAsBefore(late))
+        assertEquals(Next.STORY, lateAsBefore(late.copy(worldSec = 60f)))
+        assertEquals(Next.JADE_SEAL, lateAsBefore(late.copy(worldSec = 120f, quietSec = 0f)))
+        assertEquals(Next.BRUSH, nextThing(late.copy(worldSec = BRUSH_ALONE_SEC, quietSec = 0f)))
+        assertEquals(Next.JADE_SEAL, nextThing(late.copy(worldSec = HOME_BY_SEC, quietSec = 0f, handDue = true, storyNew = true)))
     }
 
     @Test
@@ -373,50 +377,97 @@ class NextThingTest {
         repeat(20) {
             saved = emptySet()
             val world = World()
-            world.until(3f + random.nextFloat() * 20f)
-            world.until(world.visit.sec + 2f, signs = true, onThing = true)
+            world.until(1.2f + random.nextFloat() * 0.8f)
+            world.until(world.visit.sec + 0.4f + random.nextFloat() * 0.4f, signs = true, onThing = true)
             world.visit.signTaken = true
+            world.learned.did(Step.HAND)
             val took = world.visit.sec
-            world.until(took + 1f + random.nextFloat() * 10f, acting = true)
-            val free = world.visit.sec
-            world.until(took + BRUSH_BY_SEC + 1f)
-            assertEquals(minOf(free + BRUSH_FREE_SEC, took + BRUSH_BY_SEC), world.began(Next.BRUSH)!!, 3 * world.dt)
+            world.until(took + 0.3f + random.nextFloat() * 0.4f, acting = true)
+            val early = minOf(world.visit.sec + BRUSH_FREE_SEC, took + BRUSH_BY_SEC)
+            assertTrue("the old sign time is before the clock: $early", early < BRUSH_ALONE_SEC - 1f)
+            world.until(BRUSH_ALONE_SEC - 0.3f)
+            assertNull(world.began(Next.BRUSH))
+            world.until(BRUSH_ALONE_SEC + 1f)
+            assertEquals(BRUSH_ALONE_SEC, world.began(Next.BRUSH)!!, 2 * world.dt)
         }
     }
 
     @Test
-    fun theBrushComesAfterASignAlsoWhenTheHandIsAlwaysOnSomething() {
-        // World 16:45:25, three signs taken by :52, then the hand kept pointing at things: no brush at all in his run.
-        repeat(20) {
-            saved = emptySet()
-            val world = World()
-            world.until(10f + random.nextFloat() * 8f)
-            repeat(3) {
-                world.until(world.visit.sec + 2f, signs = true, onThing = true)
-                world.visit.signTaken = true
-                world.until(world.visit.sec + 1.5f, onThing = true)
-            }
-            val took = world.visit.sec - 1.5f
-            // He looks at the signs once more and takes none.
-            world.until(took + 6f, onThing = true)
-            world.until(took + 9f, signs = true, onThing = true)
-            world.until(took + BRUSH_BY_SEC + 2f, onThing = true)
-            assertEquals(took + BRUSH_BY_SEC, world.began(Next.BRUSH)!!, 4 * world.dt)
-            assertEquals(Step.BRUSH, world.words.last().second)
-            world.assertCalm()
+    fun earlyActsDoNotBringTheBrushOrTheWayHomeBeforeTheyAreDue() {
+        val world = World()
+        world.until(3f)
+        world.until(5f, signs = true, onThing = true)
+        world.visit.signTaken = true
+        world.learned.did(Step.HAND)
+        world.until(7f, acting = true)
+        world.until(9f, held = true)
+        world.draw()
+        world.until(12f, held = true)
+        world.until(BRUSH_ALONE_SEC - 0.2f)
+        assertNull(world.began(Next.BRUSH))
+        assertNull(world.began(Next.JADE_SEAL))
+        assertTrue(world.began(Next.FOLLOW) != null || world.began(Next.BLOOM) != null)
+        world.until(HOME_BY_SEC + 1f)
+        assertNull(world.began(Next.BRUSH))
+        assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
+
+        val early = Doing(
+            inWorld = true, ready = true, brushOver = true, brushUsed = true, storyNew = false,
+            worldSec = BRUSH_ALONE_SEC, quietSec = CALM_GAP_SEC,
+        )
+        assertNull(nextThing(early))
+        assertEquals(Next.JADE_SEAL, nextThing(early.copy(worldSec = HOME_BY_SEC, quietSec = 0f)))
+        val signed = Doing(
+            inWorld = true, ready = true, signTaken = true, freeSec = BRUSH_FREE_SEC, signSec = BRUSH_BY_SEC,
+            worldSec = BRUSH_ALONE_SEC - 1f, quietSec = CALM_GAP_SEC,
+        )
+        assertNull(nextThing(signed))
+        assertEquals(Next.BRUSH, nextThing(signed.copy(worldSec = BRUSH_ALONE_SEC, quietSec = 0f)))
+
+        saved = emptySet()
+        val covered = World()
+        covered.until(HOME_BY_SEC - 1f, held = true)
+        covered.draw()
+        val started = covered.visit.sec
+        covered.until(HOME_BY_SEC + FOLLOW_SEC + 1f, held = true) { lit ->
+            if (covered.visit.sec >= HOME_BY_SEC && covered.visit.sec < started + FOLLOW_SEC - covered.dt)
+                assertTrue(lit == Next.FOLLOW || lit == Next.BLOOM)
         }
+        val homeAt = covered.began(Next.JADE_SEAL)!!
+        assertTrue(homeAt >= HOME_BY_SEC)
+        assertTrue(homeAt <= started + FOLLOW_SEC + 2 * covered.dt)
+    }
+
+    @Test
+    fun theBrushComesAfterASignAlsoWhenTheHandIsAlwaysOnSomething() {
+        val world = World()
+        world.until(6f)
+        world.until(8f, signs = true, onThing = true)
+        world.visit.signTaken = true
+        val took = world.visit.sec
+        world.until(BRUSH_ALONE_SEC + 1f, onThing = true)
+        assertTrue(took + BRUSH_BY_SEC > BRUSH_ALONE_SEC)
+        assertEquals(BRUSH_ALONE_SEC, world.began(Next.BRUSH)!!, 2 * world.dt)
+        saved = emptySet()
+        val covered = World()
+        covered.until(22f)
+        covered.until(30f, signs = true, onThing = true)
+        assertNull(covered.began(Next.BRUSH))
+        val cleared = covered.visit.sec
+        covered.until(cleared + covered.dt)
+        assertEquals(cleared + covered.dt, covered.began(Next.BRUSH)!!, covered.dt)
     }
 
     @Test
     fun nobodyDoesAnything() {
         val world = World()
-        world.until(200f)
-        assertEquals(listOf(Next.HAND, Next.BRUSH, Next.STORY, Next.JADE_SEAL), world.glows.map { it.second })
+        world.until(HOME_BY_SEC + 1f)
+        assertEquals(listOf(Next.HAND, Next.BRUSH, Next.JADE_SEAL), world.glows.map { it.second })
         assertEquals(CALM_GAP_SEC, world.began(Next.HAND)!!, 2 * world.dt)
-        assertEquals("the hand's line goes", CALM_GAP_SEC + HAND_MOST_SEC, world.ends[0], 3 * world.dt)
         assertEquals(BRUSH_ALONE_SEC, world.began(Next.BRUSH)!!, 2 * world.dt)
-        assertEquals("the brush at most so long", BRUSH_ALONE_SEC + GLOW_MOST_SEC, world.ends[1], 3 * world.dt)
-        assertTrue(world.began(Next.JADE_SEAL)!! <= HOME_BY_SEC + world.dt)
+        assertEquals(BRUSH_ALONE_SEC, world.ends[0], 2 * world.dt)
+        assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
+        assertEquals(HOME_BY_SEC, world.ends[1], 2 * world.dt)
         world.assertCalm()
     }
 
@@ -436,6 +487,20 @@ class NextThingTest {
             assertEquals(Next.JADE_SEAL, world.glows.last().second)
             world.assertCalm()
         }
+        saved = emptySet()
+        val covered = World()
+        covered.until(HOME_BY_SEC + 4f, signs = true, onThing = true)
+        assertNull(covered.began(Next.JADE_SEAL))
+        val signsClear = covered.visit.sec
+        covered.until(signsClear + covered.dt)
+        assertEquals(signsClear + covered.dt, covered.began(Next.JADE_SEAL)!!, covered.dt)
+        saved = emptySet()
+        val drawing = World()
+        drawing.until(HOME_BY_SEC + 3f, busy = true)
+        assertTrue(drawing.glows.isEmpty())
+        val drawn = drawing.visit.sec
+        drawing.until(drawn + drawing.dt)
+        assertEquals(drawn + drawing.dt, drawing.began(Next.JADE_SEAL)!!, drawing.dt)
     }
 
     @Test
@@ -460,9 +525,9 @@ class NextThingTest {
     fun aSecondVisitKeepsTheOrderWithoutTheWords() {
         Step.entries.filter { it != Step.STORY }.forEach { learned().did(it) }
         val world = World()
-        world.until(200f)
-        assertEquals(listOf(Next.HAND, Next.BRUSH, Next.STORY, Next.JADE_SEAL), world.glows.map { it.second })
-        assertEquals(listOf(Step.STORY), world.words.map { it.second })
+        world.until(HOME_BY_SEC + 1f)
+        assertEquals(listOf(Next.HAND, Next.BRUSH, Next.JADE_SEAL), world.glows.map { it.second })
+        assertTrue(world.words.isEmpty())
         world.assertCalm()
     }
 
@@ -532,6 +597,33 @@ class NextThingTest {
         assertEquals(1f, seen.max(), 0.001f)
         val at = random.nextFloat() * 100f
         assertEquals(pulse(at), pulse(at + PULSE_S), 0.001f)
+    }
+
+    /**
+     * The world schedule before these deadlines: follow, then home at two minutes, then the calm turn.
+     * A hand that opened signs and took none got no brush at a minute, and the story instead.
+     */
+    private fun lateAsBefore(d: Doing): Next? {
+        val brushAlone = 60f
+        val homeBy = 120f
+        if (!d.ready || d.busy || !d.inWorld) return null
+        if (d.followSec != null && d.followSec < FOLLOW_SEC) return if (d.follows) Next.FOLLOW else Next.BLOOM
+        if (d.worldSec >= homeBy) return Next.JADE_SEAL
+        if (d.brushHeld && !d.brushUsed && d.pathNew) return Next.PATH
+        if (d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC) return Next.PUT_BACK
+        if (d.worldSec > homeBy - CALM_GAP_SEC) return d.turn.takeIf { it == Next.JADE_SEAL }
+        if (d.brushHeld && !d.brushUsed) return null
+        fun calm(): Next? {
+            if (d.handDue) return Next.HAND
+            if (!d.brushUsed && !d.brushHeld && !d.brushOver) {
+                if (d.turn == Next.BRUSH) return Next.BRUSH
+                if (d.signTaken) return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC || d.signSec >= BRUSH_BY_SEC }
+                if (d.worldSec < brushAlone) return null
+                if (!d.handUsed) return Next.BRUSH
+            }
+            return if (d.storyNew && !d.storyOver) Next.STORY else Next.JADE_SEAL
+        }
+        return calm()?.takeIf { it == d.turn || d.quietSec >= CALM_GAP_SEC }
     }
 
     private fun range(low: Float, high: Float) = low + random.nextFloat() * (high - low)
