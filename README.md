@@ -1,24 +1,30 @@
 # Unfurl
 
-**Draw a world. Step inside it.**
+**Draw anything. Step inside it.**
+
+Unfurl is a spatial painting app for PICO. You draw with a brush on rice paper, press a red seal, and the sheet opens up around you as a world in the style of blue-green Chinese landscape painting. Whatever you drew is standing there. Walk around it, touch it and see how it reacts, then fold the world back into the paper.
 
 <p align="center">
   <img src="docs/images/unfurl-demo.webp" width="720" alt="A brush sketches a small serpent on paper. The paper unfolds into a sunset sea of clouds, where a jade serpent flies close and answers a hand, then the world folds back into the drawing.">
 </p>
 
-Sketch in ink on rice paper and press the red seal. The paper unfolds around you, and your drawing becomes a world inspired by blue-green Chinese landscape painting.
+## Draw anything
 
-- **Your lines decide.** The shape you draw is the shape you meet: a square-headed cat stays square-headed.
-- **It answers your hand.** Reach out to a creature and it reacts. Choose what it does next, and hear its voice come from where it stands.
-- **It works offline.** With an AI design service connected, a sketch becomes a creature or a landscape with its own surroundings. Without one, the device builds a world from your strokes.
+There is no list of animals to pick from and no template to trace. A cat, a crab, three mountain peaks, a Chinese character or a plain scribble will all turn into something.
 
 <p align="center">
   <img src="docs/images/sketches-to-worlds.webp" width="820" alt="Three ink drawings above the worlds they became: a square-headed cat in a meadow, a crab on the sea floor, and three peaks as blue-green mountains.">
 </p>
 
-Built for the PICO Space Program with native Kotlin and the PICO Spatial SDK. Tested in the official PICO emulator.
+The app ships without a single 3D model file. Every creature, mountain and house is built in code while you wait, from your strokes or from a design an AI model writes after looking at your sketch. Draw a cat with a square head and you get a cat with a square head.
 
-[How it works](#how-it-works) · [Built by an AI studio](#built-by-an-ai-studio-with-rules) · [Try it in the emulator](#try-it-in-the-emulator)
+Each creature has its own temper. A shy one runs off, a friendly one comes closer. Hold your hand near one and it shows you a few things it can do, such as coil, shine or sing. Its voice comes from where it is standing.
+
+This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and it still works with no network.
+
+Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK.
+
+[How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
 
 ## How it works
 
@@ -32,15 +38,13 @@ flowchart TD
     World --> Paper["Return to your drawing"]
 ```
 
-The app turns the strokes into a 3D form on the device. With an AI service connected, it also sends an image of the sketch and receives a structured description of a creature and its surroundings. Either way, geometry, placement, animation and interaction run in the Kotlin app.
+With the AI service connected, the app sends it a picture of the sketch and gets back a written description of a creature or landscape and its surroundings. The app turns that description into meshes, places them, and handles all the movement and touch itself. If the service doesn't answer, the app works out a creature from the strokes on the device.
 
-You can walk around the scene, look behind what you drew, and tap the jade seal to fold it back into your drawing.
+The details are in the [world design](docs/form-design.md), [rendering design](docs/paint-design.md) and [sound design](docs/sound-design.md).
 
-See the [world design](docs/form-design.md), [rendering design](docs/paint-design.md) and [sound design](docs/sound-design.md) for details.
+## How it was made
 
-## Built by an AI studio with rules
-
-One person sets the direction and plays the app. AI agents work as a small studio around that: a project manager that writes no app code, several developers, and independent reviewers.
+One person decided what Unfurl should be and played the builds. AI agents did the project management, the coding and the code review, and they had to follow the same rules every time.
 
 ```mermaid
 flowchart LR
@@ -53,12 +57,11 @@ flowchart LR
     Play --> Main["main"]
 ```
 
-- **Every task starts with a written brief.** It names the scope, the files the task may touch and the proof it must deliver.
-- **Authors never approve their own work.** A reviewer starts in a clean session and does not see the author's report.
-- **Scripts enforce the gate.** The [merge script](tools/studio/merge.sh) refuses a substantial change without a pass for that exact commit, and any change that turns a passing test red.
-- **A person has the last word.** App changes reach `main` only after someone has played the build and agreed.
+Each task began with a written brief that said what to change, which files to touch and what proof to bring back. Reviews were done in a fresh session by an agent that had not written the code and could not see the author's report.
 
-As of 31 December 2026: 248 merged pull requests, more than 1,200 unit tests, and 118 review verdicts recorded on pull requests, 34 of which sent the work back.
+Our [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after a person had played the build and said yes.
+
+By 31 December 2026 the project had 248 merged pull requests and more than 1,200 unit tests. Reviewers had left 118 verdicts on pull requests, and 34 of those sent the work back.
 
 | Tool | Role |
 | --- | --- |
@@ -67,9 +70,9 @@ As of 31 December 2026: 248 merged pull requests, more than 1,200 unit tests, an
 | Google Antigravity | Kotlin development and independent review. |
 | Grok 4.7 | Kotlin development and independent review. |
 | PICO CLI and the official emulator | Installed builds, launched the app and captured evidence from it running. |
-| Gemini, inside the app | Turns a sketch into structured scene data through the optional design service, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
+| Gemini, inside the app | Looks at the sketch and writes the scene description, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
 
-See the [working agreement](AGENTS.md) and [review guide](docs/review.md).
+The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/review.md).
 
 ## Try it in the emulator
 
@@ -87,7 +90,7 @@ Open **Unfurl** in the emulator. For mouse input, use the emulator's right-contr
 
 The play build can create a world from your strokes offline. To try AI-assisted generation, [connect a local design service](docs/ai-designer.md). See the [build and signing guide](docs/release.md) for release variants and service configuration.
 
-Emulator testing covers the draw, enter and return flow. [Headset validation](docs/headset-test.md) is pending.
+All testing so far has been in the emulator. We have not run Unfurl on a headset yet; the [headset test plan](docs/headset-test.md) is ready.
 
 ## Development
 
