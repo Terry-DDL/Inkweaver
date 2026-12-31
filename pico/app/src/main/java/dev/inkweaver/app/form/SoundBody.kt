@@ -20,7 +20,12 @@ import kotlin.math.sqrt
 object SoundBody {
     fun settle(design: FormDesign): FormDesign = each(ClosedRings.close(design), { rounded(it) }) {
         val laid = stalks(grounded(it))
-        floored(if (laid.details.none { d -> d is Eye }) laid else attach(stalks(single(flatten(grounded(it))))))
+        if (laid.details.none { d -> d is Eye }) floored(laid) else {
+            val settled = attach(stalks(single(flatten(grounded(it)))))
+            // Standing can turn one flank eye toward the front and obscure the original pair.
+            val faced = if (settled.details.count { d -> d is Eye } == 1) paired(settled) else settled
+            floored(faced)
+        }
     }
 
     /**
@@ -280,15 +285,18 @@ object SoundBody {
         val eyes = design.details.filterIsInstance<Eye>()
         val solids = design.parts.filter(::solid)
         if (solids.isEmpty() || eyes.all { it.mirror }) return design
-        if (!sideways(design) && abs(cos(BodyFront.angle(design))) < ALONG_X) return design
+        if (BodyFront.drawnFront(design) || !sideways(design) && abs(cos(BodyFront.angle(design))) < ALONG_X) return design
         val partners = eyes.filter { !it.mirror }.mapNotNull { e ->
             val c = e.center
-            val host = solids.filter { Anatomy.distance(it, c) < e.radius }.maxByOrNull { Anatomy.volume(it) }
+            // A malformed radius must neither reach a remote host nor hide the eye's offset from the middle.
+            val nearest = solids.minBy { Anatomy.distance(it, c) }
+            val radius = min(e.radius, MOST_EYE * girth(nearest, c))
+            val host = solids.filter { Anatomy.distance(it, c) < radius }.maxByOrNull { Anatomy.volume(it) }
                 ?: return@mapNotNull null
             val mid = if (host is Limb) spots(host, 1f).minBy { apart(P3(it.x, it.y, it.z), c) }.z
             else if (host.mirror) 0f else Anatomy.centre(host).z
-            if (abs(c.z - mid) < FLANK * e.radius) return@mapNotNull null
-            val reach = max(3f * e.radius, 1.6f * girth(host, c))
+            if (abs(c.z - mid) < FLANK * radius) return@mapNotNull null
+            val reach = max(3f * radius, 1.6f * girth(host, c))
             if (eyes.any { o -> o !== e && sides(o.mirror).any { apart(P3(o.center.x, o.center.y, o.center.z * it), c) <= reach } }) {
                 return@mapNotNull null
             }

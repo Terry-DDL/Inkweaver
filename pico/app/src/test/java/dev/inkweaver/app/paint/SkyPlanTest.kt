@@ -90,6 +90,16 @@ class SkyPlanTest {
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed, PaintLimits())
     }
 
+    /**
+     * How far the thing that was put really stands. A tree is its trunk: branches may hang past the rim.
+     * This is not [SkyPlan.foot], so a wrong placing rule cannot mark itself right.
+     */
+    private fun putWide(item: dev.inkweaver.app.form.WorldItem) = when {
+        item.kind in SkyPlan.TREES -> item.core
+        item.kind == WorldKind.ROCK || item.kind.core >= 1f -> item.reach
+        else -> item.core
+    }
+
     /** Asks the ground itself, around the foot, and not the rule that placed the thing. */
     private fun assertStands(label: String, land: Land, x: Float, z: Float, wide: Float) {
         for (n in 0 until 24) {
@@ -101,20 +111,20 @@ class SkyPlanTest {
 
     @Test
     fun nothingStandsOnAirAboveTheCloudsForRandomSeeds() {
-        val rng = Random(System.nanoTime())
-        val seeds = List(40) { rng.nextLong(1L, 1_000_000L) }
+        val pinned = 762547L
+        val pick = Random(pinned)
+        val seeds = listOf(pinned) + List(39) { pick.nextLong(1L, 1_000_000L) }
         for ((n, seed) in seeds.withIndex()) {
-            val mood = Mood.entries[n % Mood.entries.size]
+            val mood = if (n == 0) Mood.DAWN else Mood.entries[n % Mood.entries.size]
             val w = world(seed, mood, Random(seed))
             val land = w.land
             val label = "seed=$seed mood=$mood"
             assertTrue(label, land.summit)
             assertEquals(label, Ground.GRASS, w.ground)
             assertTrue("$label triangles ${w.triangles}", w.triangles <= PaintLimits().triangles)
-            for (item in w.worldItems) if (!item.adrift && !item.kind.airborne && !WorldKit.moves(item.kind)) {
+            for (item in w.worldItems) if (!item.adrift && SkyPlan.grounded(item)) {
                 assertTrue("$label a mountain stands on the summit", item.kind != WorldKind.MOUNTAIN)
-                val wide = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
-                assertStands("$label ${item.kind}", land, item.x, item.z, wide)
+                assertStands("$label ${item.kind}", land, item.x, item.z, putWide(item))
             }
             assertTrue("$label has no meadow", w.fields.isNotEmpty())
             var ahead = 0; var behind = 0
@@ -124,6 +134,19 @@ class SkyPlanTest {
                 if (c.z > SkyPlan.VIEWER_Z + 1.5f) behind++
             }
             assertTrue("$label grass: $ahead ahead of the person, $behind behind", ahead > 0 && behind > 0)
+        }
+        val held = LinkedHashSet<Long>()
+        held.add(pinned)
+        while (held.size < 2001) held.add(pick.nextLong(1L, 1_000_000L))
+        for ((n, seed) in held.withIndex()) {
+            if (n == 0) continue
+            val mood = Mood.entries[n % Mood.entries.size]
+            val layout = WorldLayout.of(airDesign(mood, Random(seed), seed), seed)
+            val label = "layout seed=$seed mood=$mood"
+            for (item in layout.items) if (!item.adrift && SkyPlan.grounded(item)) {
+                assertTrue("$label a mountain stands on the summit", item.kind != WorldKind.MOUNTAIN)
+                assertStands("$label ${item.kind}", layout.land, item.x, item.z, putWide(item))
+            }
         }
     }
 

@@ -3,19 +3,21 @@ package dev.inkweaver.app.form
 import dev.inkweaver.app.TestSeed
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SoundBodyTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
-    private fun good(): List<Pair<String, String>> {
+    private fun answers(): List<Pair<String, String>> {
         val root = File("src/test/resources")
         return root.walk().filter { it.isFile && it.extension == "json" }
             .map { it.relativeTo(root).path to it.readText() }
@@ -26,18 +28,38 @@ class SoundBodyTest {
     private fun raw(text: String) = (DesignParser.parse(text, stand = false) as DesignResult.Success).design
 
     @Test fun goodAnswersAreLeftAsTheyAre() {
-        val changed = good().filter { (_, text) ->
-            val r = raw(text)
-            val stood = Anatomy.standAll(r)
-            val down = SoundBody.setDown(stood) // IW-175: a move down is no change of shape
-            SoundBody.settle(r) !== r || SoundBody.join(down) !== down
-        }.map { it.first }
-        assertTrue("changed: $changed", changed.isEmpty())
+        // Parsing is a syntax check. The fixture pool also contains answers that need geometric repair.
+        val random = Random(TestSeed.value)
+        repeat(SEEDS) { n ->
+            val x = 0.65f + random.nextFloat() * 0.65f
+            val y = 0.3f + random.nextFloat() * 0.3f
+            val z = 0.4f + random.nextFloat() * 0.25f
+            val height = y + random.nextFloat()
+            val profile = n % 3 == 0
+            val count = if (n % 3 == 2) 3 else 1
+            val radius = (0.16f + random.nextFloat() * 0.08f) * cbrt(x * y * z)
+            val eyes = (0 until count).joinToString(",") { i ->
+                val u = if (profile) {
+                    val direction = if (n % 2 == 0) 1f else -1f
+                    direction * (0.65f + random.nextFloat() * 0.15f)
+                } else (i - (count - 1) / 2f) * 0.45f
+                val v = 0.1f + random.nextFloat() * 0.15f
+                val w = sqrt(1f - u * u - v * v)
+                val look = if (profile) u else 0f
+                """{"k":"eye","m":${if (profile) 1 else 0},"c":[${x * u},${height + v * y},${z * w}],
+                    "r":$radius,"d":[$look,0,1]}"""
+            }
+            val design = raw("""{"kind":"creature","life":{"front":${!profile}},
+                "parts":[{"k":"ball","c":[0,$height,0],"s":[$x,$y,$z]}],"details":[$eyes]}""")
+            assertSame("settling sound answer $n", design, SoundBody.settle(design))
+            val down = SoundBody.setDown(Anatomy.standAll(design)) // A move down is no change of shape.
+            assertSame("joining sound answer $n", down, SoundBody.join(down))
+        }
     }
 
     /** 200 answers disturbed as an AI disturbs them: after the pass all is one piece and there are two eyes or more. */
     @Test fun disturbedAnswersComeOutSound() {
-        val bases = good().map { it.first to raw(it.second) }.filter { (_, d) ->
+        val bases = answers().map { it.first to raw(it.second) }.filter { (_, d) ->
             d.kind == DesignKind.CREATURE && d.details.any { it is Eye } && d.parts.isNotEmpty() && faults(Anatomy.standAll(d)).isEmpty()
         }
         assertTrue("only ${bases.size} sound answers to disturb", bases.size >= 8)
@@ -48,7 +70,8 @@ class SoundBodyTest {
             var d = base
             val done = List(1 + random.nextInt(2)) { random.nextInt(5) }.distinct()
             for (k in done) d = disturb(d, k, random)
-            val found = faults(SoundBody.join(Anatomy.standAll(SoundBody.settle(d))))
+            val settled = SoundBody.settle(d)
+            val found = faults(SoundBody.join(SoundBody.shod(settled, Anatomy.standAll(settled))))
             if (found.isNotEmpty()) bad += "seed $seed $name $done: ${found.take(2)}"
         }
         assertTrue("${bad.size} of $SEEDS unsound:\n${bad.take(15).joinToString("\n")}", bad.isEmpty())
@@ -105,6 +128,15 @@ class SoundBodyTest {
                 {"k":"ball","c":[$x,1.3,0],"s":[$head,$head,$head]}],
                 "details":[{"k":"eye","c":[${x + head * 0.4f},1.35,$flank],"r":$r,"d":[0.7,0,${if (flank > 0) 0.7f else -0.7f}]}]}""")))
             if (side != 2) bad += "side $n: flank eye left $side"
+
+            val depth = head * f(0.58f, 0.64f) * if (random.nextBoolean()) 1f else -1f
+            val along = sqrt(head * head - depth * depth)
+            val oversized = raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,1,0],"s":[$head,$head,$head]}],
+                "details":[{"k":"eye","c":[$along,1,$depth],"r":${4f * head * f(0.25f, 0.3f)},
+                "d":[0.7,0,${if (depth > 0) 0.7f else -0.7f}]}]}""")
+            val settled = SoundBody.settle(oversized)
+            val joined = SoundBody.join(Anatomy.standAll(settled))
+            if (eyes(joined) != 2) bad += "side $n: oversized flank eye left ${eyes(joined)}"
         }
         assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
     }

@@ -165,8 +165,9 @@ class PainterTest {
     @Test
     fun noRangeHidesTheEveningSun() {
         val disc = SkyPanorama.DUSK.elevation
-        repeat(12) {
-            val seed = kotlin.random.Random.nextLong(1, 1_000_000)
+        val pick = kotlin.random.Random(803985L)
+        val seeds = listOf(803985L) + List(11) { pick.nextLong(1, 1_000_000) }
+        for (seed in seeds) {
             val place = PlacePlan.of(seed, MoodPalette.DUSK.mood, SkyPanorama.DUSK)
             for (style in listOf(Ridge.PEAKS, Ridge.KARST, Ridge.HILLS)) {
                 for (batch in Ridges.build(style, MoodPalette.DUSK, seed, place = place)) {
