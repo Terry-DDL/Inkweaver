@@ -16,7 +16,7 @@ if [[ "$(azs containerapp list -g "$RG" --query "[?name=='$APP'] | length(@)" -o
 fi
 REGISTRY="$(azs acr show -g "$RG" -n "$ACR" --query loginServer -o tsv)"
 IDENTITY="$(azs identity show -g "$RG" -n unfurl-pull --query id -o tsv)"
-ENV_SCOPE="$(azs containerapp env show -g "$RG" -n unfurl-env --query id -o tsv)"
+ENV_SCOPE="$(azs containerapp env show -g "$RG" -n "${AZURE_ENVIRONMENT_NAME:-unfurl-env}" --query id -o tsv)"
 # Contains a deliberately invalid placeholder only; no real key or credential.
 SPEC="$(mktemp -t unfurl-azure-spec.XXXXXX)"
 cat > "$SPEC" <<YAML
@@ -27,6 +27,7 @@ identity:
     "$IDENTITY": {}
 properties:
   managedEnvironmentId: "$ENV_SCOPE"
+  workloadProfileName: Consumption
   configuration:
     activeRevisionsMode: Single
     ingress:

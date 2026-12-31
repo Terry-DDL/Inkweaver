@@ -11,7 +11,7 @@ fi
 if [[ $# != 4 ]]; then
   echo "Usage: $0 RESOURCE_GROUP REGION REGISTRY_NAME STORAGE_ACCOUNT_NAME" >&2; exit 2
 fi
-RG="$1"; LOC="$2"; ACR="$3"; SA="$4"; APP=unfurl-ai; ENV=unfurl-env; SHARE=unfurl-ledger
+RG="$1"; LOC="$2"; ACR="$3"; SA="$4"; APP=unfurl-ai; ENV="${AZURE_ENVIRONMENT_NAME:-unfurl-env}"; SHARE=unfurl-ledger
 if [[ -z "$RG" || -z "$LOC" || -z "$ACR" || -z "$SA" ]]; then exit 2; fi
 [[ -f tools/ai-bridge/Dockerfile ]] || { echo "Run from the repository root" >&2; exit 1; }
 azs group create -n "$RG" -l "$LOC" -o none
@@ -31,7 +31,7 @@ azs storage account create -g "$RG" -n "$SA" -l "$LOC" --sku Standard_LRS --kind
   --allow-blob-public-access false --allow-shared-key-access false --https-only true -o none
 azs storage account update -g "$RG" -n "$SA" --enable-smb-oauth true -o none
 azs storage share-rm create -g "$RG" --storage-account "$SA" -n "$SHARE" --quota 1 -o none
-azs containerapp env create -g "$RG" -n "$ENV" -l "$LOC" --logs-destination none -o none
+azs containerapp env create -g "$RG" -n "$ENV" -l "$LOC" --environment-mode WorkloadProfiles --logs-destination none -o none
 azs containerapp env identity assign -g "$RG" -n "$ENV" --system-assigned -o none
 ENV_PRINCIPAL="$(azs containerapp env show -g "$RG" -n "$ENV" --query identity.principalId -o tsv)"
 STORAGE_SCOPE="$(azs storage account show -g "$RG" -n "$SA" --query id -o tsv)"
