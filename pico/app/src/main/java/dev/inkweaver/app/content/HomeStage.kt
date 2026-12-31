@@ -1090,15 +1090,17 @@ fun HomeStage(
             // brush in the hand is the exception.
             val covered = choosing[0]?.onScreen == true || carried[0] != null || isReturning
             val silent = keptBack(next, covered, brush.held, guide.visit.sec)
+            val stroke = isEntered && (brush.dragged || brush.drawing)
+            val drawing = drawsNow(isEntered, next.ofBrush, brush.dragged, active != null, hands.brushHome)
+            val (showLight, showWords) = cueVisible(next, silent, drawing, stroke)
             val lit = if (next == Next.PUT_BACK) Next.BRUSH else next
-            for ((of, light) in lights) light.enabled = of == lit && !silent
-            if (isEntered && there) guide.visit.showed(next, seen = !silent, dt)
+            for ((of, light) in lights) light.enabled = of == lit && showLight
+            if (isEntered && there) guide.visit.showed(next, seen = showLight, dt)
             seals.breathe(guide.seconds, guide.arrived)
             // The resting hand's thing is the being: its own ink contour warms in the pulse.
-            worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
-            // Nothing is said over a line while it is drawn.
-            val drawing = drawsNow(isEntered, next.ofBrush, brush.dragged, active != null, hands.brushHome)
-            val line = guide.visit.once(learned.line(next, silent || crush.taken || drawing))
+            worldController.warmSubject(if (next == Next.HAND && showLight) pulse(guide.seconds) else 0f)
+            // Nothing is said over a line while it is drawn. The way home's words follow [cueVisible].
+            val line = guide.visit.once(learned.line(next, !showWords || crush.taken))
             saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.

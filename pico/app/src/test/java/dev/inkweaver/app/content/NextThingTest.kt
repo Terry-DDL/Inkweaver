@@ -208,7 +208,8 @@ class NextThingTest {
 
         fun until(
             sec: Float, signs: Boolean = false, scenery: Boolean = false, onThing: Boolean = false, acting: Boolean = false,
-            held: Boolean = false, petted: Boolean = false, busy: Boolean = false, frame: (Next?) -> Unit = {},
+            held: Boolean = false, petted: Boolean = false, busy: Boolean = false, stroke: Boolean = false,
+            frame: (Next?) -> Unit = {},
         ) {
             while (visit.sec < sec) {
                 if (held || used) learned.did(Step.BRUSH)
@@ -228,17 +229,18 @@ class NextThingTest {
                         storyNew = storyRolled && !learned.has(Step.STORY), busy = busy,
                     ),
                 )
-                val seen = !keptBack(now, signs, held, visit.sec)
-                visit.showed(now, seen, dt)
+                val silent = keptBack(now, signs, held, visit.sec)
+                val drawing = drawsNow(inWorld = true, now.ofBrush, dragged = stroke, penDown = false, brushHome = !held)
+                val (showLight, showWords) = cueVisible(now, silent, drawing, stroke)
+                visit.showed(now, showLight, dt)
                 // What can be seen: under the signs nothing glows.
-                val lit = now.takeIf { seen }
+                val lit = now.takeIf { showLight }
                 if (lit != next) {
                     if (next != null) ends += visit.sec
                     lit?.let { glows += visit.sec to it }
                     next = lit
                 }
-                val drawing = drawsNow(inWorld = true, now.ofBrush, dragged = false, penDown = false, brushHome = !held)
-                val said = visit.once(learned.line(now, silent = !seen || drawing))
+                val said = visit.once(learned.line(now, silent = !showWords))
                 saying.hear(said, dt, penDown = false)
                 if (said != line) {
                     if (line != null) wordEnds += visit.sec
@@ -338,6 +340,33 @@ class NextThingTest {
         world.until(HOME_BY_SEC + 1f)
         assertTrue(world.glows.none { it.second == Next.BRUSH })
         assertEquals(HOME_BY_SEC, world.began(Next.JADE_SEAL)!!, 2 * world.dt)
+    }
+
+    @Test
+    fun aGroundStrokeAcrossTheWayHomeHidesBothPartsUntilTheLineAndItsAnswerEnd() {
+        saved = emptySet()
+        val idle = World()
+        idle.until(HOME_BY_SEC + 0.5f, held = true)
+        assertEquals(HOME_BY_SEC, idle.began(Next.JADE_SEAL)!!, 2 * idle.dt)
+        assertEquals(HOME_BY_SEC, idle.words.first { it.second == Step.HOME }.first, 2 * idle.dt)
+
+        saved = emptySet()
+        val world = World()
+        world.until(HOME_BY_SEC - 1f, held = true)
+        world.until(HOME_BY_SEC + 2f, held = true, stroke = true)
+        assertNull(world.began(Next.JADE_SEAL))
+        assertTrue(world.words.none { it.second == Step.HOME })
+        world.draw()
+        val ended = world.visit.sec
+        world.until(ended + FOLLOW_SEC - world.dt, held = true) { lit ->
+            assertTrue(lit == Next.FOLLOW || lit == Next.BLOOM)
+        }
+        assertNull(world.began(Next.JADE_SEAL))
+        world.until(ended + FOLLOW_SEC + 2 * world.dt, held = true)
+        val at = world.began(Next.JADE_SEAL)!!
+        val said = world.words.first { it.second == Step.HOME }.first
+        assertEquals(at, said, world.dt)
+        assertTrue(at >= ended + FOLLOW_SEC - 2 * world.dt)
     }
 
     @Test
