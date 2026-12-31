@@ -200,11 +200,11 @@ class NextThingTest {
         private var idleSec = 0f
         private var wasHeld = false
 
-        /** The words wait out the renderer fade before they count as presented. */
+        /** The return words wait out the renderer fade, and a blank first frame, before they count as presented. */
         var wordsLate = false
-        private var pending: Step? = null
-        private var pendingFor = 0f
-        private var onScreen: Step? = null
+        private var homeFor = 0f
+        private var homeMade = false
+        private var homeInk = false
 
         fun draw(followsLine: Boolean = random.nextBoolean()) {
             used = true
@@ -247,11 +247,12 @@ class NextThingTest {
                     next = lit
                 }
                 val asked = learned.line(now, silent = !showWords)
-                if (asked != Step.HOME) { pending = null; pendingFor = 0f }
+                if (asked != Step.HOME) { homeFor = 0f; homeMade = false; homeInk = false }
                 val there = if (!wordsLate || asked != Step.HOME) true else {
-                    if (pending != Step.HOME) { pending = Step.HOME; pendingFor = 0f } else pendingFor += dt
-                    if (pendingFor >= WORD_FADE_SEC) onScreen = Step.HOME
-                    onScreen == Step.HOME
+                    homeFor += dt
+                    if (homeMade) homeInk = true
+                    if (homeFor >= WORD_FADE_SEC) homeMade = true
+                    homeInk
                 }
                 val said = visit.once(asked, there = there)
                 saying.hear(said, dt, penDown = false)

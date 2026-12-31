@@ -57,8 +57,11 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
     private val sampler by lazy { WorldTextures.makeClampSampler() }
     private val pictures = HashMap<Pair<Step, Boolean>, Picture>()
     private var shown: Shown? = null
-    /** The line standing now. A line that is fading, and the one that has not replaced it yet, is not this. */
-    val standing: Step? get() = shown?.takeIf { it.gone == 0f }?.step
+    /**
+     * The line standing with ink on it. A line that is fading is not this, nor is the next one until the fade has
+     * ended and it has been drawn for a frame (age 0 is still blank).
+     */
+    val standing: Step? get() = shown?.takeIf { it.gone == 0f && it.age > 0f }?.step
     private var serial = 0
     /** Where the line about the resting hand is drawn, with its thread: a hand there rests on the being. */
     var spot: GuideSpot? = null
