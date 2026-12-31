@@ -2,6 +2,10 @@
 
 **Draw a world. Step inside it.**
 
+<p align="center">
+  <img src="docs/images/unfurl-demo.webp" width="720" alt="A brush sketches a small serpent on paper. The paper unfolds into a sunset sea of clouds, where a jade serpent flies close and answers a hand, then the world folds back into the drawing.">
+</p>
+
 Sketch in ink on rice paper and press the red seal. Your drawing takes shape as a world you can walk through, inspired by blue-green Chinese landscape painting. A creature might turn to meet your hand, swim past you or call from across the scene. Tap the jade seal to return to the desk and see your drawing again.
 
 Built for the PICO Space Program with native Kotlin and the PICO Spatial SDK. Tested in the official PICO emulator.
