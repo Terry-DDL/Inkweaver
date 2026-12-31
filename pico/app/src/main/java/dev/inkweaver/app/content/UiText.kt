@@ -17,6 +17,6 @@ internal object UiText {
     const val BLOOM = "Flowers open along your line"
     const val PUT_BACK = "Touch to put it back"
     const val STORY = "Touch to read its story"
-    const val HOME = "Hold to go home"
+    const val HOME = "Touch to go home"
     const val SCROLL = "Take a new scroll"
 }

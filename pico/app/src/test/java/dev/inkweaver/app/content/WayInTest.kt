@@ -444,23 +444,6 @@ class WayInTest {
     }
 
     @Test
-    fun theSealBurstsOnlyWhenHeldLongEnough() {
-        val crush = SealCrush()
-        crush.held = true
-        repeat(20) { assertFalse(crush.tick(0.02f)) }
-        assertTrue(crush.cracks > 0.5f)
-        crush.held = false
-        repeat(20) { assertFalse(crush.tick(0.02f)) }
-        assertEquals("the cracks close again", 0f, crush.cracks, 0f)
-        crush.held = true
-        var bursts = 0
-        var at = 0f
-        for (i in 1..100) if (crush.tick(0.02f)) { bursts++; at = i * 0.02f }
-        assertEquals(1, bursts)
-        assertEquals(SealCrush.CRACK_SECONDS, at, 0.03f)
-    }
-
-    @Test
     fun theSilkWayBackTakesUnderThreeSecondsAndTheSheetComesLast() {
         val tl = EnterWorldTimeline()
         tl.onEnter(waitForAi = true)

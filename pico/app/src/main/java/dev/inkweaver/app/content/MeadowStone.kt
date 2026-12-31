@@ -691,8 +691,14 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
 }
 
 /**
- * The jade seal is taken while the brush is out: the brush goes back first, then the seal can be crushed. True when it
- * was sent back now.
+ * A touch on the jade seal. Where it is on a sign that lies behind the seal's pad, the sign takes it. True when the
+ * seal was taken by it.
+ */
+internal fun tapSeal(crush: SealCrush, onSign: () -> Boolean): Boolean = !onSign() && crush.take()
+
+/**
+ * The jade seal is taken while the brush is out: the brush goes back first, then the seal cracks. True when it was sent
+ * back now.
  */
 internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
     if (!sealTaken || !brush.held) return false
@@ -701,13 +707,12 @@ internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
 }
 
 /**
- * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal, the pads and the
- * press. A broken seal stays broken.
+ * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal and the press. A
+ * broken seal stays broken.
  */
-internal fun letGoOfHolds(brush: BrushHold, crush: SealCrush, padHeld: BooleanArray, press: Press, seals: List<SealPress>) {
+internal fun letGoOfHolds(brush: BrushHold, crush: SealCrush, press: Press, seals: List<SealPress>) {
     brush.drop()
     if (crush.burst < 0f) crush.mend()
-    padHeld.fill(false)
     press.up()
     seals.forEach { it.pointed = false }
 }

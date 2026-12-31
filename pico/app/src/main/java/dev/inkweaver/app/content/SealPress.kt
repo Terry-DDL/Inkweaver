@@ -93,12 +93,14 @@ internal class SealPress {
 }
 
 /**
- * The crushing of the seal in the world (IW-232): while it is held, cracks of light run through it, and after
- * [CRACK_SECONDS] it bursts. Let go before and they close again.
+ * The crushing of the seal in the world (IW-232, IW-632): one touch takes it, cracks of light run through it by
+ * themselves, and after [CRACK_SECONDS] it bursts.
  */
 internal class SealCrush {
-    var held = false
-    /** Seconds of holding, run back again when let go. */
+    /** It has been touched and has not burst yet. */
+    var taken = false
+        private set
+    /** Seconds it has been cracking. */
     private var t = 0f
     /** Seconds since it burst; below zero it is whole. */
     var burst = -1f
@@ -106,21 +108,29 @@ internal class SealCrush {
     /** How far the cracks have run, `0..1`. */
     val cracks: Float get() = if (burst >= 0f) 0f else t / CRACK_SECONDS
 
-    /** True in the one step in which it bursts. */
-    fun tick(dtSec: Float): Boolean {
+    /** True when this touch is the one that takes it: more of them do nothing. */
+    fun take(): Boolean {
+        if (taken || burst >= 0f) return false
+        taken = true
+        return true
+    }
+
+    /** True in the one step in which it bursts. The cracks wait while the brush is not [brushHome]. */
+    fun tick(dtSec: Float, brushHome: Boolean = true): Boolean {
         val dt = dtSec.coerceIn(0f, 0.05f)
         if (burst >= 0f) {
             burst += dt
             return false
         }
-        t = (t + if (held) dt else -dt * 2f).coerceIn(0f, CRACK_SECONDS)
+        if (!taken || !brushHome) return false
+        t = minOf(t + dt, CRACK_SECONDS)
         if (t < CRACK_SECONDS) return false
         burst = 0f
-        held = false
+        taken = false
         return true
     }
 
-    fun mend() { t = 0f; burst = -1f; held = false }
+    fun mend() { t = 0f; burst = -1f; taken = false }
 
     companion object {
         const val CRACK_SECONDS = 0.6f
