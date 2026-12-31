@@ -90,7 +90,7 @@ Open **Unfurl** in the emulator. For mouse input, use the emulator's right-contr
 
 The play build can create a world from your strokes offline. To try AI-assisted generation, [connect a local design service](docs/ai-designer.md). See the [build and signing guide](docs/release.md) for release variants and service configuration.
 
-All testing so far has been in the emulator. We have not run Unfurl on a headset yet; the [headset test plan](docs/headset-test.md) is ready.
+All testing so far has been in the emulator.
 
 ## Development
 
