@@ -176,12 +176,13 @@ class StoneTest {
         brush.press(P3(0f, 0f, -1f))
         brush.drag(P3(range(-1f, 1f), 0f, -2f))
         crush.take()
+        crush.gripped = true
         repeat(10) { crush.tick(1f / 60f) }
         press.down()
         letGoOfHolds(brush, crush, press, listOf(seal))
         brush.release()
         assertEquals("seed $seed: an unfinished line is not ended", listOf(LineStep.BEGIN, LineStep.MOVE), lines)
-        assertFalse(brush.held || brush.drawing || crush.taken || press.down || seal.pointed)
+        assertFalse(brush.held || brush.drawing || crush.held || press.down || seal.pointed)
         assertEquals(0f, crush.cracks, 0f)
         // Nothing breaks it unless it is touched anew.
         repeat(600) { assertFalse(crush.tick(1f / 60f)) }
@@ -297,6 +298,44 @@ class StoneTest {
                 assertFalse("seed $seed", crush.take())
                 assertFalse("seed $seed: home once", crush.tick(range(0f, 0.05f)))
             }
+        }
+    }
+
+    @Test fun aFistThatOpensEarlyLeavesTheSealWhole() {
+        repeat(100) {
+            val crush = SealCrush()
+            // A few short grips one after another, each let go before the end.
+            repeat(1 + random.nextInt(4)) {
+                crush.gripped = true
+                var sec = range(0.02f, SealCrush.CRACK_SECONDS - 0.06f)
+                while (sec > 0f) { assertFalse("seed $seed", crush.tick(0.02f)); sec -= 0.02f }
+                crush.gripped = false
+                repeat(40) { assertFalse("seed $seed", crush.tick(0.02f)) }
+                assertEquals("seed $seed", 0f, crush.cracks, 0f)
+            }
+            assertNull("seed $seed", crush.run())
+        }
+    }
+
+    @Test fun aFistThatStaysClosedBreaksTheSealOnceInTheSameTime() {
+        repeat(100) {
+            val crush = SealCrush().also { it.gripped = true }
+            assertEquals("seed $seed", SealCrush.CRACK_SECONDS, crush.run()!!, 0.051f)
+            // The fist is still closed in the next frames.
+            repeat(200) {
+                crush.gripped = true
+                assertFalse("seed $seed: home once", crush.tick(range(0f, 0.05f)))
+            }
+        }
+    }
+
+    @Test fun aTouchStaysWhenAFistOnItOpens() {
+        repeat(100) {
+            val crush = SealCrush().also { it.gripped = true }
+            repeat(random.nextInt(10)) { crush.tick(0.02f) }
+            crush.take()
+            crush.gripped = false
+            assertNotNull("seed $seed", crush.run())
         }
     }
 

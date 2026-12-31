@@ -93,14 +93,19 @@ internal class SealPress {
 }
 
 /**
- * The crushing of the seal in the world (IW-232, IW-632): one touch takes it, cracks of light run through it by
- * themselves, and after [CRACK_SECONDS] it bursts.
+ * The crushing of the seal in the world (IW-232, IW-632): cracks of light run through it, and after [CRACK_SECONDS]
+ * it bursts. One touch takes it and they run by themselves; under a fist that [gripped] it they run only while it
+ * holds, and close again when it opens.
  */
 internal class SealCrush {
     /** It has been touched and has not burst yet. */
     var taken = false
         private set
-    /** Seconds it has been cracking. */
+    /** A tracked fist is closed on it now. */
+    var gripped = false
+    /** Touched or gripped. */
+    val held: Boolean get() = taken || gripped
+    /** Seconds it has been cracking, run back again when a grip opens. */
     private var t = 0f
     /** Seconds since it burst; below zero it is whole. */
     var burst = -1f
@@ -122,15 +127,17 @@ internal class SealCrush {
             burst += dt
             return false
         }
-        if (!taken || !brushHome) return false
+        if (!held) t = maxOf(t - dt * 2f, 0f)
+        if (!held || !brushHome) return false
         t = minOf(t + dt, CRACK_SECONDS)
         if (t < CRACK_SECONDS) return false
         burst = 0f
         taken = false
+        gripped = false
         return true
     }
 
-    fun mend() { t = 0f; burst = -1f; taken = false }
+    fun mend() { t = 0f; burst = -1f; taken = false; gripped = false }
 
     companion object {
         const val CRACK_SECONDS = 0.6f

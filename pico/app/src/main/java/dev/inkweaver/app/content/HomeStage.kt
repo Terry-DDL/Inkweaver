@@ -510,7 +510,7 @@ fun HomeStage(
                         frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
                     },
                     sharedFailed = { sharedFailed },
-                    atReturn = { endPress.pointed || crush.taken || crush.cracks > 0f },
+                    atReturn = { endPress.pointed || crush.held || crush.cracks > 0f },
                     paused = { !inFront[0] },
                 ) { next ->
                     moverTimeSec += next.moverDeltaSec
@@ -743,11 +743,11 @@ fun HomeStage(
             if (!inFront[0]) { last = 0L; continue }
             val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
             last = now
-            // A fist that closes on it takes it as a touch does.
-            if (isEntered && hands.jadeHeld) takeSeal { false }
+            // A fist has to stay closed on it: opened early, the seal is whole again.
+            crush.gripped = isEntered && hands.jadeHeld
             // With the brush in the hand it flies back first; then the seal cracks.
-            if (brushBackFirst(crush.taken, brush)) worldSound.play(SoundEvent.BRUSH)
-            val cracking = crush.taken && hands.brushHome
+            if (brushBackFirst(crush.held, brush)) worldSound.play(SoundEvent.BRUSH)
+            val cracking = crush.held && hands.brushHome
             val burstNow = crush.tick(dt, hands.brushHome)
             endPress.tick(dt)
             val dust = crush.burst in 0f..SealCrush.DUST_SECONDS
@@ -828,7 +828,7 @@ fun HomeStage(
             val look = listOf(
                 (floats.x * 100f).roundToInt(), (floats.y * 50f).roundToInt(), (floats.z * 100f).roundToInt(),
                 (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
-                endPress.pointed || crush.taken || crush.cracks > 0f, rolled,
+                endPress.pointed || crush.held || crush.cracks > 0f, rolled,
             )
             // The pads face the person; while the seal is pointed at or cracks they keep still.
             val eyes = P3(head.x, head.y, head.z)
@@ -839,8 +839,8 @@ fun HomeStage(
                 atan2(to.x, to.z) * (180f / Math.PI.toFloat()), atan2(-to.y, hypot(to.x, to.z)) * (180f / Math.PI.toFloat()),
             )
             // The stone follows the head. A pointer whose leaving never came would keep the pads where the stone was.
-            if (!crush.taken && laidAt?.let { (middle - it).length() > PADS_LEFT_M } == true) endPress.pointed = false
-            if (look != laid && !(endPress.pointed || crush.taken || crush.cracks > 0f)) {
+            if (!crush.held && laidAt?.let { (middle - it).length() > PADS_LEFT_M } == true) endPress.pointed = false
+            if (look != laid && !(endPress.pointed || crush.held || crush.cracks > 0f)) {
                 laidAt = middle
                 stonePads = listOf(
                     StoneThings.SEAL + P3(0f, SEAL_MIDDLE_M, 0f),
@@ -1066,7 +1066,7 @@ fun HomeStage(
                     followSec = guide.followSec,
                     follows = guide.follows,
                     idleSec = guide.idleSec,
-                    busy = active != null || firstPress.pressing || pressWaits[0] || crush.taken || crush.cracks > 0f || carried[0] != null,
+                    busy = active != null || firstPress.pressing || pressWaits[0] || crush.held || crush.cracks > 0f || carried[0] != null,
                 ),
             )
             if (next != guide.shown) { guide.shown = next; guide.arrived = 0f; Log.i(TAG, "next glows: $next") }
@@ -1080,7 +1080,7 @@ fun HomeStage(
                 guide.onWords = !choice.showing && body != null && ray != null && spot?.under(ray) == true &&
                     (guide.shown == Next.HAND || guide.onWords)
                 val aimed = if (!guide.onWords) ray else (body!! - ray!!.origin).unit()?.let { HandRay(ray.origin, it) }
-                val busy = brush.held || !hands.brushHome || crush.taken || carried[0] != null
+                val busy = brush.held || !hands.brushHome || crush.held || carried[0] != null
                 choice.frame(nowMs, dt, aimed, eyes, things, blocked = !inWorld || busy)
                 // The story's card never lies on the signs: it stays closed while they are out.
                 inscription.entity.enabled = !choice.onScreen
@@ -1148,7 +1148,7 @@ fun HomeStage(
                     clearOf(eyes, p, pulled, being.takeIf { line != Step.FOLLOW }, line)
                 }
             }
-            val makeWay = choosing[0]?.onScreen == true || isReturning || crush.taken
+            val makeWay = choosing[0]?.onScreen == true || isReturning || crush.held
             words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered, atOnce = makeWay)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&
