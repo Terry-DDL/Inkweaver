@@ -512,12 +512,15 @@ internal data class Doing(
 internal fun nextThing(d: Doing): Next? = when {
     !d.ready || d.busy -> null
     d.inWorld -> when {
+        // A line just drawn keeps its few seconds. An overdue way home shows the moment that ends.
         d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
-        // The way back is always found: by then it glows, whatever was done and also with the brush in the hand.
+        // The way home is due on the clock, ahead of a brush, a story, or a line still in the hand.
         d.worldSec >= HOME_BY_SEC -> Next.JADE_SEAL
         d.brushHeld && !d.brushUsed && d.pathNew -> Next.PATH
         d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC -> Next.PUT_BACK
-        // Nothing else begins just before that.
+        // Due on the clock: a hand, a story, or a quiet moment does not keep it back.
+        brushByNow(d) -> Next.BRUSH
+        // Nothing else begins just before the way home.
         d.worldSec > HOME_BY_SEC - CALM_GAP_SEC -> d.turn.takeIf { it == Next.JADE_SEAL }
         d.brushHeld && !d.brushUsed -> null
         // A new turn waits for a calm moment; the one that is on goes on.
@@ -540,18 +543,28 @@ internal val Next?.ofBrush: Boolean get() = this == Next.PATH || this == Next.FO
 internal fun keptBack(next: Next?, covered: Boolean, brushHeld: Boolean, sec: Float): Boolean =
     covered || brushHeld && !next.ofBrush && !(next == Next.JADE_SEAL && sec >= HOME_BY_SEC)
 
+/** The brush is due, and it is not already taken or in the hand. */
+private fun brushByNow(d: Doing): Boolean =
+    d.worldSec >= BRUSH_ALONE_SEC && !d.brushUsed && !d.brushHeld && !d.brushOver
+
 /** Whose turn it is in the world by what has been done: the resting hand, the brush, the story, the way back. */
 private fun calmTurn(d: Doing): Next? {
     if (d.handDue) return Next.HAND
     if (!d.brushUsed && !d.brushHeld && !d.brushOver) {
-        if (d.turn == Next.BRUSH) return Next.BRUSH
-        // After a sign: when its act is over and the hand has been away for a while. A hand that is never away still gets it.
-        if (d.signTaken) return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC || d.signSec >= BRUSH_BY_SEC }
+        if (d.turn == Next.BRUSH) return Next.BRUSH.takeIf { d.worldSec >= BRUSH_ALONE_SEC }
+        // A sign may bring the brush once it is due, not before, and not while its act is still going.
+        if (d.signTaken) {
+            if (d.worldSec < BRUSH_ALONE_SEC) return null
+            return Next.BRUSH.takeIf { d.freeSec >= BRUSH_FREE_SEC || d.signSec >= BRUSH_BY_SEC }
+        }
         if (d.worldSec < BRUSH_ALONE_SEC) return null
         // Who never used a hand is shown the brush; who did and took no sign goes on to what follows.
         if (!d.handUsed) return Next.BRUSH
     }
-    return if (d.storyNew && !d.storyOver) Next.STORY else Next.JADE_SEAL
+    if (d.storyNew && !d.storyOver) return Next.STORY
+    // The way home waits for its own time. A finished story does not bring it early.
+    if (d.worldSec < HOME_BY_SEC) return null
+    return Next.JADE_SEAL
 }
 
 /**
@@ -638,9 +651,11 @@ internal const val HAND_MOST_SEC = 40f
 internal const val BRUSH_FREE_SEC = 15f
 /** The brush waits no longer than this after the last sign, also when the hand keeps pointing at things. */
 internal const val BRUSH_BY_SEC = 20f
-internal const val BRUSH_ALONE_SEC = 60f
+/** With no sign taken, the brush is due this long after the world has fully opened. */
+internal const val BRUSH_ALONE_SEC = 25f
 internal const val GLOW_MOST_SEC = 30f
-internal const val HOME_BY_SEC = 120f
+/** The way home is due this long after the world has fully opened, ahead of whatever is still waiting. */
+internal const val HOME_BY_SEC = 35f
 
 /** What a drag says to the line on the ground. */
 internal enum class LineStep { BEGIN, MOVE, END }
