@@ -2,7 +2,9 @@ package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Bond
+import dev.inkweaver.app.form.BondMove
 import dev.inkweaver.app.form.BondSpace
+import dev.inkweaver.app.form.BondWord
 import dev.inkweaver.app.form.LegOrder
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeDefaults
@@ -12,6 +14,7 @@ import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.Situation
 import dev.inkweaver.app.form.Temper
 import dev.inkweaver.app.form.Voice
 import dev.inkweaver.app.form.VoiceFamily
@@ -227,6 +230,106 @@ class LifePlayerTest {
             peakScale = maxOf(peakScale, player.scaleMul)
         }
         assertTrue("The second touch must SWELL within half a second, peakScale=$peakScale", peakScale > 1.08f)
+    }
+
+    @Test
+    fun aTapAnswersWhileWaitingAndReturnClearsTheHold() {
+        val rng = Random(seedSaid.value)
+        repeat(20) {
+            val swell = LifeStep(LifeAction.SWELL, strength = 0.75f + rng.nextFloat() * 0.25f, secs = 0.8f)
+            val p = LifePlayer(LifePlan(touch = listOf(listOf(swell))), 0.3f + rng.nextFloat() * 0.3f, emptyList(),
+                seed = rng.nextLong(), legs = rng.nextInt(13))
+            p.waiting = true
+            repeat(30) { p.advance(dt, 0f, 7f) }
+            p.triggerTouch(0f, 7f)
+            repeat(24) { p.advance(dt, 0f, 7f) }
+            assertTrue("tap's swelling answer should be visible", p.scaleMul > 1.10f)
+            repeat(120) { p.advance(dt, 0f, 7f) }
+            assertTrue("the hold should resume after the tap", p.waits)
+            p.reset()
+            assertTrue("Return should clear the hold", !p.waiting)
+        }
+    }
+
+    @Test
+    fun aSwimmerWaitsWithItsFinsMovingAndTakesTheDrawnLine() {
+        val rng = Random(seedSaid.value xor 612L)
+        repeat(20) {
+            val motion = MotionParams(carry = MotionCarry.FLOAT, wave = 0.25f + rng.nextFloat() * 0.7f)
+            val p = LifePlayer(LifePlan(motion = motion, bond = quietBond), 0.25f + rng.nextFloat() * 0.4f,
+                emptyList(), seed = rng.nextLong())
+            p.lead(5f, 0f)
+            repeat(40) { p.advance(dt, 0f, 8f) }
+            val moving = p.speedNow
+            p.leadEnd()
+            p.waiting = true
+            p.advance(dt, 0f, 8f)
+            assertTrue("the swimmer should brake without stopping in one frame", p.speedNow in 0.01f..<moving)
+            repeat(90) { p.advance(dt, 0f, 8f) }
+            val at = p.posX
+            val phase = p.cyclePhase
+            repeat(20) { p.advance(dt, 0f, 8f) }
+            assertEquals(at, p.posX, 0.001f)
+            assertTrue("the fins should keep moving", abs(p.cyclePhase - phase) > 0.01f)
+            p.lead(at + 4f, 0f)
+            repeat(60) { p.advance(dt, 0f, 8f) }
+            assertTrue("the line should have priority over the hand", p.posX > at + 0.2f)
+            p.leadEnd()
+            repeat(90) { p.advance(dt, 0f, 8f) }
+            assertTrue("the swimmer should settle again after the line", p.speedNow < 0.01f)
+        }
+    }
+
+    @Test
+    fun aWaryBeingBrakesInsideItsStandOff() =
+        closeHandRest(LifeTemper(fear = 1f, curiosity = 0f, play = 0f))
+
+    @Test
+    fun aFriendlyBeingBrakesDuringANuzzle() =
+        closeHandRest(LifeTemper(fear = 0f, curiosity = 1f), BondWord.NUZZLE)
+
+    @Test
+    fun aBoldBeingBrakesInsideItsStandOff() =
+        closeHandRest(LifeTemper(fear = 0f, curiosity = 0f, play = 0f, anger = 1f), BondWord.STALK)
+
+    @Test
+    fun aWaryBeingResumesYieldingSmoothlyWhenTheHandLeaves() =
+        closeHandRest(LifeTemper(fear = 1f, curiosity = 0f, play = 0f), release = true)
+
+    private fun closeHandRest(temper: LifeTemper, word: BondWord? = null, release: Boolean = false) {
+        val rng = Random(seedSaid.value)
+        repeat(20) {
+            val radius = 0.25f + rng.nextFloat() * 0.3f
+            val bond = if (word == null) quietBond else quietBond.copy(
+                answers = mapOf(Situation.REACH to listOf(listOf(BondMove(word)))),
+            )
+            val bearing = rng.nextFloat() * 2f * PI.toFloat()
+            val p = LifePlayer(LifePlan(temper = temper, bond = bond, stature = 1.2f), radius, emptyList(), bearing,
+                seed = rng.nextLong(), legs = rng.nextInt(13))
+            val distance = radius + p.room * (0.75f + 0.05f * rng.nextFloat())
+            val x = distance * cos(bearing)
+            val z = distance * sin(bearing)
+            repeat(5) { p.advance(dt, x, z) }
+            if (word != null) assertEquals(word, p.relation.word)
+            assertTrue("the visitor should start inside stand-off", hypot(p.posX - x, p.posZ - z) < p.standOff(x, z))
+            val moving = p.speedNow
+            assertTrue("the being should be moving before the hold, got $moving", moving > 0.15f)
+            p.waiting = true
+            p.advance(dt, x, z)
+            assertTrue("the hold should brake softly from $moving, got ${p.speedNow}", p.speedNow in 0.01f..<moving)
+            repeat(90) { p.advance(dt, x, z) }
+            val heldX = p.posX
+            val heldZ = p.posZ
+            repeat(30) { p.advance(dt, x, z) }
+            assertEquals("no motion while held", 0f, hypot(p.posX - heldX, p.posZ - heldZ), 0.001f)
+            if (release) {
+                p.waiting = false
+                p.advance(dt, x, z)
+                assertTrue("the first step away should be continuous", hypot(p.posX - heldX, p.posZ - heldZ) < 0.005f)
+                repeat(30) { p.advance(dt, x, z) }
+                assertTrue("yielding should resume", hypot(p.posX - x, p.posZ - z) > hypot(heldX - x, heldZ - z) + 0.1f)
+            }
+        }
     }
 
     @Test

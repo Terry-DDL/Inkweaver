@@ -341,7 +341,7 @@ class HandRestTest {
             val thing = HandThing(
                 "a", box(at, 0.5f, 1f), emptyList(),
                 { c -> if (c === STILL) waits++; player.choose(listOfNotNull(c.step), 0f, 7f) },
-                being = true, busy = { player.acting },
+                being = true, busy = { player.acting }, hold = { player.waiting = it },
             )
             val turn = SignTurn()
             val ray = towards(eye, P3(0f, 0.5f, -3f))
@@ -355,7 +355,9 @@ class HandRestTest {
             }
             var shown: HandThing? = null
             repeat(20) { shown = frame(ray) }
+            assertTrue(player.waiting)
             turn.take(shown!!, Choice("Sway", step = act))
+            assertTrue(!player.waiting)
             waits = 0
             val from = ms
             var frames = 0
@@ -368,13 +370,14 @@ class HandRestTest {
             assertTrue("cut short after ${ms - from} ms of $secs s", ms - from >= (secs * 900).toLong())
             repeat(20) { shown = frame(ray) }
             assertNotNull(shown)
+            assertTrue(player.waiting)
         }
     }
 
     @Test
-    fun signsLeftOutLongLetTheBeingGoOnLiving() {
+    fun sceneryKeepsItsExistingTimeLimitForTheWaitChoice() {
         val eye = P3(0f, 1.6f, 0f)
-        val thing = HandThing("a", box(P3(0f, 0f, -3f), 0.5f, 1f), emptyList(), {}, being = true)
+        val thing = HandThing("a", box(P3(0f, 0f, -3f), 0.5f, 1f), emptyList(), {})
         val turn = SignTurn()
         val ray = towards(eye, P3(0f, 0.5f, -3f))
         val waits = ArrayList<Long>()
@@ -385,6 +388,74 @@ class HandRestTest {
         }
         assertTrue(waits.size >= 11)
         assertTrue("held too long", waits.last() - waits.first() <= SignTurn.WAIT_FOR_MS)
+    }
+
+    @Test
+    fun theRayBrakesABeingBeforeItsSignsAppearAndHoldsForOneSecondAfterLeaving() {
+        val random = Random(seed.value)
+        repeat(20) {
+            val eye = P3(0f, 1.6f, 0f)
+            val x = random.nextFloat() - 0.5f
+            val z = -3f - random.nextFloat() * 5f
+            var holds = false
+            val body = HandThing("body", box(P3(x, 0f, z), 0.5f, 1f), emptyList(), {},
+                being = true, hold = { holds = it })
+            val turn = SignTurn()
+            val ray = towards(eye, P3(x, 0.5f, z))
+            val list = listOf(body.at(body.corners))
+            assertNull(turn.step(0, ray, eye, list, false, false))
+            assertTrue("body should already be braking", holds)
+            turn.step(20, null, eye, list, false, false)
+            turn.step(1_019, null, eye, list, false, false)
+            assertTrue("released before one second", holds)
+            turn.step(1_020, null, eye, list, false, false)
+            assertTrue("still held after one second", !holds)
+        }
+    }
+
+    @Test
+    fun tremblingAndTheWayToTheSignsKeepHoldingTheSameBeing() {
+        val eye = P3(0f, 1.6f, 0f)
+        var near = false
+        var other = false
+        val body = HandThing("first", box(P3(0f, 0f, -3f), 0.5f, 1f), emptyList(), {},
+            being = true, hold = { near = it })
+        val second = HandThing("second", box(P3(3f, 0f, -4f), 0.5f, 1f), emptyList(), {},
+            being = true, hold = { other = it })
+        val ray = towards(eye, P3(0f, 0.5f, -3f))
+        val away = towards(eye, P3(3f, 0.5f, -4f))
+        val things = listOf(body, second)
+        val turn = SignTurn()
+        turn.step(0, ray, eye, things, false, false)
+        assertEquals(body, turn.step(500, ray, eye, things, false, false))
+        for (t in 600L..14_600L step 2000L) {
+            turn.step(t, null, eye, things, false, false)
+            assertTrue("a brief miss released the body", near)
+            assertEquals(body, turn.step(t + 900L, away, eye, things, true, false))
+            assertTrue("the corridor should hold the first body only", near && !other)
+        }
+        turn.step(16_000, away, eye, things, false, false)
+        assertTrue("the second body independently brakes", near && other)
+        turn.step(17_000, away, eye, things, false, false)
+        assertTrue("the first body should have been released", !near && other)
+    }
+
+    @Test
+    fun returnAndReplacingTheWorldReleaseWhatWasHeld() {
+        val eye = P3(0f, 1.6f, 0f)
+        val ray = towards(eye, P3(0f, 0.5f, -3f))
+        var held = false
+        val turn = SignTurn()
+        val thing = HandThing("old world", box(P3(0f, 0f, -3f), 0.5f, 1f), emptyList(), {},
+            being = true, hold = { held = it })
+        turn.step(0, ray, eye, listOf(thing), false, false)
+        assertTrue(held)
+        turn.clear()
+        assertTrue("Return left the body held", !held)
+        turn.step(10, ray, eye, listOf(thing), false, false)
+        assertTrue(held)
+        turn.step(20, null, eye, emptyList(), false, false)
+        assertTrue("a removed body kept its hold", !held)
     }
 
     @Test
