@@ -18,7 +18,7 @@ Sketch in ink on rice paper and press the red seal. The paper unfolds around you
 
 Built for the PICO Space Program with native Kotlin and the PICO Spatial SDK. Tested in the official PICO emulator.
 
-[How it works](#how-it-works) · [AI and tooling](#ai-and-tooling) · [Try it in the emulator](#try-it-in-the-emulator)
+[How it works](#how-it-works) · [Built by an AI studio](#built-by-an-ai-studio-with-rules) · [Try it in the emulator](#try-it-in-the-emulator)
 
 ## How it works
 
@@ -38,17 +38,38 @@ You can walk around the scene, look behind what you drew, and tap the jade seal 
 
 See the [world design](docs/form-design.md), [rendering design](docs/paint-design.md) and [sound design](docs/sound-design.md) for details.
 
-## AI and tooling
+## Built by an AI studio with rules
 
-Terry Zhou led the creative direction, playtesting and release decisions.
+One person sets the direction and plays the app. AI agents work as a small studio around that: a project manager that writes no app code, several developers, and independent reviewers.
+
+```mermaid
+flowchart LR
+    Brief["Written brief"] --> Build["Build on a branch"]
+    Build --> Test["Tests and emulator"]
+    Test --> Review{"Independent review"}
+    Review -- "Rework" --> Build
+    Review -- "Pass" --> Gate["Merge gate"]
+    Gate --> Play["Human play test"]
+    Play --> Main["main"]
+```
+
+- **Every task starts with a written brief.** It names the scope, the files the task may touch and the proof it must deliver.
+- **Authors never approve their own work.** A reviewer starts in a clean session and does not see the author's report.
+- **Scripts enforce the gate.** The [merge script](tools/studio/merge.sh) refuses a substantial change without a pass for that exact commit, and any change that turns a passing test red.
+- **A person has the last word.** App changes reach `main` only after someone has played the build and agreed.
+
+As of 31 December 2026: 248 merged pull requests, more than 1,200 unit tests, and 118 review verdicts recorded on pull requests, 34 of which sent the work back.
 
 | Tool | Role |
 | --- | --- |
-| Claude Code with Claude Sonnet 5.6 | Implemented Kotlin features and verified builds in the PICO emulator. |
-| OpenAI Codex with GPT-6.2 | Reviewed changes against specific builds and verified the integration. |
-| Grok 4.7 | Contributed implementation and independent review. |
-| PICO CLI and the official emulator | Installed builds, exercised controls and captured evidence from the running app. |
-| Gemini via the optional design bridge | Converts a sketch image into structured scene data. The bridge is configured for `gemini-helium` with `gemini-3.8-flash` as a fallback. |
+| Claude Code | Project management, and Kotlin development with Claude Sonnet 5.6. |
+| OpenAI Codex with GPT-6.2 | Kotlin development and most of the independent reviews. |
+| Google Antigravity | Kotlin development and independent review. |
+| Grok 4.7 | Kotlin development and independent review. |
+| PICO CLI and the official emulator | Installed builds, launched the app and captured evidence from it running. |
+| Gemini, inside the app | Turns a sketch into structured scene data through the optional design service, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
+
+See the [working agreement](AGENTS.md) and [review guide](docs/review.md).
 
 ## Try it in the emulator
 
@@ -85,8 +106,6 @@ python3 tools/ai-bridge/check_bridge.py
 python3 tools/verify_lights.py
 python3 tools/verify_whale.py
 ```
-
-See the [working agreement](AGENTS.md) and [review guide](docs/review.md) for contributions.
 
 ## Credits and licence
 
