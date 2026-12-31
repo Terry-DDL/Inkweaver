@@ -511,10 +511,11 @@ internal fun nextThing(d: Doing): Next? = when {
     !d.ready || d.busy -> null
     d.inWorld -> when {
         d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
+        // The way back is always found: by then it glows, whatever was done and also with the brush in the hand.
+        d.worldSec >= HOME_BY_SEC -> Next.JADE_SEAL
         d.brushHeld && !d.brushUsed && d.pathNew -> Next.PATH
         d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC -> Next.PUT_BACK
-        // The way back is always found: by then it glows, whatever was done, and nothing else begins just before.
-        d.worldSec >= HOME_BY_SEC -> Next.JADE_SEAL
+        // Nothing else begins just before that.
         d.worldSec > HOME_BY_SEC - CALM_GAP_SEC -> d.turn.takeIf { it == Next.JADE_SEAL }
         d.brushHeld && !d.brushUsed -> null
         // A new turn waits for a calm moment; the one that is on goes on.
@@ -526,6 +527,16 @@ internal fun nextThing(d: Doing): Next? = when {
     d.strokes > 0 && !d.marked && d.restSec >= REST_SEC -> Next.RED_SEAL
     else -> null
 }
+
+/** It is said of the brush in the hand, or of what it has just drawn. */
+internal val Next?.ofBrush: Boolean get() = this == Next.PATH || this == Next.FOLLOW || this == Next.BLOOM || this == Next.PUT_BACK
+
+/**
+ * Whether the light of [next] is kept back: signs or the seal are before the eyes ([covered]), or the brush is in the
+ * hand and this is not said of it. The way back at its latest time, [sec] into the visit, is not kept back by the brush.
+ */
+internal fun keptBack(next: Next?, covered: Boolean, brushHeld: Boolean, sec: Float): Boolean =
+    covered || brushHeld && !next.ofBrush && !(next == Next.JADE_SEAL && sec >= HOME_BY_SEC)
 
 /** Whose turn it is in the world by what has been done: the resting hand, the brush, the story, the way back. */
 private fun calmTurn(d: Doing): Next? {
@@ -563,21 +574,33 @@ internal class Visit {
     private var brushShown = 0f
     private var storyShown = 0f
     private var signs = false
+    private var brushTaken = false
+    private val past = HashSet<Step>()
+    private var said: Step? = null
 
-    val brushOver: Boolean get() = brushShown >= GLOW_MOST_SEC
+    val brushOver: Boolean get() = brushTaken || brushShown >= GLOW_MOST_SEC
     val storyOver: Boolean get() = storyShown >= GLOW_MOST_SEC
 
     /**
      * [signsOut]: signs are out, [ofBeing] those of the being: a tree's signs are not a hand on what he drew.
-     * [petted]: the being was just stroked. [onThing]: a hand is on something, or holds
-     * something. [acting]: something still does what a sign asked.
+     * [petted]: the being was just stroked, which is no sign. [onThing]: a hand is on something, or holds
+     * something. [acting]: something still does what a sign asked. [brushHeld]: the brush is in the hand; once it was,
+     * its turn is over.
      */
-    fun hear(dt: Float, signsOut: Boolean, ofBeing: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean) {
+    fun hear(dt: Float, signsOut: Boolean, ofBeing: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean, brushHeld: Boolean) {
         sec += dt
         signs = signsOut
-        if (signsOut || petted) handUsed = true
-        if (ofBeing || petted) handOver = true
+        if (signsOut) handUsed = true
+        if (ofBeing) handOver = true
+        if (brushHeld) brushTaken = true
         freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
+    }
+
+    /** [line] as it is said in this visit: one that another line has followed does not come again; its light may. */
+    fun once(line: Step?): Step? {
+        if (line == null || line in past) return null
+        if (line != said) { said?.let(past::add); said = line }
+        return line
     }
 
     /** [next] is what [nextThing] said; [seen] says that its light or its words could be seen. */

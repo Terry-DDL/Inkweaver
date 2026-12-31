@@ -1034,6 +1034,7 @@ fun HomeStage(
                         onThing = brush.held || carried[0] != null ||
                             ray != null && things.any { ray.meets(Seen.of(it.corners, eyes)) != null },
                         acting = guide.visit.signTaken && things.any { it.busy() },
+                        brushHeld = brush.held,
                     )
                 }
                 guide.strokes = 0
@@ -1092,10 +1093,7 @@ fun HomeStage(
             // While the signs are out, or something is in the hand, nothing else calls for the eye. What is said of the
             // brush in the hand is the exception.
             val covered = choosing[0]?.onScreen == true || carried[0] != null || isReturning
-            val ofBrush = next == Next.PATH || next == Next.FOLLOW || next == Next.BLOOM || next == Next.PUT_BACK
-            // The way back glows at its latest time also with the brush in the hand.
-            val late = next == Next.JADE_SEAL && guide.visit.sec >= HOME_BY_SEC
-            val silent = covered || (brush.held && !ofBrush && !late)
+            val silent = keptBack(next, covered, brush.held, guide.visit.sec)
             val lit = if (next == Next.PUT_BACK) Next.BRUSH else next
             for ((of, light) in lights) light.enabled = of == lit && !silent
             if (isEntered && there) guide.visit.showed(next, seen = !silent, dt)
@@ -1103,7 +1101,8 @@ fun HomeStage(
             // The resting hand's thing is the being: its own ink contour warms in the pulse.
             worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
             // Nothing is said over a line while it is drawn.
-            val line = learned.line(next, silent || padHeld[0] || drawsNow(isEntered, ofBrush, brush.dragged, active != null, hands.brushHome))
+            val drawing = drawsNow(isEntered, next.ofBrush, brush.dragged, active != null, hands.brushHome)
+            val line = guide.visit.once(learned.line(next, silent || padHeld[0] || drawing))
             saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.
