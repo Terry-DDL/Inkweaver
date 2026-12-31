@@ -1100,7 +1100,11 @@ fun HomeStage(
             // The resting hand's thing is the being: its own ink contour warms in the pulse.
             worldController.warmSubject(if (next == Next.HAND && showLight) pulse(guide.seconds) else 0f)
             // Nothing is said over a line while it is drawn. The way home's words follow [cueVisible].
-            val line = guide.visit.once(learned.line(next, !showWords || crush.taken))
+            val asked = learned.line(next, !showWords || crush.taken)
+            // Only the first return line waits until it is standing. Every other cue is spent when it is asked.
+            val rendered = words[0]
+            val homeThere = rendered == null || rendered.standing == Step.HOME
+            val line = guide.visit.once(asked, there = asked != Step.HOME || homeThere)
             saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.

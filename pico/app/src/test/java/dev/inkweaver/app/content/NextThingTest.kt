@@ -200,9 +200,15 @@ class NextThingTest {
         private var idleSec = 0f
         private var wasHeld = false
 
-        fun draw() {
+        /** The words wait out the renderer fade before they count as presented. */
+        var wordsLate = false
+        private var pending: Step? = null
+        private var pendingFor = 0f
+        private var onScreen: Step? = null
+
+        fun draw(followsLine: Boolean = random.nextBoolean()) {
             used = true
-            follows = random.nextBoolean()
+            follows = followsLine
             followSec = 0f.takeIf { !learned.has(if (follows) Step.FOLLOW else Step.BLOOM) }
         }
 
@@ -240,12 +246,20 @@ class NextThingTest {
                     lit?.let { glows += visit.sec to it }
                     next = lit
                 }
-                val said = visit.once(learned.line(now, silent = !showWords))
+                val asked = learned.line(now, silent = !showWords)
+                if (asked != Step.HOME) { pending = null; pendingFor = 0f }
+                val there = if (!wordsLate || asked != Step.HOME) true else {
+                    if (pending != Step.HOME) { pending = Step.HOME; pendingFor = 0f } else pendingFor += dt
+                    if (pendingFor >= WORD_FADE_SEC) onScreen = Step.HOME
+                    onScreen == Step.HOME
+                }
+                val said = visit.once(asked, there = there)
                 saying.hear(said, dt, penDown = false)
-                if (said != line) {
+                val shown = said.takeIf { there }
+                if (shown != line) {
                     if (line != null) wordEnds += visit.sec
-                    said?.let { words += visit.sec to it }
-                    line = said
+                    shown?.let { words += visit.sec to it }
+                    line = shown
                 }
                 frame(lit)
             }
@@ -367,6 +381,34 @@ class NextThingTest {
         val said = world.words.first { it.second == Step.HOME }.first
         assertEquals(at, said, world.dt)
         assertTrue(at >= ended + FOLLOW_SEC - 2 * world.dt)
+    }
+
+    @Test
+    fun aStrokeDuringTheFadeKeepsTheFirstReturnWords() {
+        for (followsLine in listOf(true, false)) {
+            saved = emptySet()
+            val world = World()
+            world.wordsLate = true
+            world.until(HOME_BY_SEC - 0.5f, held = true)
+            assertTrue(world.words.any { it.second == Step.PATH })
+            world.until(HOME_BY_SEC + WORD_FADE_SEC * 0.4f, held = true)
+            assertTrue("not yet on screen", world.words.none { it.second == Step.HOME })
+            world.draw(followsLine)
+            val strokeAt = world.visit.sec
+            world.until(strokeAt + WORD_FADE_SEC * 0.5f, held = true, stroke = true)
+            world.until(strokeAt + FOLLOW_SEC + WORD_FADE_SEC + 0.5f, held = true)
+            val homes = world.words.filter { it.second == Step.HOME }
+            assertEquals("follows $followsLine", 1, homes.size)
+            assertTrue(homes[0].first >= strokeAt + FOLLOW_SEC)
+            val light = world.glows.last { it.second == Next.JADE_SEAL }.first
+            assertTrue("light after the answer", light >= strokeAt + FOLLOW_SEC - world.dt)
+            val answer = if (followsLine) Step.FOLLOW else Step.BLOOM
+            assertTrue(world.words.any { it.second == answer && it.first > strokeAt && it.first < homes[0].first })
+            world.draw(!followsLine)
+            world.until(world.visit.sec + WORD_FADE_SEC * 0.5f, held = true, stroke = true)
+            world.until(world.visit.sec + FOLLOW_SEC + WORD_FADE_SEC + 0.5f, held = true)
+            assertEquals("already presented", 1, world.words.count { it.second == Step.HOME })
+        }
     }
 
     @Test

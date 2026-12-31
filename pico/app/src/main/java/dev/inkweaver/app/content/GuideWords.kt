@@ -45,7 +45,8 @@ internal object SheetWords {
 internal fun written(seconds: Float): Float = (seconds / WRITE_S).coerceIn(0f, 1f)
 
 internal const val WRITE_S = 1.2f
-private const val GO_S = 0.6f
+internal const val WORD_FADE_SEC = 0.6f
+private const val GO_S = WORD_FADE_SEC
 
 /**
  * A line of the first visit that floats in the air: a small brush glyph over the words and a square of vermilion as the
@@ -56,6 +57,8 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
     private val sampler by lazy { WorldTextures.makeClampSampler() }
     private val pictures = HashMap<Pair<Step, Boolean>, Picture>()
     private var shown: Shown? = null
+    /** The line standing now. A line that is fading, and the one that has not replaced it yet, is not this. */
+    val standing: Step? get() = shown?.takeIf { it.gone == 0f }?.step
     private var serial = 0
     /** Where the line about the resting hand is drawn, with its thread: a hand there rests on the being. */
     var spot: GuideSpot? = null

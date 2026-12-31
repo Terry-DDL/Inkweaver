@@ -597,6 +597,7 @@ internal class Visit {
     private var signs = false
     private var brushTaken = false
     private val past = HashSet<Step>()
+    private val presented = HashSet<Step>()
     private var said: Step? = null
 
     val brushOver: Boolean get() = brushTaken || brushShown >= GLOW_MOST_SEC
@@ -618,10 +619,18 @@ internal class Visit {
         freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
     }
 
-    /** [line] as it is said in this visit: one that another line has followed does not come again; its light may. */
-    fun once(line: Step?): Step? {
+    /**
+     * [line] as it is asked in this visit. [there] is true once that line is the one on screen.
+     * A line another has followed does not come again. One that was only asked, and replaced before it was [there],
+     * was never presented, so it is not spent. Its light may return either way.
+     */
+    fun once(line: Step?, there: Boolean = true): Step? {
+        if (line != null && there) presented.add(line)
         if (line == null || line in past) return null
-        if (line != said) { said?.let(past::add); said = line }
+        if (line != said) {
+            said?.let { if (it in presented) past.add(it) }
+            said = line
+        }
         return line
     }
 
