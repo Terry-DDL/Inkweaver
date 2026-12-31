@@ -186,9 +186,9 @@ class NextThingTest {
         private var line: Step? = null
         val dt = 0.02f + random.nextFloat() * 0.08f
 
-        fun until(sec: Float, signs: Boolean = false, onThing: Boolean = false, acting: Boolean = false, held: Boolean = false) {
+        fun until(sec: Float, signs: Boolean = false, scenery: Boolean = false, onThing: Boolean = false, acting: Boolean = false, held: Boolean = false) {
             while (visit.sec < sec) {
-                visit.hear(dt, signs, petted = false, onThing = onThing || held, acting = acting)
+                visit.hear(dt, signs, ofBeing = signs && !scenery, petted = false, onThing = onThing || held, acting = acting)
                 val now = nextThing(
                     Doing(
                         inWorld = true, ready = true, brushHeld = held, worldSec = visit.sec, handDue = !visit.handOver,
@@ -304,6 +304,14 @@ class NextThingTest {
     }
 
     @Test
+    fun theSignsOfATreeAreNotAHandOnTheBeing() {
+        val world = World()
+        world.until(1f + random.nextFloat() * 4f, signs = true, scenery = true, onThing = true)
+        world.until(CALM_GAP_SEC + world.visit.sec + 1f)
+        assertEquals(listOf(Step.HAND), world.words.map { it.second })
+    }
+
+    @Test
     fun aSecondVisitKeepsTheOrderWithoutTheWords() {
         Step.entries.filter { it != Step.STORY }.forEach { learned().did(it) }
         val world = World()
@@ -398,6 +406,8 @@ class NextThingTest {
             val over = at.y - 0.052f * away > maxOf(top, being.top)
             val beside = apart >= atan2(being.radius, far)
             assertTrue("never across the being", over || beside)
+            // Half the height of the words about the hand is 0.074 for each metre away: they and a thread are over it.
+            if (step == Step.HAND && at.y - eye.y < 0.4f * away && !beside) assertTrue("clear", at.y - 0.074f * away > maxOf(top, being.top) + 0.05f * away)
             assertTrue("in sight", at.y - eye.y <= 0.4f * away + 0.001f)
         }
     }

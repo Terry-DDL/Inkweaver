@@ -466,6 +466,9 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     /** Signs are out or still fading: nothing else should stand where they are. */
     val onScreen: Boolean get() = out != null || signs.visible
 
+    /** The signs that are out are the being's. */
+    val ofBeing: Boolean get() = out?.thing?.being == true
+
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
     fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {

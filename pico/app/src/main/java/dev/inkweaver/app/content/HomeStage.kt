@@ -1021,15 +1021,15 @@ fun HomeStage(
             // The way in is over: until then nothing glows, nothing is said and no time runs.
             val there = !frame.waitingInk && frame.bloomProgress >= 1f
             val things = if (isEntered && there) worldController.handThings() else emptyList()
-            val body = things.firstOrNull { it.being }?.let { thing ->
-                thing.corners.reduce { sum, p -> sum + p } * (1f / thing.corners.size)
-            }
+            val bodyBox = things.firstOrNull { it.being }?.corners
+            val body = bodyBox?.let { box -> box.reduce { sum, p -> sum + p } * (1f / box.size) }
             if (isEntered) {
                 if (there) {
                     val ray = hands.ray
                     guide.visit.hear(
                         dt,
                         signsOut = choosing[0]?.showing == true,
+                        ofBeing = choosing[0]?.ofBeing == true,
                         petted = hands.petted != null,
                         onThing = brush.held || carried[0] != null ||
                             ray != null && things.any { ray.meets(Seen.of(it.corners, eyes)) != null },
@@ -1124,7 +1124,9 @@ fun HomeStage(
                 Step.HAND, Step.FOLLOW -> being?.let { b ->
                     if (line == Step.HAND) tip = body
                     val seen = headView(hmdTracking)
-                    overBeing(eyes, b, worldController.subjectStageTop() ?: b.top, line!!, seen?.fx ?: 0f, seen?.fz ?: 1f)
+                    // Its box is as high as it is seen, head and all: the signs stand by the same.
+                    val top = maxOf(worldController.subjectStageTop() ?: b.top, bodyBox?.maxOf { it.y } ?: b.top)
+                    overBeing(eyes, b, top, line!!, seen?.fx ?: 0f, seen?.fz ?: 1f)
                 }
                 // Low before the person, over the grass they are to draw on; a little aside where the being stands there.
                 Step.PATH, Step.BLOOM -> headView(hmdTracking)?.let { seen ->

@@ -443,6 +443,8 @@ internal fun clearOf(eye: P3, own: P3, pulled: P3, being: BeingSpace?, step: Ste
 
 /** The words over a being stand so far over its top, for each metre away: their lower edge clears it. */
 private const val OVER_TOP = 0.065f
+/** The line about the resting hand stands clear above, with room for its thread: half its height and as much again. */
+private const val OVER_TOP_THREAD = 0.15f
 /** Higher than this rise for each metre away, a place over a being is out of sight. */
 private const val LOOK_UP = 0.4f
 
@@ -452,7 +454,7 @@ private const val LOOK_UP = 0.4f
  */
 internal fun overBeing(eye: P3, being: BeingSpace, top: Float, step: Step, fx: Float, fz: Float): P3 {
     val far = hypot(being.x - eye.x, being.z - eye.z)
-    val y = maxOf(top, being.top) + OVER_TOP * far
+    val y = maxOf(top, being.top) + (if (step == Step.HAND) OVER_TOP_THREAD else OVER_TOP) * far
     if (y - eye.y <= LOOK_UP * far) return P3(being.x, y, being.z)
     val to = atan2(being.x - eye.x, being.z - eye.z)
     val apart = atan2(being.radius, far) + step.words.length * HALF_LETTER

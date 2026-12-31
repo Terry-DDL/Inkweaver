@@ -568,13 +568,15 @@ internal class Visit {
     val storyOver: Boolean get() = storyShown >= GLOW_MOST_SEC
 
     /**
-     * [signsOut]: signs are out. [petted]: the being was just stroked. [onThing]: a hand is on something, or holds
+     * [signsOut]: signs are out, [ofBeing] those of the being: a tree's signs are not a hand on what he drew.
+     * [petted]: the being was just stroked. [onThing]: a hand is on something, or holds
      * something. [acting]: something still does what a sign asked.
      */
-    fun hear(dt: Float, signsOut: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean) {
+    fun hear(dt: Float, signsOut: Boolean, ofBeing: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean) {
         sec += dt
         signs = signsOut
-        if (signsOut || petted) { handUsed = true; handOver = true }
+        if (signsOut || petted) handUsed = true
+        if (ofBeing || petted) handOver = true
         freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
     }
 
