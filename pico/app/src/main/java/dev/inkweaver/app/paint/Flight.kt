@@ -308,8 +308,34 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         }
         x = nx; y = ny; z = nz
         if (looking || heeding) settle(1f - exp(-SETTLE * dt))
+        remember()
+    }
+
+    private fun remember() {
         val lx = trail[newest * 3] - x; val ly = trail[newest * 3 + 1] - y; val lz = trail[newest * 3 + 2] - z
         if (lx * lx + ly * ly + lz * lz >= step * step) push(x, y, z)
+    }
+
+    /** Brake along the current course, then bob without advancing the route. */
+    fun hover(dt: Float) {
+        if (dt <= 0f) return
+        clock += dt
+        speed = max(0f, speed - 2f * dt)
+        bank *= exp(-3f * dt)
+        val dx = cos(heading) * speed * dt; val dz = sin(heading) * speed * dt
+        val dy = max(floor - y, 0.04f * cos(clock * 2f) * dt)
+        x += dx; y += dy; z += dz
+        for (i in 0 until TRAIL * 3 step 3) {
+            trail[i] += dx; trail[i + 1] += dy; trail[i + 2] += dz
+        }
+    }
+
+    fun follow(dt: Float, direction: Float, pace: Float) {
+        heading = direction
+        speed += (pace - speed).coerceIn(-2f * dt, 2f * dt)
+        bank *= exp(-3f * dt)
+        x += cos(heading) * speed * dt; z += sin(heading) * speed * dt
+        remember()
     }
 
     private fun setRoute(x: Float, z: Float, dx: Float, dz: Float) {

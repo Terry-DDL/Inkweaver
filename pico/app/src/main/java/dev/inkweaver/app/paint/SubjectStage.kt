@@ -128,7 +128,10 @@ internal class SubjectStage(
             b.minX - prepared.midX, b.minY, b.minZ - prepared.midZ, b.maxX - prepared.midX, b.maxY, b.maxZ - prepared.midZ,
             x, life.offsetY, z, life.yaw, life.scale,
         )
-        return HandThing(this, corners, choices, ::choose, being = true, busy = { life.acting || chosenRule?.let(acts::subjectPlaying) == true })
+        return HandThing(
+            this, corners, choices, ::choose, being = true,
+            busy = { life.acting || chosenRule?.let(acts::subjectPlaying) == true }, hold = { life.waiting = it },
+        )
     }
 
     private var chosenRule: ActRule? = null

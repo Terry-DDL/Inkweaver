@@ -413,9 +413,10 @@ internal class HandThing(
     val being: Boolean = false,
     /** Whether what was last chosen for it still runs. */
     val busy: () -> Boolean = { false },
+    val hold: ((Boolean) -> Unit)? = null,
 ) {
     /** The same thing with its corners told in other metres. */
-    fun at(corners: List<P3>) = HandThing(key, corners, choices, play, being, busy)
+    fun at(corners: List<P3>) = HandThing(key, corners, choices, play, being, busy, hold)
 }
 
 /** The corners of a box at rest, made [scale] times as large, turned by [yaw] and put at [x], [y], [z]. */
@@ -527,7 +528,7 @@ internal class HandRest {
      * [under] is the thing the ray is on. [among] says that it is on the shown thing's signs or the way to them: the way
      * may cross another thing. [blocked]: the brush or a seal is in the hand.
      */
-    fun step(nowMs: Long, under: Any?, among: Boolean, blocked: Boolean): Any? {
+    fun step(nowMs: Long, under: Any?, among: Boolean, blocked: Boolean, leaveMs: Long = LEAVE_MS): Any? {
         if (blocked) { clear(); return null }
         if (under != spent) spent = null
         val kept = shown != null && (among || under == shown)
@@ -535,7 +536,7 @@ internal class HandRest {
         if (resting != on) { on = resting; since = nowMs }
         if (shown != null) {
             if (kept) leftAt = null
-            else if (nowMs - (leftAt ?: nowMs.also { leftAt = it }) >= LEAVE_MS) shown = null
+            else if (nowMs - (leftAt ?: nowMs.also { leftAt = it }) >= leaveMs) shown = null
         }
         // Another thing's signs wait until these have had their time to leave.
         if (shown == null && on != null && nowMs - since >= REST_MS) { shown = on; on = null; leftAt = null }
@@ -573,24 +574,57 @@ internal class SignTurn {
     private var out: Any? = null
     private var waitAt = 0L
     private var waitUntil = 0L
+    private class Hold(val thing: HandThing, var leftAt: Long = Long.MIN_VALUE)
+    private val held = ArrayList<Hold>()
 
-    /** The thing whose signs are to be out. [among] says that the hand is on those signs or the way to them. */
+    /** The thing whose signs are to be out. [among] includes the way from it to its signs. */
     fun step(nowMs: Long, ray: HandRay?, eye: P3, things: List<HandThing>, among: Boolean, blocked: Boolean): HandThing? {
         acting.retainAll { key -> things.any { it.key == key && it.busy() } }
-        val free = things.filter { it.key !in acting && !(it.being && outOfReach(it, eye)) }
-        // Gone out of reach: at once, wherever the hand is.
-        if (out != null && free.none { it.key == out }) clear()
-        val under = if (ray == null) null else free
-            .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
-            .minByOrNull { it.first }?.second
-        val key = rest.step(nowMs, under?.key, among, blocked)
-        val shown = free.firstOrNull { it.key == key }
-        if (shown != null && shown.key != out) {
-            waitAt = nowMs
-            waitUntil = nowMs + WAIT_FOR_MS
+        var previous: HandThing? = null
+        var under: HandThing? = null
+        var signUnder: HandThing? = null
+        var nearest = Float.POSITIVE_INFINITY
+        var nearestSign = Float.POSITIVE_INFINITY
+        for (i in things.indices) {
+            val thing = things[i]
+            if (thing.being && outOfReach(thing, eye)) continue
+            val free = thing.key !in acting
+            if (free && thing.key == out) previous = thing
+            val hit = ray?.meets(Seen.of(thing.corners, eye)) ?: continue
+            if (hit < nearest) { nearest = hit; under = thing }
+            if (free && hit < nearestSign) { nearestSign = hit; signUnder = thing }
         }
+        if (out != null && previous == null) rest.clear()
+        val inRoom = !blocked && ray != null && among && previous != null
+        updateHolds(nowMs, if (inRoom) previous else under, things)
+        val key = rest.step(nowMs, signUnder?.key, inRoom, blocked,
+            leaveMs = if (previous?.hold != null) HOLD_LEAVE_MS else HandRest.LEAVE_MS)
+        val shown = if (key == previous?.key) previous else signUnder?.takeIf { it.key == key }
+        if (shown?.hold != null) waitUntil = 0L
+        else if (shown != null && shown.key != out) { waitAt = nowMs; waitUntil = nowMs + WAIT_FOR_MS }
         out = shown?.key
         return shown
+    }
+
+    private fun updateHolds(nowMs: Long, focus: HandThing?, things: List<HandThing>) {
+        var newFocus = focus?.hold != null
+        for (i in held.lastIndex downTo 0) {
+            val entry = held[i]
+            val key = entry.thing.key
+            if (key == focus?.key) {
+                entry.leftAt = Long.MIN_VALUE
+                newFocus = false
+            } else if (entry.leftAt == Long.MIN_VALUE) entry.leftAt = nowMs
+            var present = false
+            for (j in things.indices) if (things[j].key == key) { present = true; break }
+            if (!present || entry.leftAt != Long.MIN_VALUE && nowMs - entry.leftAt >= HOLD_LEAVE_MS) {
+                entry.thing.hold?.invoke(false)
+                held.removeAt(i)
+            } else entry.thing.hold?.invoke(key !in acting)
+        }
+        if (focus == null || !newFocus) return
+        held += Hold(focus)
+        focus.hold?.invoke(focus.key !in acting)
     }
 
     /** Whether to tell the thing with the signs to stand still now; after [WAIT_FOR_MS] it goes on living. */
@@ -605,19 +639,22 @@ internal class SignTurn {
         rest.took()
         out = null
         acting += thing.key
+        thing.hold?.invoke(false)
         thing.play(choice)
     }
 
     fun clear() {
         rest.clear()
         out = null
+        waitUntil = 0L
+        for (i in held.indices) held[i].thing.hold?.invoke(false)
+        held.clear()
     }
 
     private fun outOfReach(thing: HandThing, eye: P3): Boolean {
         // Along the ground and to its nearest side: a large one is not farther off for being large, whichever way it faces.
-        val foot = listOf(0, 1, 5, 4).map { thing.corners[it] }
-        return foot.indices.minOf { i ->
-            val a = foot[i]; val b = foot[(i + 1) % 4]
+        return (0..3).minOf { i ->
+            val a = thing.corners[FOOT[i]]; val b = thing.corners[FOOT[(i + 1) % 4]]
             val x = b.x - a.x; val z = b.z - a.z
             val k = (((eye.x - a.x) * x + (eye.z - a.z) * z) / (x * x + z * z).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
             hypot(a.x + x * k - eye.x, a.z + z * k - eye.z)
@@ -630,5 +667,7 @@ internal class SignTurn {
         /** A being this far off has gone away. Where it stands at first, and wherever a hand finds it nearby, it has signs. */
         const val REACH_M = 15f
         const val WAIT_FOR_MS = 12_000L
+        private const val HOLD_LEAVE_MS = 1_000L
+        private val FOOT = intArrayOf(0, 1, 5, 4)
     }
 }

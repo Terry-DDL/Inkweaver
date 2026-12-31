@@ -28,6 +28,27 @@ class FlightTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
     @Test
+    fun aFlyerSlowsIntoAHoverAndResumesItsRoute() {
+        val rng = Random(seedSaid.value)
+        val dt = 1f / 60f
+        repeat(20) {
+            val body = 0.4f + rng.nextFloat() * 3f
+            val f = Flight(body).apply { start(0f, 2f, 0f, rng.nextFloat() * 6f) }
+            repeat(120) { f.step(dt, false, 0f, 0f, 0f, 0f, 0f) }
+            val moving = f.speed
+            f.hover(dt)
+            assertTrue("hover should start with gentle braking", f.speed in 0.01f..<moving)
+            repeat(120) { f.hover(dt) }
+            val x = f.x; val y = f.y; val z = f.z
+            repeat(30) { f.hover(dt) }
+            assertTrue("hover should stay in place", hypot(f.x - x, f.z - z) < 0.001f)
+            assertTrue("hover should stay alive at the same height", kotlin.math.abs(f.y - y) in 0.001f..0.05f)
+            repeat(60) { f.step(dt, false, 0f, 0f, 0f, 0f, 0f) }
+            assertTrue("the flyer should resume its route", hypot(f.x - x, f.z - z) > 0.2f)
+        }
+    }
+
+    @Test
     fun aFloatingThingShowsItsEdgeAndBackWithoutTurning() {
         val seed = MadeUpBeings.seed()
         val rng = Random(seed)
