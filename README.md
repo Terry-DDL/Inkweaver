@@ -16,35 +16,56 @@ There is no list of animals to pick from and no template to trace. A cat, a crab
   <img src="docs/images/sketches-to-worlds.webp" width="820" alt="Three ink drawings above the worlds they became: a square-headed cat in a meadow, a crab on the sea floor, and three peaks as blue-green mountains.">
 </p>
 
-The app ships without a single 3D model file. Every creature, mountain and house is built in code while you wait, from your strokes or from a design an AI model writes after looking at your sketch. Draw a cat with a square head and you get a cat with a square head.
+Draw a cat with a square head and you get a cat with a square head. Nothing you meet comes from a model library: every creature, mountain, tree and house is built in code while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
 
-Each creature has its own temper. A shy one runs off, a friendly one comes closer. Hold your hand near one and it shows you a few things it can do, such as coil, shine or sing. Its voice comes from where it is standing.
+## What you can do in there
 
-This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and it still works with no network.
+Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands.
 
-Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK.
+You can take the brush with you. Draw a line on the ground and the creature walks along it.
 
-[How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
+Tap the jade seal to go home. The world folds back into the sheet, and small ink marks appear around your drawing to tell what happened while you were in there. They copy the width, speed and wobble of your own strokes, so they look like you drew them.
+
+This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin behind it.
+
+Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK. During development it was called Inkweaver, and the code still uses that name.
+
+[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
 
 ## How it works
 
 ```mermaid
 flowchart TD
     Ink["Your ink strokes"] --> Local["On-device design"]
-    Ink -. "Sketch image, when connected" .-> Bridge["Optional AI design service"]
+    Ink -. "Sketch image, when connected" .-> Bridge["AI design service"]
     Bridge -. "Structured scene description" .-> Scene["Native Kotlin scene builder"]
     Local --> Scene
     Scene --> World["Explore the 3D world"]
     World --> Paper["Return to your drawing"]
 ```
 
-With the AI service connected, the app sends it a picture of the sketch and gets back a written description of a creature or landscape and its surroundings. The app turns that description into meshes, places them, and handles all the movement and touch itself. If the service doesn't answer, the app works out a creature from the strokes on the device.
+The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average.
+
+Kotlin code fuses the parts into one body, works out joints and legs, paints the skin, and lays out the land around it. A world can be on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow.
+
+There are no recorded animations. Steps, turns and wingbeats are worked out frame by frame from the body that was drawn, so six legs walk differently from four.
+
+Wind, water, guqin and animal calls are placed in the room with PICO's spatial audio. Hands are read through PICO's hand tracking.
+
+If the service doesn't answer, the drawing still comes to life:
+
+| | With the AI service | On the device alone |
+| --- | --- | --- |
+| Reads | a picture of your sketch | the shape of your strokes: length, roundness, corners, legs, eyes |
+| Makes | a creature, an object or a landscape | a creature or object in the shape of your lines |
+| World | chosen to suit the drawing | a meadow at dawn, noon or dusk |
+| Behaviour | temper and rules written for this one drawing | temper worked out from the lines |
 
 The details are in the [world design](docs/form-design.md), [rendering design](docs/paint-design.md) and [sound design](docs/sound-design.md).
 
 ## How it was made
 
-One person decided what Unfurl should be and played the builds. AI agents did the project management, the coding and the code review, and they had to follow the same rules every time.
+A project this size is a lot for one person. What made it possible was a team of AI agents working under fixed rules. The person decided what Unfurl should be and played the builds. The agents did the project management, the coding and the code review.
 
 ```mermaid
 flowchart LR
@@ -76,6 +97,8 @@ The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/
 
 ## Try it in the emulator
 
+A ready-made APK will be on the [Releases](../../releases) page soon. Until then you can build the app yourself.
+
 Use the official PICO OS 6 emulator, Android SDK 35 and a JDK. The development Mac used Java 22, and GitHub Actions uses Java 21.
 
 From the repository root, build the play variant and install it with the emulator running:
@@ -88,7 +111,7 @@ adb install -r app/build/outputs/apk/play/app-play.apk
 
 Open **Unfurl** in the emulator. For mouse input, use the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
 
-The play build can create a world from your strokes offline. To try AI-assisted generation, [connect a local design service](docs/ai-designer.md). See the [build and signing guide](docs/release.md) for release variants and service configuration.
+To see what the app does with AI, [connect the design service](docs/ai-designer.md). Without it, the device makes the creature by itself. See the [build and signing guide](docs/release.md) for release variants and service configuration.
 
 All testing so far has been in the emulator.
 
