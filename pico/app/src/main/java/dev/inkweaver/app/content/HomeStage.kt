@@ -702,6 +702,7 @@ fun HomeStage(
     }
 
     val scrollState by rememberUpdatedState(inscription.buttonState)
+    val cardUp by rememberUpdatedState(inscription.cardUp)
     putAway[0] = {
         scrollRest = null
         jadeAt[0] = null
@@ -1097,7 +1098,7 @@ fun HomeStage(
             worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
             // Nothing is said over a line while it is drawn.
             val drawing = drawsNow(isEntered, next.ofBrush, brush.dragged, active != null, hands.brushHome)
-            val line = guide.visit.once(learned.line(next, silent || crush.taken || drawing))
+            val line = guide.visit.once(learned.line(next, silent || crush.taken || drawing || cardUp))
             saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.
@@ -1148,7 +1149,7 @@ fun HomeStage(
                     clearOf(eyes, p, pulled, being.takeIf { line != Step.FOLLOW }, line)
                 }
             }
-            val makeWay = choosing[0]?.onScreen == true || isReturning || crush.taken
+            val makeWay = choosing[0]?.onScreen == true || isReturning || crush.taken || cardUp
             words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered, atOnce = makeWay)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&

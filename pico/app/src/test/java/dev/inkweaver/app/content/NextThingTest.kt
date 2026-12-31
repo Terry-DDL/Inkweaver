@@ -275,7 +275,7 @@ class NextThingTest {
             fun go(sec: Float, signs: Boolean = false, scenery: Boolean = false, onThing: Boolean = false, acting: Boolean = false, petted: Boolean = false) =
                 world.until(world.visit.sec + sec, signs, scenery, onThing, acting, held, petted) { lit ->
                     val at = "seed $seed run $run at ${world.visit.sec}"
-                    if (world.visit.sec >= HOME_BY_SEC && !signs && !lit.ofBrush) assertEquals("home, $at", Next.JADE_SEAL, lit)
+                    if (world.visit.sec >= HOME_BY_SEC && !signs) assertEquals("home, $at", Next.JADE_SEAL, lit)
                     if (lit == Next.BRUSH && glowed != Next.BRUSH) {
                         val after = actEnds?.let { world.visit.sec - it >= BRUSH_FREE_SEC - 2 * world.dt } == true
                         assertTrue("brush too soon, $at", world.visit.sec >= BRUSH_ALONE_SEC || after)
@@ -314,14 +314,65 @@ class NextThingTest {
     }
 
     @Test
-    fun aStrokeLeavesTheWordsAboutTheHandAndTheBrushStillComes() {
-        val world = World()
-        world.until(CALM_GAP_SEC + 1f + random.nextFloat() * 5f)
-        world.until(world.visit.sec + world.dt, petted = true, onThing = true)
-        assertTrue(!world.visit.handOver)
-        world.until(110f)
-        assertEquals(listOf(Next.HAND, Next.BRUSH), world.glows.take(2).map { it.second })
-        assertTrue(world.began(Next.BRUSH)!! >= BRUSH_ALONE_SEC)
+    fun aStrokeCountsAsAUsedHandAndNoBrushTurnFollows() {
+        repeat(50) {
+            saved = emptySet()
+            val world = World()
+            world.until(1f + random.nextFloat() * (CALM_GAP_SEC + HAND_MOST_SEC - 3f))
+            world.until(world.visit.sec + world.dt, petted = true, onThing = true)
+            assertTrue("the words about the hand may still be said", !world.visit.handOver)
+            world.until(HOME_BY_SEC + 1f)
+            assertNull(world.began(Next.BRUSH))
+            assertEquals(Next.JADE_SEAL, world.glows.last().second)
+        }
+    }
+
+    @Test
+    fun thePathAndTheWayHomeAreAlwaysACalmMomentApart() {
+        repeat(200) {
+            saved = emptySet()
+            val world = World()
+            world.until(BRUSH_ALONE_SEC + random.nextFloat() * 59f)
+            // The brush is taken and nothing drawn; sometimes it is put back before the end.
+            val back = if (random.nextBoolean()) world.visit.sec + random.nextFloat() * 30f else HOME_BY_SEC + 10f
+            world.until(minOf(back, HOME_BY_SEC + 10f), held = true)
+            world.until(HOME_BY_SEC + 10f)
+            // With the brush still in the hand there is only the light.
+            val home = world.words.firstOrNull { it.second == Step.HOME }?.first
+            val path = world.words.indexOfFirst { it.second == Step.PATH }
+            if (home != null && path >= 0 && home > world.words[path].first) {
+                val end = world.wordEnds[path]
+                assertTrue("path ends $end, home $home", home - end >= CALM_GAP_SEC - 2 * world.dt)
+            }
+            assertTrue("light by then", world.glows.last { it.first <= HOME_BY_SEC + world.dt }.second == Next.JADE_SEAL)
+        }
+    }
+
+    @Test
+    fun theWayHomeGlowsInTimeAlsoOverALineJustDrawn() {
+        val d = Doing(inWorld = true, ready = true, brushHeld = true, brushUsed = true, worldSec = HOME_BY_SEC,
+            followSec = random.nextFloat() * FOLLOW_SEC, follows = random.nextBoolean())
+        assertEquals(Next.JADE_SEAL, nextThing(d))
+    }
+
+    @Test
+    fun theCardIsUpFromItsComingUntilItHasRolledUp() {
+        repeat(100) {
+            val card = ScrollController()
+            assertTrue(!card.cardUp)
+            card.onEnterWorld()
+            card.onContent(ScrollContent("Newt", "It sits by the water.", ""))
+            var sec = 0f
+            var up = 0
+            while (sec < 60f) {
+                val dt = 0.01f + random.nextFloat() * 0.09f
+                card.follow(null, null, ready = true, dtSec = dt)
+                card.step(dt)
+                sec += dt
+                if (card.cardUp) up++ else break
+            }
+            assertTrue("it was up and rolled up", up > 0 && card.phase == ScrollPhase.ROLLED)
+        }
     }
 
     @Test
@@ -472,6 +523,10 @@ class NextThingTest {
             for (side in listOf(-0.95f, 0.95f)) assertTrue("an end of the words", spot.under(ray(at + right * (spot.halfWide * side))))
             assertTrue("far over them", !spot.under(ray(at + P3(0f, 2f, 0f))))
             assertTrue("away", !spot.under(HandRay(eye, eye - at)))
+            // Past the words, pointing on away from them: the same line, but they are behind the hand.
+            val past = at + right * (spot.halfWide * range(-0.9f, 0.9f))
+            val beyond = past + (past - eye) * range(0.1f, 1f)
+            assertTrue("behind the hand", !spot.under(HandRay(beyond, past - eye)))
         }
     }
 

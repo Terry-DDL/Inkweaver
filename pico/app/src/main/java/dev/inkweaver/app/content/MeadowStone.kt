@@ -510,13 +510,13 @@ internal data class Doing(
 internal fun nextThing(d: Doing): Next? = when {
     !d.ready || d.busy -> null
     d.inWorld -> when {
-        d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
         // The way back is always found: by then it glows, whatever was done and also with the brush in the hand.
         d.worldSec >= HOME_BY_SEC -> Next.JADE_SEAL
+        d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
+        // Nothing else begins or stays just before that, so that its words come after a calm moment.
+        d.worldSec > HOME_BY_SEC - CALM_GAP_SEC -> d.turn.takeIf { it == Next.JADE_SEAL }
         d.brushHeld && !d.brushUsed && d.pathNew -> Next.PATH
         d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC -> Next.PUT_BACK
-        // Nothing else begins just before that.
-        d.worldSec > HOME_BY_SEC - CALM_GAP_SEC -> d.turn.takeIf { it == Next.JADE_SEAL }
         d.brushHeld && !d.brushUsed -> null
         // A new turn waits for a calm moment; the one that is on goes on.
         else -> calmTurn(d)?.takeIf { it == d.turn || d.quietSec >= CALM_GAP_SEC }
@@ -590,7 +590,7 @@ internal class Visit {
     fun hear(dt: Float, signsOut: Boolean, ofBeing: Boolean, petted: Boolean, onThing: Boolean, acting: Boolean, brushHeld: Boolean) {
         sec += dt
         signs = signsOut
-        if (signsOut) handUsed = true
+        if (signsOut || petted) handUsed = true
         if (ofBeing) handOver = true
         if (brushHeld) brushTaken = true
         freeSec = if (signsOut || petted || onThing || acting) 0f else freeSec + dt
