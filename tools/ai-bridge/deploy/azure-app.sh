@@ -15,6 +15,11 @@ if [[ "$(azs containerapp list -g "$RG" --query "[?name=='$APP'] | length(@)" -o
   echo "STOP: app already exists; do not overwrite it or its secret"; exit 1
 fi
 REGISTRY="$(azs acr show -g "$RG" -n "$ACR" --query loginServer -o tsv)"
+DIGEST="$(azs acr repository show -n "$ACR" --image "bridge:$TAG" --query digest -o tsv)"
+[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "STOP: could not resolve immutable image digest" >&2; exit 1; }
+if [[ -n "${EXPECTED_IMAGE_DIGEST:-}" && "$DIGEST" != "$EXPECTED_IMAGE_DIGEST" ]]; then
+  echo "STOP: imported image digest differs from verified build" >&2; exit 1
+fi
 IDENTITY="$(azs identity show -g "$RG" -n unfurl-pull --query id -o tsv)"
 ENV_SCOPE="$(azs containerapp env show -g "$RG" -n "${AZURE_ENVIRONMENT_NAME:-unfurl-env}" --query id -o tsv)"
 # Contains a deliberately invalid placeholder only; no real key or credential.
@@ -44,7 +49,7 @@ properties:
   template:
     containers:
       - name: bridge
-        image: "$REGISTRY/bridge:$TAG"
+        image: "$REGISTRY/bridge@$DIGEST"
         resources:
           cpu: 0.25
           memory: 0.5Gi
