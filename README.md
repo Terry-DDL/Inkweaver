@@ -2,6 +2,13 @@
 
 **Draw anything. Step inside it.**
 
+[![Checks](https://github.com/Terry-DDL/Unfurl/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Terry-DDL/Unfurl/actions/workflows/checks.yml)
+![PICO OS 6](https://img.shields.io/badge/PICO-OS%206-2f6f6a)
+![Kotlin](https://img.shields.io/badge/Kotlin-native-7f52ff)
+[![MIT License](https://img.shields.io/badge/license-MIT-b5432e)](LICENSE)
+
+[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
+
 Unfurl is a spatial painting app for PICO. You draw with a brush on rice paper, press a red seal, and the sheet opens up around you as a world in the style of blue-green Chinese landscape painting. Whatever you drew is standing there. Walk around it, touch it and see how it reacts, then fold the world back into the paper.
 
 <p align="center">
@@ -24,13 +31,11 @@ Hold your hand near a creature and it shows you what it can do. There are 30 act
 
 You can take the brush with you. Draw a line on the ground and the creature walks along it.
 
-Tap the jade seal to go home. The world folds back into the sheet, and small ink marks appear around your drawing to tell what happened while you were in there. They copy the width, speed and wobble of your own strokes, so they look like you drew them.
+Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 small ink strokes appear around your drawing, never across it, to tell what happened while you were in there. They copy the width, speed and wobble of your own hand, so they look like you drew them.
 
-This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin behind it.
+This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin app code and 44,000 lines of tests behind it.
 
 Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK. During development it was called Inkweaver, and the code still uses that name.
-
-[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
 
 ## How it works
 
@@ -44,11 +49,11 @@ flowchart TD
     World --> Paper["Return to your drawing"]
 ```
 
-The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average.
+The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and watch a point run along your own lines until hills grow out of them.
 
-Kotlin code fuses the parts into one body, works out joints and legs, paints the skin, and lays out the land around it. A world can be on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow.
+Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The land is laid out around it: on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow.
 
-There are no recorded animations. Steps, turns and wingbeats are worked out frame by frame from the body that was drawn, so six legs walk differently from four.
+There are no recorded animations. Feet are planted on the ground and the knees are solved from hip and foot, so a drawing with two, four, six or an odd number of legs finds its own way to walk. A drawing without legs flies, swims, rolls or slithers.
 
 Wind, water, guqin and animal calls are placed in the room with PICO's spatial audio. Hands are read through PICO's hand tracking.
 
@@ -82,7 +87,7 @@ Each task began with a written brief that said what to change, which files to to
 
 Our [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after a person had played the build and said yes.
 
-By 31 December 2026 the project had 248 merged pull requests and more than 1,200 unit tests. Reviewers had left 118 verdicts on pull requests, and 34 of those sent the work back.
+By 31 December 2026, 248 of 266 pull requests were merged, and the project had more than 1,200 unit tests. Reviewers had left 118 verdicts on pull requests, and 34 of those sent the work back.
 
 | Tool | Role |
 | --- | --- |
@@ -97,7 +102,7 @@ The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/
 
 ## Try it in the emulator
 
-A ready-made APK will be on the [Releases](../../releases) page soon. Until then you can build the app yourself.
+A ready-made APK (about 65 MB) will be on the [Releases](../../releases) page soon. Until then you can build the app yourself.
 
 Use the official PICO OS 6 emulator, Android SDK 35 and a JDK. The development Mac used Java 22, and GitHub Actions uses Java 21.
 
