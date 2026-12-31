@@ -573,9 +573,6 @@ internal class ScrollController {
             else -> ScrollButtonState.ROLLED
         }
 
-    /** The card is before the person, or about to come: no line of the guide is said meanwhile. */
-    val cardUp: Boolean get() = phase != ScrollPhase.HIDDEN && phase != ScrollPhase.ROLLED
-
     /** Begins a fresh Enter session. */
     fun onEnterWorld() {
         entered = true
@@ -779,7 +776,6 @@ internal class ScrollController {
 internal class Inscription(
     val entity: Entity,
     val buttonState: ScrollButtonState,
-    val cardUp: Boolean,
     private val onRolledClick: () -> Unit,
 ) {
     fun onRolledScrollClick() = onRolledClick()
@@ -901,7 +897,6 @@ internal fun rememberInscription(
     return Inscription(
         entity = entity,
         buttonState = controller.buttonState,
-        cardUp = controller.cardUp,
         onRolledClick = onRolledScrollTouch,
     )
 }

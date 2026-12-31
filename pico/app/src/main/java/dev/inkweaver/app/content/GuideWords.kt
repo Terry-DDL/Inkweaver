@@ -390,11 +390,9 @@ internal data class GuideSpot(val at: P3, val normal: P3, val halfWide: Float, v
         val towards = ray.direction.unit() ?: return false
         val facing = towards.dot(normal)
         if (facing < -0.1f) {
-            val along = (at - ray.origin).dot(normal) / facing
-            val off = ray.origin + towards * along - at
+            val off = ray.origin + towards * ((at - ray.origin).dot(normal) / facing) - at
             val right = P3(normal.z, 0f, -normal.x).unit()
-            // Only before the hand: what is behind it is not pointed at.
-            if (along > 0f && right != null && abs(off.dot(right)) <= halfWide && abs(off.dot(normal.cross(right))) <= halfHigh) return true
+            if (right != null && abs(off.dot(right)) <= halfWide && abs(off.dot(normal.cross(right))) <= halfHigh) return true
         }
         // Near the thread or the dot, as the hand sees them.
         return (0..SAMPLES).any { i ->
