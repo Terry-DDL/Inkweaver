@@ -6,7 +6,7 @@ Sketch in ink on rice paper and press the red seal. Your drawing takes shape as 
 
 Built for the PICO Space Program with native Kotlin and the PICO Spatial SDK. Tested in the official PICO emulator.
 
-[Try it in the emulator](#try-it-in-the-emulator) · [How it works](#how-it-works)
+[Try it in the emulator](#try-it-in-the-emulator) · [From sketch to scene](#from-sketch-to-scene) · [AI and tooling](#ai-and-tooling)
 
 ## Make your first world
 
@@ -32,11 +32,35 @@ The play build can create a world from your strokes offline. To try AI-assisted 
 
 Emulator testing covers the draw, enter and return flow. [Headset validation](docs/headset-test.md) is pending.
 
-## How it works
+## From sketch to scene
 
-Unfurl builds an initial 3D form from the strokes. With a design service connected, it sends an image of the sketch and receives a structured description of the creature and its surroundings. The Kotlin app builds and animates that scene. If the service is unavailable, the on-device path still builds a world from the drawing.
+The drawing is both the starting point and the place you come back to. As the paper opens up, you can walk around the scene, look behind what you drew and approach a creature from a different angle.
 
-The [form and world design](docs/form-design.md) and [rendering design](docs/paint-design.md) describe how shapes, materials and movement fit together.
+```mermaid
+flowchart TD
+    Ink["Your ink strokes"] --> Local["On-device design"]
+    Ink -. "Sketch image, when connected" .-> Bridge["Optional AI design service"]
+    Bridge -. "Structured scene description" .-> Scene["Native Kotlin scene builder"]
+    Local --> Scene
+    Scene --> World["Explore the 3D world"]
+    World --> Paper["Return to your drawing"]
+```
+
+**The draw–explore–return loop runs on the device.** With an AI service connected, a structured design can add a creature and its surroundings. When the service is unavailable, the device builds the world from the strokes. Geometry, placement, animation and interaction run in the app.
+
+See the [world design](docs/form-design.md) and [rendering design](docs/paint-design.md) for the scene format and runtime.
+
+## AI and tooling
+
+Terry Zhou led the creative direction, playtesting and release decisions.
+
+| Tool | Role |
+| --- | --- |
+| Claude Code with Claude Sonnet 5.6 | Implemented Kotlin features and verified builds in the PICO emulator. |
+| OpenAI Codex with GPT-6.2 | Reviewed changes against specific builds and verified the integration. |
+| Grok 4.7 | Contributed implementation and independent review. |
+| PICO CLI and the official emulator | Installed builds, exercised controls and captured evidence from the running app. |
+| Gemini via the optional design bridge | Converts a sketch image into structured scene data. The bridge is configured for `gemini-helium` with `gemini-3.8-flash` as a fallback. |
 
 ## Development
 
@@ -59,7 +83,5 @@ python3 tools/verify_whale.py
 See the [working agreement](AGENTS.md) and [review guide](docs/review.md) for contributions.
 
 ## Credits and licence
-
-Terry Zhou led the creative direction, playtesting and release decisions. AI coding agents helped implement, test and review the app. The optional design service supports Gemini through the [AI bridge](docs/ai-designer.md).
 
 Unfurl's code is available under the [MIT License](LICENSE). Third-party work retains its own licence. See the [third-party notices](docs/third-party.md) and [sound credits](docs/sound-credits.md).
