@@ -2,8 +2,6 @@ package dev.inkweaver.app.form
 
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.BodyBend
-import kotlin.math.cos
-import kotlin.math.sin
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
@@ -16,13 +14,28 @@ import java.io.File
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /** Radians a second from which a body is turning, and seconds its bank takes to settle after that. */
 private const val TURNING = 0.1f
 private const val BANK_SETTLES = 0.5f
-/** Degrees off the person that still show them its face or side: it stands at an angle to them and does not stare (IW-202). */
-private const val SHOWN_TO = 80f
+/** The most that turning excuses of one lean without a break, so that no row of small turns excuses it for ever. */
+private const val BANK_MOST = 3f
+/** Seconds that a lean may last. */
+private const val BRIEF = 1.5f
+/** Seconds that the back may show at a stop: a turn once about itself shows it for under two. */
+private const val BACK_BRIEF = 2.5f
+/**
+ * Degrees off the person from which they see its back: a side view is shown (IW-202), so halfway from there to a view
+ * from behind and aside.
+ */
+private const val BACK_FROM = 112.5f
+/** Seconds of standing still that count as a stop, and the seconds before, in which it comes and turns to them. */
+private const val STOP = 3f
+private const val SETTLES = 10f
+private const val FRAMES = 60
 
 class AnatomyTest {
     @get:org.junit.Rule val seedSaid = TestSeed
@@ -48,7 +61,7 @@ class AnatomyTest {
     /** The most that any short last piece of a standing leg reaches backward, when the body is seen from the side. */
     private fun backward(d: FormDesign): Float {
         val a = BodyFront.angle(d)
-        val fx = kotlin.math.cos(a)
+        val fx = cos(a)
         if (abs(fx) < 0.9f) return 0f
         // A side view: the eyes sit toward the front, not in the middle as on a crab or a person.
         val eyes = d.details.filterIsInstance<Eye>()
@@ -146,8 +159,8 @@ class AnatomyTest {
         repeat(heads) { n ->
             val hx = if (facing) j() else side * (half + if (neck) r + thick * 0.6f else r * 0.7f)
             val hy = (if (facing) y + half + thick + r * 0.6f else y + (if (neck) thick + r else r * 0.3f)) + n * r * 2.6f
-            val lx = if (facing) 0f else side * kotlin.math.cos(angle)
-            val lz = if (facing) 1f else kotlin.math.sin(angle)
+            val lx = if (facing) 0f else side * cos(angle)
+            val lz = if (facing) 1f else sin(angle)
             // [a] ahead of the face, [b] to its side.
             fun x(a: Float, b: Float) = hx + a * lx - b * lz
             fun z(a: Float, b: Float) = a * lz + b * lx
@@ -332,6 +345,25 @@ class AnatomyTest {
         }
     }
 
+    /** Where every part, eye and line of every subject is. */
+    private fun pose(d: FormDesign): List<Float> = parts(d) + (listOf(d) + d.others).flatMap { one ->
+        one.details.flatMap { e ->
+            when (e) {
+                is Eye -> listOf(e.center.x, e.center.y, e.center.z, e.look.x, e.look.y, e.look.z)
+                is Line -> e.points.flatMap { listOf(it.x, it.y, it.z) }
+                else -> emptyList()
+            }
+        }
+    }
+
+    /** The farthest that anything went from [was] to [now]; a number more or less is as far as can be. */
+    private fun moved(was: List<Float>, now: List<Float>): Float {
+        if (was.size != now.size) return Float.MAX_VALUE
+        return was.indices.maxOfOrNull { abs(was[it] - now[it]) } ?: 0f
+    }
+
+    private fun moved(a: FormDesign, b: FormDesign) = moved(pose(a), pose(b))
+
     @Test
     fun standingTwiceChangesNothingMore() {
         // The drawing as it was read: what has no eye gets its pair later, and nothing is moved for their sake.
@@ -341,47 +373,161 @@ class AnatomyTest {
         }
     }
 
-    private class Watched(val tiltMean: Float, val tiltHeld: Float, val angle: Float, val neck: Float)
+    private fun eyes(d: FormDesign) = (listOf(d) + d.others).all { one -> one.details.any { it is Eye } }
 
-    /** A minute with somebody standing a few steps off to one side. */
-    private fun watch(d: FormDesign, seed: Long): Watched {
-        val front = BodyFront.angle(d)
-        val life = CreatureLife(d, 0.8f, emptyList(), seed, frontX = if (kotlin.math.cos(front) < 0f) -1f else 1f, legCount = 4, frontAngle = front)
-        val head = floatArrayOf(3f, 1.65f, 3.5f)
-        val dt = 1f / 60f
-        var tilt = 0f; var held = 0f; var longest = 0f; var most = 0f; var yaw = 0f; var still = 0f
-        val angles = ArrayList<Float>()
-        for (i in 0 until 3600) {
-            life.advance(i * dt, head)
-            val roll = abs(CreatureLife.wrapAngle(life.rollDeg / CreatureLife.RAD_TO_DEG)) * CreatureLife.RAD_TO_DEG
-            tilt += roll
-            // A body banking into a turn, walking or on the spot, is not a head held aside; the bank takes a moment to settle.
-            still = if (abs(CreatureLife.wrapAngle(life.yaw - yaw)) < TURNING * dt) still + dt else 0f
-            yaw = life.yaw
-            held = if (roll > 3f && still > BANK_SETTLES && life.speedNow < 0.05f && !life.isAirborne) held + dt else 0f
-            longest = maxOf(longest, held)
-            most = maxOf(most, abs(life.headYaw) * CreatureLife.RAD_TO_DEG)
-            if (i > 600 && life.speedNow < 0.02f) {
-                val to = atan2(head[2] - life.offsetZ, head[0] - life.offsetX)
-                angles += abs(CreatureLife.wrapAngle(to - (front - life.yaw))) * CreatureLife.RAD_TO_DEG
+    /** The body as the parser hands it on, with all that it adds after standing it. */
+    @Test
+    fun aFinishedBodyIsNotMovedByStandingAgain() {
+        val bad = (stored() + madeUp()).mapNotNull { (name, text) ->
+            if (!eyes(read(text, false))) return@mapNotNull null
+            val finished = read(text)
+            val far = moved(finished, Anatomy.standAll(finished))
+            if (far < 0.01f) null else "$name moved $far"
+        }
+        assertTrue("seed $seed\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    /**
+     * The parser stands a body first and gives the eyes last, so nobody stands it with them. They may turn a foot that
+     * points backward, and move nothing else.
+     */
+    @Test
+    fun eyesGivenLastMoveOnlyTheTipsOfFeet() {
+        var late = 0
+        for ((name, text) in stored() + madeUp()) {
+            if (eyes(read(text, false))) continue
+            late++
+            val stood = (DesignParser.parseOwn(text) as DesignResult.Success).design
+            val finished = read(text)
+            for ((a, b) in (listOf(stood) + stood.others).zip(listOf(finished) + finished.others)) {
+                assertEquals(name, a.parts.size, b.parts.size)
+                for ((was, now) in a.parts.zip(b.parts)) {
+                    if (was !is Limb || now !is Limb) {
+                        assertEquals(name, numbers(was), numbers(now))
+                        continue
+                    }
+                    assertEquals(name, was.nodes.size, now.nodes.size)
+                    // A tip goes forward or back and to a side: x and z of the first or the last node.
+                    val tips = listOf(0, 2, was.nodes.size - 4, was.nodes.size - 2)
+                    for (i in was.nodes.indices) if (i !in tips) assertEquals("$name node $i", was.nodes[i], now.nodes[i], 0.001f)
+                }
             }
         }
-        angles.sort()
-        return Watched(tilt / 3600, longest, if (angles.isEmpty()) 0f else angles[angles.size / 2], most)
+        assertTrue("none came without eyes", late > 0)
+    }
+
+    private fun numbers(p: Part): List<Float> = when (p) {
+        is Ball -> listOf(p.center.x, p.center.y, p.center.z, p.radii.x, p.radii.y, p.radii.z)
+        is Limb -> p.nodes.toList()
+        else -> emptyList()
+    }
+
+    private fun parts(d: FormDesign): List<Float> = (listOf(d) + d.others).flatMap { one -> one.parts.flatMap(::numbers) }
+
+    @Test
+    fun theCheckSeesABodyThatStandingMoves() {
+        // Finished without being stood: standing it then turns the head, and that is what the check looks for.
+        val text = animal(1f, 4, -1f, 0.9f, 0.45f, 0.5f, false)
+        val d = read(text, false)
+        assertTrue(moved(d, Anatomy.standAll(d)) > 0.01f)
+    }
+
+    private class Frame(
+        val roll: Float, val yaw: Float, val speed: Float, val airborne: Boolean, val off: Float, val neck: Float,
+    )
+
+    /** [stop] the longest stop, [back] the longest the person saw neither face nor side during one. */
+    private class Watched(
+        val tiltMean: Float, val tiltHeld: Float, val stop: Float, val back: Float, val neck: Float,
+        val flew: Boolean,
+    ) {
+        // What stays in the air the whole minute has no stop to make.
+        val fails get() = tiltMean >= 3f || tiltHeld > BRIEF || !flew && stop < STOP || back > BACK_BRIEF || neck > 60.5f
+        override fun toString() = "tilt=$tiltMean held=$tiltHeld stop=$stop back=$back neck=$neck"
+    }
+
+    /** What the person, who stands still, saw: one [Frame] each sixtieth of a second. */
+    private fun judge(frames: List<Frame>): Watched {
+        val dt = 1f / FRAMES
+        // Net turn over the settling time: small corrections to and fro are no turn.
+        val span = (BANK_SETTLES * FRAMES).toInt()
+        var tilt = 0f; var lean = 0f; var excused = 0f; var longest = 0f; var most = 0f
+        var stop = 0f; var stopped = 0f; var back = 0f; var turned = 0f; var settling = 0f
+        for ((i, f) in frames.withIndex()) {
+            tilt += f.roll
+            val turn = abs(CreatureLife.wrapAngle(f.yaw - frames[maxOf(0, i - span)].yaw))
+            settling = if (turn > TURNING * BANK_SETTLES) BANK_SETTLES else maxOf(0f, settling - dt)
+            if (f.roll > 3f && f.speed < 0.05f && !f.airborne) {
+                // A body banking as it turns on the spot is not a head held aside, for a while.
+                if (settling > 0f && excused < BANK_MOST) excused += dt else lean += dt
+            } else {
+                lean = 0f; excused = 0f
+            }
+            longest = maxOf(longest, lean)
+            most = maxOf(most, f.neck)
+            if (i >= SETTLES * FRAMES && f.speed < 0.02f) {
+                stopped += dt
+                turned = if (f.off > BACK_FROM) turned + dt else 0f
+            } else {
+                stopped = 0f; turned = 0f
+            }
+            stop = maxOf(stop, stopped)
+            back = maxOf(back, turned)
+        }
+        return Watched(tilt / maxOf(1, frames.size), longest, stop, back, most, frames.all { it.airborne })
+    }
+
+    /** A minute with somebody who stops near, a few steps off at [bearing], and looks at it. */
+    private fun watch(d: FormDesign, seed: Long, bearing: Float, away: Float): Watched {
+        val front = BodyFront.angle(d)
+        val life = CreatureLife(d, 0.8f, emptyList(), seed, frontX = if (cos(front) < 0f) -1f else 1f, legCount = 4, frontAngle = front)
+        val x = cos(bearing) * away; val z = sin(bearing) * away
+        val head = floatArrayOf(x, 1.65f, z, -cos(bearing), -sin(bearing))
+        return judge(List(60 * FRAMES) { i ->
+            life.advance(i.toFloat() / FRAMES, head)
+            val to = atan2(z - life.offsetZ, x - life.offsetX)
+            Frame(
+                abs(CreatureLife.wrapAngle(life.rollDeg / CreatureLife.RAD_TO_DEG)) * CreatureLife.RAD_TO_DEG,
+                life.yaw, life.speedNow, life.isAirborne,
+                abs(CreatureLife.wrapAngle(to - (front - life.yaw))) * CreatureLife.RAD_TO_DEG,
+                abs(life.headYaw) * CreatureLife.RAD_TO_DEG,
+            )
+        })
+    }
+
+    /** A made-up minute of standing still: [angle] and [roll] by second, a small correction of the turn now and then. */
+    private fun told(angle: (Float) -> Float = { 40f }, roll: (Float) -> Float = { 0f }, speed: Float = 0f) =
+        judge(List(60 * FRAMES) { i ->
+            val t = i.toFloat() / FRAMES
+            Frame(roll(t), 0.003f * (i / 24), speed, false, angle(t), 0f)
+        })
+
+    @Test
+    fun theWatchingFailsABackShownAtAStop() {
+        assertTrue(!told().fails)
+        val late = told(angle = { if (it < 36f) 70f else 150f })
+        assertTrue("$late", late.fails)
+        val never = told(speed = 0.3f)
+        assertTrue("$never", never.fails)
+    }
+
+    @Test
+    fun theWatchingFailsALeanBehindSmallTurns() {
+        val lean = told(roll = { if (it >= 20f && it < 23f) 8f else 0f })
+        assertTrue("$lean", lean.fails)
     }
 
     @Test
     fun inMotionItLooksAheadUprightAndComesWithItsFront() {
         val bad = ArrayList<String>()
+        val rng = Random(seed)
         for ((name, text) in stored() + madeUp().take(10)) {
             val d = read(text)
             if (d.kind != DesignKind.CREATURE || neck(d) == null) continue
-            val w = watch(d, 3L)
-            println("WATCH $name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}")
-            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.angle > SHOWN_TO || w.neck > 60.5f) {
-                bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}"
-            }
+            val w = watch(d, 3L, rng.nextFloat() * 6.283f, 2.5f + rng.nextFloat() * 1.5f)
+            println("WATCH $name $w")
+            if (w.fails) bad += "$name $w"
         }
-        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+        assertTrue("seed $seed\n" + bad.joinToString("\n"), bad.isEmpty())
     }
 }
