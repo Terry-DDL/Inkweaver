@@ -65,7 +65,7 @@ A local build can run on the device alone. For live AI, start the [Python design
 
 ## How it works
 
-![The same square-headed cat as an ink sketch, sculpted mesh, painted atlas, and a living creature in the emulator. On-device or AI design feeds the Kotlin runtime. Closing the world with the jade seal adds story ink around the drawing.](docs/images/unfurl-runtime-pipeline.webp)
+![Flow diagram: strokes go through on-device analysis or optional AI design, then become a mesh, runtime texture and interactive world. Tapping the jade seal returns you to the original drawing with story ink.](docs/images/unfurl-runtime-pipeline.webp)
 
 *The cat’s saved design generates a 26,680-triangle body mesh and a 640 × 640 atlas. The first and last panels are the original drawing and a PICO Emulator capture.*
 
