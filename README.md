@@ -140,13 +140,11 @@ cd pico
 ./gradlew :app:testDebugUnitTest :app:lint --no-daemon --max-workers=2
 ```
 
-From the repository root, Python checks cover the AI bridge and selected art and geometry:
+From the repository root, Python checks cover the AI bridge and the ink materials:
 
 ```sh
 python3 tools/ai-bridge/check_bridge.py
 (cd tools/art && python3 -m unittest check_ink_materials)
-python3 tools/verify_lights.py
-python3 tools/verify_whale.py
 ```
 
 ## Credits and licence

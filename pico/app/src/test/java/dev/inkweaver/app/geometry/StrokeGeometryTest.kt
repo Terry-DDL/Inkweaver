@@ -28,7 +28,7 @@ class StrokeGeometryTest {
         return 0.5 * (1.0 + cos(PI * distance))
     }
 
-    /** Asymmetric whale-style back, 129 samples, same curve as tools/verify_whale.py. */
+    /** Asymmetric whale-style back, 129 samples. */
     private fun whale(): List<PaperPoint> = (0..128).map { i ->
         val u = i / 128.0
         PaperPoint(u - 0.5, 0.04 + 0.11 * sin(PI * u) * (1.3 - u))
