@@ -127,7 +127,7 @@ By 31 December 2026, 252 of 271 pull requests were merged, and the project had m
 | OpenAI Codex with GPT-6.2 | Kotlin development and most of the independent reviews. |
 | Google Antigravity | Kotlin development and independent review. |
 | Grok 4.7 | Kotlin development and independent review. |
-| PICO CLI and the official emulator | Installed builds, launched the app and captured evidence from it running. |
+| PICO CLI and the official emulator | Ran the emulator, sent input to the app and captured evidence of it running. |
 | Gemini, inside the app | Looks at the sketch and writes the scene description, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
 
 The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/review.md).
