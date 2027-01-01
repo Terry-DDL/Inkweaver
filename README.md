@@ -65,15 +65,9 @@ A local build can run on the device alone. For live AI, start the [Python design
 
 ## How it works
 
-```mermaid
-flowchart TD
-    Ink["Your ink strokes"] --> Local["On-device design"]
-    Ink -. "Sketch image, when connected" .-> Bridge["AI design service"]
-    Bridge -. "Structured scene description" .-> Scene["Native Kotlin scene builder"]
-    Local --> Scene
-    Scene --> World["Explore the 3D world"]
-    World --> Paper["Return to your drawing"]
-```
+![Flow diagram: strokes go through on-device analysis or optional AI design, then become a mesh, runtime texture and interactive world. Tapping the jade seal returns you to the original drawing with story ink.](docs/images/unfurl-runtime-pipeline.webp)
+
+*The cat’s saved design generates a 26,680-triangle body mesh and a 640 × 640 atlas. The first and last panels are the original drawing and a PICO Emulator capture.*
 
 The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and watch a point run along your own lines until hills grow out of them.
 
