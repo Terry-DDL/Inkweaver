@@ -40,7 +40,7 @@ Draw a cat with a square head and you get a cat with a square head. Nothing you 
 
 ## What you can do in there
 
-Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. Its eyes follow you and blink. Come closer gently and it learns to trust you during your visit; rush at it and it backs off. Leave it alone and it gets on with its own life, with 23 small habits to draw on, such as drinking, basking, yawning or trailing a butterfly. Objects use the same motion system, so a drawn thing can walk, float or roll too.
+Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. It blinks, follows you with its eyes, and learns to trust you during your visit if you come closer gently; rush at it and it backs off. Leave it alone and it gets on with its own life, with 23 small habits to draw on, such as drinking, basking, yawning or trailing a butterfly. Objects use the same motion system, so a drawn thing can walk, float or roll too.
 
 You can take the brush with you. Draw a line on the ground and the creature follows it.
 
