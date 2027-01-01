@@ -19,7 +19,9 @@ Unfurl is a spatial painting app for PICO. You draw with a brush on rice paper, 
 
 ## Draw anything
 
-There is no list of animals to pick from and no template to trace. A cat, a crab, three mountain peaks, a Chinese character or a plain scribble will all turn into something.
+There is no list of animals to pick from and no template to trace. A cat, a crab, three mountain peaks, a Chinese character or a plain scribble will all turn into something. With the AI connected, up to four separate things on one sheet can come alive together.
+
+The brush behaves like ink on rice paper: slow strokes run dark and soak into the fibres, quick ones go dry and streaky. Touch the water bowl to wash the last stroke away.
 
 <p align="center">
   <img src="docs/images/sketches-to-worlds.webp" width="820" alt="Three ink drawings above the worlds they became: a square-headed cat in a meadow, a crab on the sea floor, and three peaks as blue-green mountains.">
@@ -38,11 +40,11 @@ Draw a cat with a square head and you get a cat with a square head. Nothing you 
 
 ## What you can do in there
 
-Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. Objects use the same motion system, so a drawn thing can walk, float or roll too.
+Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. Its eyes follow you and blink. Come closer gently and it learns to trust you during your visit; rush at it and it backs off. Leave it alone and it gets on with its own life, with 23 small habits to draw on, such as drinking, basking, yawning or trailing a butterfly. Objects use the same motion system, so a drawn thing can walk, float or roll too.
 
 You can take the brush with you. Draw a line on the ground and the creature follows it.
 
-Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 small ink strokes appear around your drawing, never across it, to tell what happened while you were in there. They copy the width, speed and wobble of your own hand, so they look like you drew them.
+Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 small ink strokes appear around your drawing, never across it, to tell what happened while you were in there. They copy the width, speed and wobble of your own hand, so they look like you drew them. Until you close the app, your scrolls stay rolled up on the desk, with room for 12, and you can open one again or step back into it.
 
 This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin app code and 44,000 lines of tests behind it.
 
@@ -78,7 +80,7 @@ A local build can run on the device alone. For live AI, start the [Python design
 
 *The cat’s saved design generates a 26,680-triangle body mesh and a 640 × 640 atlas. The first and last panels are the original drawing and a PICO Emulator capture.*
 
-The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and watch a point run along your own lines until hills grow out of them.
+The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and a brush keeps painting around your drawing: first hills, then pines, a waterfall, far ranges and clouds, always leaving your own lines clear. Then the world opens in full colour from your drawing outward, and the distant mountains appear from their peaks down.
 
 Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The world fills the space all around you. It can be on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow, with dozens of kinds of plants, animals, rocks and buildings, all made in code.
 
