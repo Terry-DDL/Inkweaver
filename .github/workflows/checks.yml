@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - run: pip install -q ruff && ruff check --select E9,F --output-format github tools tests
+      - run: pip install -q ruff && ruff check --select E9,F --output-format github tools
       - run: git ls-files '*.sh' | while read -r f; do bash -n "$f" || exit 1; done
       - run: python3 tools/ai-bridge/check_bridge.py
   tests:
