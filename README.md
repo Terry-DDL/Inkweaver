@@ -29,15 +29,9 @@ The brush behaves like ink on rice paper: slow strokes run dark and soak into th
 
 Draw a cat with a square head and you get a cat with a square head. Nothing you meet comes from a model library.
 
-## Built live, every time
-
-- Every creature, mountain, tree and house is sculpted in Kotlin while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
-- Nothing plays back a recorded animation. Draw six legs, or an odd number, and it still finds a way to walk.
-- Every drawing gets its own skin and its own character, with a temper and rules for how it behaves.
-- Every world surrounds you, from storms and snowfields to the sea floor and the tops of the clouds, each with its own spatial sound.
-- No connection? The app reads your strokes and brings the drawing to life on the device by itself.
-
 ## What you can do in there
+
+Unfurl is built for spatial play. You reach out with your own hands through PICO's hand tracking, and wind, water and animal calls come from where they are in the room through PICO's spatial audio.
 
 Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. It blinks, follows you with its eyes, and learns to trust you during your visit if you come closer gently; rush at it and it backs off. Leave it alone and it gets on with its own life, with 23 small habits to draw on, such as drinking, basking, yawning or trailing a butterfly. Objects use the same motion system, so a drawn thing can walk, float or roll too.
 
@@ -48,6 +42,14 @@ Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 s
 This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin app code and 44,000 lines of tests behind it.
 
 Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK. During development it was called Inkweaver, and the code still uses that name.
+
+## Built live, every time
+
+- Every creature, mountain, tree and house is sculpted in Kotlin while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
+- Nothing plays back a recorded animation. Draw six legs, or an odd number, and it still finds a way to walk.
+- Every drawing gets its own skin and its own character, with a temper and rules for how it behaves.
+- Every world surrounds you, from storms and snowfields to the sea floor and the tops of the clouds, each with its own spatial sound.
+- No connection? The app reads your strokes and brings the drawing to life on the device by itself.
 
 ## Try it in the emulator
 
@@ -79,7 +81,7 @@ A local build can run on the device alone. For live AI, start the [Python design
 
 *The cat’s saved design generates a 26,680-triangle body mesh and a 640 × 640 atlas. The first and last panels are the original drawing and a PICO Emulator capture.*
 
-The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and a brush keeps painting around your drawing: first hills, then pines, a waterfall, far ranges and clouds, always leaving your own lines clear. Then the world opens in full colour from your drawing outward, and the distant mountains appear from their peaks down.
+The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In my test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and a brush keeps painting around your drawing: first hills, then pines, a waterfall, far ranges and clouds, always leaving your own lines clear. Then the world opens in full colour from your drawing outward, and the distant mountains appear from their peaks down.
 
 Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The world fills the space all around you. It can be on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow, with dozens of kinds of plants, animals, rocks and buildings, all made in code.
 
@@ -100,7 +102,7 @@ The details are in the [world design](docs/form-design.md), [rendering design](d
 
 ## How it was made
 
-A project this size is a lot for one person. What made it possible was a team of AI agents working under fixed rules. The person decided what Unfurl should be and played the builds. The agents did the project management, the coding and the code review.
+A project this size is a lot for one person. What made it possible was a team of AI agents working under fixed rules. I decided what Unfurl should be and played the builds. The agents did the project management, the coding and the code review.
 
 ```mermaid
 flowchart LR
@@ -115,7 +117,7 @@ flowchart LR
 
 Each task began with a written brief that said what to change, which files to touch and what proof to bring back. Reviews were done in a fresh session by an agent that had not written the code and could not see the author's report.
 
-Our [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after a person had played the build and said yes.
+My [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after I had played the build and said yes.
 
 By 31 December 2026, 252 of 271 pull requests were merged, and the project had more than 1,200 unit tests. Reviewers had left 123 verdicts on pull requests, and 38 of those sent the work back.
 
