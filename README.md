@@ -31,10 +31,9 @@ Draw a cat with a square head and you get a cat with a square head. Nothing you 
 
 ## Built live, every time
 
-- Every creature, mountain, tree and house is sculpted in Kotlin while you wait, up to 28,000 triangles for a single body. The only stored 3D model in the app is the pair of hands you see as your own.
-- Every step is worked out live with procedural inverse kinematics. Draw six legs, or an odd number, and it still finds a way to walk. There isn't one recorded animation in the app.
-- Every creature gets its own skin, painted from scratch at run time, with ink outlines that thin as you lean in.
-- Every drawing gets its own character. The AI looks at your sketch and writes its temper and up to 12 rules for how it behaves, made for that one drawing.
+- Every creature, mountain, tree and house is sculpted in Kotlin while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
+- Nothing plays back a recorded animation. Draw six legs, or an odd number, and it still finds a way to walk.
+- Every drawing gets its own skin and its own character, with a temper and rules for how it behaves.
 - Every world surrounds you, from storms and snowfields to the sea floor and the tops of the clouds, each with its own spatial sound.
 - No connection? The app reads your strokes and brings the drawing to life on the device by itself.
 
@@ -60,7 +59,7 @@ adb install -r Unfurl-1.0.apk
 
 Open Unfurl. For mouse input, select the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
 
-The APK comes configured to use the hosted AI design service. The app builds a world on the device if the service is unavailable. All testing so far has been in the emulator.
+The APK comes configured to use the hosted AI design service. When you press the red seal, a picture of your sketch is sent to that service, which passes it to Google Gemini to design the world. The app builds a world on the device if the service is unavailable. All testing so far has been in the emulator.
 
 ### Build from source
 
@@ -118,7 +117,7 @@ Each task began with a written brief that said what to change, which files to to
 
 Our [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after a person had played the build and said yes.
 
-By 31 December 2026, 248 of 266 pull requests were merged, and the project had more than 1,200 unit tests. Reviewers had left 118 verdicts on pull requests, and 34 of those sent the work back.
+By 31 December 2026, 252 of 271 pull requests were merged, and the project had more than 1,200 unit tests. Reviewers had left 123 verdicts on pull requests, and 38 of those sent the work back.
 
 | Tool | Role |
 | --- | --- |
