@@ -7,7 +7,9 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-native-7f52ff)
 [![MIT License](https://img.shields.io/badge/license-MIT-b5432e)](LICENSE)
 
-[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
+**[Download the Unfurl 1.0 APK][judge-apk]** · [Emulator setup](#try-it-in-the-emulator)
+
+[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made)
 
 Unfurl is a spatial painting app for PICO. You draw with a brush on rice paper, press a red seal, and the sheet opens up around you as a world in the style of blue-green Chinese landscape painting. Whatever you drew is standing there. Walk around it, touch it and see how it reacts, then fold the world back into the paper.
 
@@ -36,6 +38,30 @@ Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 s
 This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin app code and 44,000 lines of tests behind it.
 
 Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK. During development it was called Inkweaver, and the code still uses that name.
+
+## Try it in the emulator
+
+[Download Unfurl 1.0][judge-apk] (65 MB) and start the official PICO OS 6 emulator. From the folder where you downloaded the APK, run the install command.
+
+```sh
+adb install -r Unfurl-1.0.apk
+```
+
+Open **Unfurl**. For mouse input, select the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
+
+The APK comes configured to use the hosted AI design service. The app builds a world on the device if the service is unavailable. All testing so far has been in the emulator.
+
+### Build from source
+
+Use Android SDK 35 and a JDK. The development Mac used Java 22, and GitHub Actions uses Java 21. From the repository root, build the play variant and install it with the emulator running.
+
+```sh
+cd pico
+./gradlew :app:assemblePlay
+adb install -r app/build/outputs/apk/play/app-play.apk
+```
+
+A local build can run on the device alone. For live AI, start the [Python design bridge](docs/ai-designer.md#run-the-bridge) with a Gemini API key or a signed-in Antigravity CLI, then connect the emulator with `adb reverse tcp:8787 tcp:8787`. See the [build and signing guide](docs/release.md) for release variants and hosted service configuration.
 
 ## How it works
 
@@ -100,26 +126,6 @@ By 31 December 2026, 248 of 266 pull requests were merged, and the project had m
 
 The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/review.md).
 
-## Try it in the emulator
-
-A ready-made APK (about 65 MB) will be on the [Releases](../../releases) page soon. Until then you can build the app yourself.
-
-Use the official PICO OS 6 emulator, Android SDK 35 and a JDK. The development Mac used Java 22, and GitHub Actions uses Java 21.
-
-From the repository root, build the play variant and install it with the emulator running:
-
-```sh
-cd pico
-./gradlew :app:assemblePlay
-adb install -r app/build/outputs/apk/play/app-play.apk
-```
-
-Open **Unfurl** in the emulator. For mouse input, use the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
-
-To see what the app does with AI, [connect the design service](docs/ai-designer.md). Without it, the device makes the creature by itself. See the [build and signing guide](docs/release.md) for release variants and service configuration.
-
-All testing so far has been in the emulator.
-
 ## Development
 
 The Android project lives in `pico/` and uses the checked-in Gradle wrapper. Run the app's unit tests and lint from the repository root:
@@ -141,3 +147,5 @@ python3 tools/verify_whale.py
 ## Credits and licence
 
 Unfurl's code is available under the [MIT License](LICENSE). Third-party work retains its own licence. See the [third-party notices](docs/third-party.md) and [sound credits](docs/sound-credits.md).
+
+[judge-apk]: https://github.com/Terry-DDL/Unfurl/releases/download/v1.0/Unfurl-1.0.apk
