@@ -25,13 +25,22 @@ There is no list of animals to pick from and no template to trace. A cat, a crab
   <img src="docs/images/sketches-to-worlds.webp" width="820" alt="Three ink drawings above the worlds they became: a square-headed cat in a meadow, a crab on the sea floor, and three peaks as blue-green mountains.">
 </p>
 
-Draw a cat with a square head and you get a cat with a square head. Nothing you meet comes from a model library: every creature, mountain, tree and house is built in code while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
+Draw a cat with a square head and you get a cat with a square head. Nothing you meet comes from a model library.
+
+## Built live, every time
+
+- Every creature, mountain, tree and house is sculpted in Kotlin while you wait, up to 28,000 triangles for a single body. The only stored 3D model in the app is the pair of hands you see as your own.
+- Every step is worked out live with procedural inverse kinematics. Draw six legs, or an odd number, and it still finds a way to walk. There isn't one recorded animation in the app.
+- Every creature gets its own skin, painted from scratch at run time, with ink outlines that thin as you lean in.
+- Every drawing gets its own character. The AI looks at your sketch and writes its temper and up to 12 rules for how it behaves, made for that one drawing.
+- Every world surrounds you, from storms and snowfields to the sea floor and the tops of the clouds, each with its own spatial sound.
+- No connection? The app reads your strokes and brings the drawing to life on the device by itself.
 
 ## What you can do in there
 
-Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands.
+Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands. Objects use the same motion system, so a drawn thing can walk, float or roll too.
 
-You can take the brush with you. Draw a line on the ground and the creature walks along it.
+You can take the brush with you. Draw a line on the ground and the creature follows it.
 
 Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 small ink strokes appear around your drawing, never across it, to tell what happened while you were in there. They copy the width, speed and wobble of your own hand, so they look like you drew them.
 
@@ -47,7 +56,7 @@ Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatia
 adb install -r Unfurl-1.0.apk
 ```
 
-Open **Unfurl**. For mouse input, select the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
+Open Unfurl. For mouse input, select the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
 
 The APK comes configured to use the hosted AI design service. The app builds a world on the device if the service is unavailable. All testing so far has been in the emulator.
 
@@ -71,13 +80,13 @@ A local build can run on the device alone. For live AI, start the [Python design
 
 The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and watch a point run along your own lines until hills grow out of them.
 
-Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The land is laid out around it: on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow.
+Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The world fills the space all around you. It can be on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow, with dozens of kinds of plants, animals, rocks and buildings, all made in code.
 
-There are no recorded animations. Feet are planted on the ground and the knees are solved from hip and foot, so a drawing with two, four, six or an odd number of legs finds its own way to walk. A drawing without legs flies, swims, rolls or slithers.
+There are no recorded animations. Walking runs on procedural inverse kinematics (IK): feet are planted on the ground and the knees are solved from hip and foot, so a drawing with two, four, six or an odd number of legs finds its own way to walk. A drawing without legs flies, swims, floats, rolls or slithers.
 
-Wind, water, guqin and animal calls are placed in the room with PICO's spatial audio. Hands are read through PICO's hand tracking.
+The sound changes with the world: a storm, a snowfield and the sea floor each have their own. Wind, water, guqin and animal calls are placed in the room with PICO's spatial audio. Hands are read through PICO's hand tracking.
 
-If the service doesn't answer, the drawing still comes to life:
+If the AI's answer is cut off halfway, Unfurl builds from the complete parts that did arrive. If the service doesn't answer at all, the drawing still comes to life on the device:
 
 | | With the AI service | On the device alone |
 | --- | --- | --- |
