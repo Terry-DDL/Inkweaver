@@ -82,6 +82,20 @@ internal fun drawsNow(inWorld: Boolean, ofBrush: Boolean, dragged: Boolean, penD
     else -> !brushHome
 }
 
+/**
+ * Whether the light and the words of [next] can be seen this frame.
+ * The way home is one cue: a ground stroke keeps both parts back, and an idle brush hides neither.
+ * [silent] is [keptBack]. [drawing] is [drawsNow]. [stroke] is a ground drag that is drawing now.
+ * Other cues stay as they were.
+ */
+internal fun cueVisible(next: Next?, silent: Boolean, drawing: Boolean, stroke: Boolean): Pair<Boolean, Boolean> {
+    if (next == Next.JADE_SEAL) {
+        val back = silent || stroke
+        return !back to !back
+    }
+    return !silent to !(silent || drawing)
+}
+
 /** How long the line that is being seen has been there, for those that go by themselves. */
 internal class Saying(private val learned: Learned) {
     private var on: Step? = null

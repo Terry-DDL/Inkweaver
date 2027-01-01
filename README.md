@@ -1,20 +1,108 @@
 # Unfurl
 
-**Draw a world. Step inside it.**
+**Draw anything. Step inside it.**
 
-Sketch in ink on rice paper and press the red seal. Your drawing takes shape as a world you can walk through, inspired by blue-green Chinese landscape painting. A creature might turn to meet your hand, swim past you or call from across the scene. Tap the jade seal to return to the desk and see your drawing again.
+[![Checks](https://github.com/Terry-DDL/Unfurl/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Terry-DDL/Unfurl/actions/workflows/checks.yml)
+![PICO OS 6](https://img.shields.io/badge/PICO-OS%206-2f6f6a)
+![Kotlin](https://img.shields.io/badge/Kotlin-native-7f52ff)
+[![MIT License](https://img.shields.io/badge/license-MIT-b5432e)](LICENSE)
 
-Built for the PICO Space Program with native Kotlin and the PICO Spatial SDK. Tested in the official PICO emulator.
+[What you can do](#what-you-can-do-in-there) · [How it works](#how-it-works) · [How it was made](#how-it-was-made) · [Try it in the emulator](#try-it-in-the-emulator)
 
-[Try it in the emulator](#try-it-in-the-emulator) · [From sketch to scene](#from-sketch-to-scene) · [AI and tooling](#ai-and-tooling)
+Unfurl is a spatial painting app for PICO. You draw with a brush on rice paper, press a red seal, and the sheet opens up around you as a world in the style of blue-green Chinese landscape painting. Whatever you drew is standing there. Walk around it, touch it and see how it reacts, then fold the world back into the paper.
 
-## Make your first world
+<p align="center">
+  <img src="docs/images/unfurl-demo.webp" width="720" alt="A brush sketches a small serpent on paper. The paper unfolds into a sunset sea of clouds, where a jade serpent flies close and answers a hand, then the world folds back into the drawing.">
+</p>
 
-1. **Draw.** Pick up the brush and sketch something with a recognisable shape. Try a fish with a long tail or a pair of mountain peaks.
-2. **Enter.** Press the red seal. As the paper unfolds around you, look for the features you drew. Move around the scene to see it from another angle, or bring your hand near a creature to see how it responds.
-3. **Return.** Tap the jade seal once. Your sheet is still there when you get back.
+## Draw anything
+
+There is no list of animals to pick from and no template to trace. A cat, a crab, three mountain peaks, a Chinese character or a plain scribble will all turn into something.
+
+<p align="center">
+  <img src="docs/images/sketches-to-worlds.webp" width="820" alt="Three ink drawings above the worlds they became: a square-headed cat in a meadow, a crab on the sea floor, and three peaks as blue-green mountains.">
+</p>
+
+Draw a cat with a square head and you get a cat with a square head. Nothing you meet comes from a model library: every creature, mountain, tree and house is built in code while you wait. The only stored 3D model in the app is the pair of hands you see as your own.
+
+## What you can do in there
+
+Hold your hand near a creature and it shows you what it can do. There are 30 actions behind this, from hopping, coiling and rearing up to blowing bubbles and shedding petals. A shy creature keeps its distance, a friendly one comes closer, a fierce one may roar, and you hear the call from the spot where it stands.
+
+You can take the brush with you. Draw a line on the ground and the creature walks along it.
+
+Tap the jade seal to go home. The world folds back into the sheet, and 8 to 25 small ink strokes appear around your drawing, never across it, to tell what happened while you were in there. They copy the width, speed and wobble of your own hand, so they look like you drew them.
+
+This is a working app, not a prototype. The whole trip runs in the PICO emulator, from the first brush stroke to the finished scroll, and there are about 92,000 lines of Kotlin app code and 44,000 lines of tests behind it.
+
+Unfurl was made for the PICO Space Program in native Kotlin with the PICO Spatial SDK. During development it was called Inkweaver, and the code still uses that name.
+
+## How it works
+
+```mermaid
+flowchart TD
+    Ink["Your ink strokes"] --> Local["On-device design"]
+    Ink -. "Sketch image, when connected" .-> Bridge["AI design service"]
+    Bridge -. "Structured scene description" .-> Scene["Native Kotlin scene builder"]
+    Local --> Scene
+    Scene --> World["Explore the 3D world"]
+    World --> Paper["Return to your drawing"]
+```
+
+The AI looks at your sketch and sends back a written design: up to 90 body parts and 170 finer details, the place the creature lives in, its temper, and up to 12 rules of the kind "when this happens, do that". In our test on six drawings the answer took 14 seconds on average, and in the emulator the world then takes about 6 to 7 seconds to build. While the AI is thinking, you sit inside an ink landscape and watch a point run along your own lines until hills grow out of them.
+
+Body parts are blended as a signed distance field and turned into a single mesh with surface nets (up to 28,000 triangles), with finer details fitted to the surface. Each creature gets a 640×640 skin texture painted at run time, with extra pixels on the face, lighting baked in, and ink outlines that thin as you lean in. The land is laid out around it: on land, on water, under the sea or above the clouds, at dawn, noon, dusk or night, in storm or in snow.
+
+There are no recorded animations. Feet are planted on the ground and the knees are solved from hip and foot, so a drawing with two, four, six or an odd number of legs finds its own way to walk. A drawing without legs flies, swims, rolls or slithers.
+
+Wind, water, guqin and animal calls are placed in the room with PICO's spatial audio. Hands are read through PICO's hand tracking.
+
+If the service doesn't answer, the drawing still comes to life:
+
+| | With the AI service | On the device alone |
+| --- | --- | --- |
+| Reads | a picture of your sketch | the shape of your strokes: length, roundness, corners, legs, eyes |
+| Makes | a creature, an object or a landscape | a creature or object in the shape of your lines |
+| World | chosen to suit the drawing | a meadow at dawn, noon or dusk |
+| Behaviour | temper and rules written for this one drawing | temper worked out from the lines |
+
+The details are in the [world design](docs/form-design.md), [rendering design](docs/paint-design.md) and [sound design](docs/sound-design.md).
+
+## How it was made
+
+A project this size is a lot for one person. What made it possible was a team of AI agents working under fixed rules. The person decided what Unfurl should be and played the builds. The agents did the project management, the coding and the code review.
+
+```mermaid
+flowchart LR
+    Brief["Written brief"] --> Build["Build on a branch"]
+    Build --> Test["Tests and emulator"]
+    Test --> Review{"Independent review"}
+    Review -- "Rework" --> Build
+    Review -- "Pass" --> Gate["Merge gate"]
+    Gate --> Play["Human play test"]
+    Play --> Main["main"]
+```
+
+Each task began with a written brief that said what to change, which files to touch and what proof to bring back. Reviews were done in a fresh session by an agent that had not written the code and could not see the author's report.
+
+Our [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after a person had played the build and said yes.
+
+By 31 December 2026, 248 of 266 pull requests were merged, and the project had more than 1,200 unit tests. Reviewers had left 118 verdicts on pull requests, and 34 of those sent the work back.
+
+| Tool | Role |
+| --- | --- |
+| Claude Code | Project management, and Kotlin development with Claude Sonnet 5.6. |
+| OpenAI Codex with GPT-6.2 | Kotlin development and most of the independent reviews. |
+| Google Antigravity | Kotlin development and independent review. |
+| Grok 4.7 | Kotlin development and independent review. |
+| PICO CLI and the official emulator | Installed builds, launched the app and captured evidence from it running. |
+| Gemini, inside the app | Looks at the sketch and writes the scene description, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
+
+The rules are in the [working agreement](AGENTS.md) and the [review guide](docs/review.md).
 
 ## Try it in the emulator
+
+A ready-made APK (about 65 MB) will be on the [Releases](../../releases) page soon. Until then you can build the app yourself.
 
 Use the official PICO OS 6 emulator, Android SDK 35 and a JDK. The development Mac used Java 22, and GitHub Actions uses Java 21.
 
@@ -28,39 +116,9 @@ adb install -r app/build/outputs/apk/play/app-play.apk
 
 Open **Unfurl** in the emulator. For mouse input, use the emulator's right-controller mode. The Android package is `dev.inkweaver.app`.
 
-The play build can create a world from your strokes offline. To try AI-assisted generation, [connect a local design service](docs/ai-designer.md). See the [build and signing guide](docs/release.md) for release variants and service configuration.
+To see what the app does with AI, [connect the design service](docs/ai-designer.md). Without it, the device makes the creature by itself. See the [build and signing guide](docs/release.md) for release variants and service configuration.
 
-Emulator testing covers the draw, enter and return flow. [Headset validation](docs/headset-test.md) is pending.
-
-## From sketch to scene
-
-The drawing is both the starting point and the place you come back to. As the paper opens up, you can walk around the scene, look behind what you drew and approach a creature from a different angle.
-
-```mermaid
-flowchart TD
-    Ink["Your ink strokes"] --> Local["On-device design"]
-    Ink -. "Sketch image, when connected" .-> Bridge["Optional AI design service"]
-    Bridge -. "Structured scene description" .-> Scene["Native Kotlin scene builder"]
-    Local --> Scene
-    Scene --> World["Explore the 3D world"]
-    World --> Paper["Return to your drawing"]
-```
-
-**The draw–explore–return loop runs on the device.** With an AI service connected, a structured design can add a creature and its surroundings. When the service is unavailable, the device builds the world from the strokes. Geometry, placement, animation and interaction run in the app.
-
-See the [world design](docs/form-design.md) and [rendering design](docs/paint-design.md) for the scene format and runtime.
-
-## AI and tooling
-
-Terry Zhou led the creative direction, playtesting and release decisions.
-
-| Tool | Role |
-| --- | --- |
-| Claude Code with Claude Sonnet 5.6 | Implemented Kotlin features and verified builds in the PICO emulator. |
-| OpenAI Codex with GPT-6.2 | Reviewed changes against specific builds and verified the integration. |
-| Grok 4.7 | Contributed implementation and independent review. |
-| PICO CLI and the official emulator | Installed builds, exercised controls and captured evidence from the running app. |
-| Gemini via the optional design bridge | Converts a sketch image into structured scene data. The bridge is configured for `gemini-helium` with `gemini-3.8-flash` as a fallback. |
+All testing so far has been in the emulator.
 
 ## Development
 
@@ -79,8 +137,6 @@ python3 tools/ai-bridge/check_bridge.py
 python3 tools/verify_lights.py
 python3 tools/verify_whale.py
 ```
-
-See the [working agreement](AGENTS.md) and [review guide](docs/review.md) for contributions.
 
 ## Credits and licence
 
