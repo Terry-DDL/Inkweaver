@@ -115,7 +115,7 @@ flowchart LR
     Play --> Main["main"]
 ```
 
-Each task began with a written brief that said what to change, which files to touch and what proof to bring back. Reviews were done in a fresh session by an agent that had not written the code and could not see the author's report.
+Each task began with a written brief that said what to change, which files to touch and what proof to bring back. Five or six agents worked at the same time, each on its own isolated branch. Reviews were done in a fresh session by an agent that had not written the code and could not see the author's report, often a model from a different company. The 123 verdicts came from the models of four vendors.
 
 My [merge script](tools/studio/merge.sh) holds everyone to that. It turns down a large change unless a reviewer has passed that exact commit, and it turns down any change that breaks a test that was passing. App changes went to `main` after I had played the build and said yes.
 
@@ -123,10 +123,11 @@ By 31 December 2026, 252 of 271 pull requests were merged, and the project had m
 
 | Tool | Role |
 | --- | --- |
-| Claude Code | Project management, and Kotlin development with Claude Sonnet 5.6. |
+| Claude Code | Project management, independent review, and Kotlin development with Claude Sonnet 5.6. |
 | OpenAI Codex with GPT-6.2 | Kotlin development and most of the independent reviews. |
 | Google Antigravity | Kotlin development and independent review. |
 | Grok 4.7 | Kotlin development and independent review. |
+| Kiro | Early Kotlin development and independent review. |
 | PICO CLI and the official emulator | Ran the emulator, sent input to the app and captured evidence of it running. |
 | Gemini, inside the app | Looks at the sketch and writes the scene description, using `gemini-helium` with `gemini-3.8-flash` as a fallback. |
 
