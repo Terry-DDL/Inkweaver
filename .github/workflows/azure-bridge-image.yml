@@ -1,0 +1,54 @@
+name: Build frozen bridge image
+on:
+  push:
+    branches:
+      - chore/azure-hosting
+    paths:
+      - '.github/workflows/azure-bridge-image.yml'
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    if: github.repository == 'Terry-DDL/Unfurl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/terry-ddl/unfurl-bridge:c14df8f
+      FROZEN_SHA: c14df8f00ac01010bafc8cb11c379770145ec3a3
+    steps:
+      - name: Obtain only frozen public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch main https://github.com/Terry-DDL/Unfurl.git src
+          test "$(git -C src rev-parse HEAD)" = "$FROZEN_SHA"
+          mkdir -p context/tools/ai-bridge
+          for file in Dockerfile api_designer.py bridge.py designer.py prompt.md; do
+            git -C src show "$FROZEN_SHA:tools/ai-bridge/$file" > "context/tools/ai-bridge/$file"
+          done
+      - name: Build amd64 bridge and verify image metadata
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f context/tools/ai-bridge/Dockerfile --label org.opencontainers.image.source=https://github.com/Terry-DDL/Unfurl -t "$IMAGE" context
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          docker run --entrypoint id "$IMAGE" -u
+          docker run --entrypoint id "$IMAGE" -g
+      - name: Smoke test with invalid placeholder only
+        run: |
+          set -euo pipefail
+          docker run -d --name bridge-test -p 127.0.0.1:8080:8080 -e GEMINI_API_KEY=placeholder-not-a-real-key -e CLIENT_IP_HEADER=X-Forwarded-For -e TOTAL_USD_LIMIT=20 -e DAILY_LIMIT=100 -e MAX_PER_DAY_PER_CALLER=30 -e MAX_PER_MINUTE=4 -e MAX_CONCURRENT=4 "$IMAGE"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"'
+          test "$(printf 'not-a-png' | curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: image/png' --data-binary @- http://127.0.0.1:8080/design)" = 400
+      - name: Publish deployment image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
